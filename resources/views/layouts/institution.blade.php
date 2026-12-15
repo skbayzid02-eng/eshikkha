@@ -209,6 +209,11 @@
                     <span>নোটিশ ও SMS অ্যালার্ট</span>
                 </a>
 
+                <a href="{{ route('institution.push-notifications') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.push-notifications*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-paper-plane w-5"></i>
+                    <span>পুশ নোটিফিকেশন কেন্দ্র</span>
+                </a>
+
                 <div class="pt-4 border-t border-slate-200 mt-4">
                     <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-3 mb-2">অন্যান্য লিঙ্ক</div>
 

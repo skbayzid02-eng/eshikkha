@@ -16,6 +16,7 @@ class StudentHomeTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback onOpenDrawer;
   final VoidCallback onOpenMessages;
+  final VoidCallback? onOpenQrCode;
   final void Function(int index) onNavigateToTab;
   final void Function(HomeworkItem hw)? onHomeworkTap;
 
@@ -32,6 +33,7 @@ class StudentHomeTab extends StatelessWidget {
     required this.onRefresh,
     required this.onOpenDrawer,
     required this.onOpenMessages,
+    this.onOpenQrCode,
     required this.onNavigateToTab,
     this.onHomeworkTap,
   });
@@ -93,6 +95,12 @@ class StudentHomeTab extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onOpenQrCode != null)
+                  IconButton(
+                    tooltip: 'আমার হাজিরা QR কোড',
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 25, color: Color(0xFF4F46E5)),
+                    onPressed: onOpenQrCode,
+                  ),
                 Stack(
                   children: [
                     IconButton(

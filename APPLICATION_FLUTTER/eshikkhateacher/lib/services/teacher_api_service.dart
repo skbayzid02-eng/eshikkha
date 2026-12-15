@@ -484,6 +484,185 @@ class TeacherApiService {
     }
   }
 
+  static Future<ApiResult<bool>> registerDeviceToken({
+    required String deviceToken,
+    String platform = 'web',
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/device-token'),
+        headers: _headers(),
+        body: jsonEncode({
+          'device_token': deviceToken,
+          'platform': platform,
+        }),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      return ApiResult(success: ok, message: _extractMessage(data, 'OK'), data: ok, statusCode: res.statusCode);
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> getPushNotifications({int? afterId}) async {
+    try {
+      final uri = Uri.parse('$baseUrl/notifications').replace(
+        queryParameters: afterId != null && afterId > 0 ? {'after_id': afterId.toString()} : null,
+      );
+      final res = await sendHttpRequest(method: 'GET', uri: uri, headers: _headers());
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(success: true, message: 'OK', data: data, statusCode: res.statusCode);
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'নোটিফিকেশন লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<bool>> markPushNotificationRead(int notificationId) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/notifications/$notificationId/read'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      return ApiResult(success: ok, message: _extractMessage(data, 'OK'), data: ok, statusCode: res.statusCode);
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<bool>> markAllPushNotificationsRead() async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/notifications/read-all'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      return ApiResult(success: ok, message: _extractMessage(data, 'OK'), data: ok, statusCode: res.statusCode);
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<List<Map<String, dynamic>>>> getChatContacts({
+    String? search,
+    int? classId,
+  }) async {
+    try {
+      final query = <String, String>{
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (classId != null) 'class_id': classId.toString(),
+      };
+      final uri = Uri.parse('$baseUrl/chat/contacts')
+          .replace(queryParameters: query.isEmpty ? null : query);
+      final res = await sendHttpRequest(method: 'GET', uri: uri, headers: _headers());
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(
+          success: true,
+          message: 'OK',
+          data: _extractList(data['contacts']),
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'কন্টাক্ট তালিকা লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<List<Map<String, dynamic>>>> getChatThreads() async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$baseUrl/chat/threads'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(
+          success: true,
+          message: 'OK',
+          data: _extractList(data['threads']),
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'মেসেজ তালিকা লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> getChatMessages(int peerUserId) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$baseUrl/chat/messages/$peerUserId'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(success: true, message: 'OK', data: data, statusCode: res.statusCode);
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'বার্তা লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> sendChatMessage({
+    required int receiverUserId,
+    required String body,
+    String? subject,
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/chat/messages'),
+        headers: _headers(),
+        body: jsonEncode({
+          'receiver_user_id': receiverUserId,
+          'body': body.trim(),
+          if (subject != null && subject.trim().isNotEmpty) 'subject': subject.trim(),
+        }),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      return ApiResult(
+        success: ok,
+        message: _extractMessage(data, ok ? 'বার্তা পাঠানো হয়েছে।' : 'বার্তা পাঠানো ব্যর্থ হয়েছে।'),
+        data: data,
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
   static Future<ApiResult<Map<String, dynamic>>> getMyLeaves({
     int? year,
     String? status,

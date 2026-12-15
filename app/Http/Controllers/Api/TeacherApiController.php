@@ -22,11 +22,14 @@ use App\Models\TeacherMessage;
 use App\Models\TeacherPayroll;
 use App\Models\User;
 use App\Services\NotificationService;
+use App\Services\QrTokenService;
 use App\Services\TeacherAcademicInsightsService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 
 class TeacherApiController extends Controller
 {
@@ -1284,10 +1287,11 @@ class TeacherApiController extends Controller
     }
 
     /**
-     * Scan a student's ID card QR code (admission_number or roll_number) to mark attendance.
-     * Syncs to both Attendance and ClassAttendance and notifies student/guardian.
+     * Scan a student's signed QR code (or official ID card admission number) to mark attendance.
+     * Protected by auth:sanctum, throttle:qr-scan rate limiter, and HMAC-SHA256 anti-forgery verification.
+     * Saves to Attendance, ClassAttendance, and GateAttendance with exact arrival timestamp.
      */
-    public function qrAttendanceScan(Request $request): JsonResponse
+    public function qrAttendanceScan(Request $request, QrTokenService $qrTokenService): JsonResponse
     {
         $ctx = $this->resolveTeacherContext($request);
         if (! $ctx) {
@@ -1296,7 +1300,7 @@ class TeacherApiController extends Controller
 
         $user = $ctx['user'];
         $teacher = $ctx['teacher'];
-        $institutionId = $ctx['institution_id'];
+        $institutionId = (int) $ctx['institution_id'];
 
         $validated = $request->validate([
             'qr_data' => ['required', 'string', 'max:500'],
@@ -1313,26 +1317,56 @@ class TeacherApiController extends Controller
             ? Carbon::parse($validated['date'])->toDateString()
             : Carbon::today()->toDateString();
 
-        // First try exact admission_number match (globally unique per institution)
-        $student = Student::where('institution_id', $institutionId)
-            ->where('admission_number', $qrData)
-            ->with(['academicClass:id,name', 'section:id,name'])
-            ->first();
+        $student = null;
+        $verificationMethod = 'id_card';
 
-        // Fallback: roll_number (scoped by class/section when provided)
-        if (! $student && is_numeric($qrData)) {
+        if ($qrTokenService->isSignedToken($qrData)) {
+            $check = $qrTokenService->verifySignedToken($qrData, $institutionId);
+            if (! $check['valid']) {
+                $errorCode = $check['error_code'] ?? 'forged';
+                $statusCode = $errorCode === 'wrong_institution' ? 403 : 422;
+
+                Log::warning('QR attendance security check rejected token', [
+                    'error_code' => $errorCode,
+                    'teacher_user_id' => $user->id,
+                    'institution_id' => $institutionId,
+                    'ip' => $request->ip(),
+                ]);
+
+                return response()->json([
+                    'success' => false,
+                    'error_code' => $errorCode,
+                    'message' => $check['message'] ?? 'অবৈধ QR কোড।',
+                ], $statusCode);
+            }
+
             $student = Student::where('institution_id', $institutionId)
-                ->when($validated['class_id'] ?? null, fn ($q, $c) => $q->where('academic_class_id', $c))
-                ->when($validated['section_id'] ?? null, fn ($q, $s) => $q->where('section_id', $s))
-                ->where('roll_number', (int) $qrData)
-                ->with(['academicClass:id,name', 'section:id,name'])
+                ->where('id', $check['student_id'])
+                ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
                 ->first();
+            $verificationMethod = 'signed_qr';
+        } else {
+            // Backward compatibility with official printed ID cards (admission_number or roll_number)
+            $student = Student::where('institution_id', $institutionId)
+                ->where('admission_number', $qrData)
+                ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
+                ->first();
+
+            if (! $student && is_numeric($qrData)) {
+                $student = Student::where('institution_id', $institutionId)
+                    ->when($validated['class_id'] ?? null, fn ($q, $c) => $q->where('academic_class_id', $c))
+                    ->when($validated['section_id'] ?? null, fn ($q, $s) => $q->where('section_id', $s))
+                    ->where('roll_number', (int) $qrData)
+                    ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
+                    ->first();
+            }
         }
 
         if (! $student) {
             return response()->json([
                 'success' => false,
-                'message' => "'{$qrData}' — এই QR কোডের কোনো শিক্ষার্থী পাওয়া যায়নি। ভর্তি নম্বর বা রোল নম্বর ব্যবহার করুন।",
+                'error_code' => 'not_found',
+                'message' => "'{$qrData}' — এই QR কোডের কোনো শিক্ষার্থী পাওয়া যায়নি। বৈধ QR কোড বা ভর্তি নম্বর ব্যবহার করুন।",
             ], 404);
         }
 
@@ -1348,79 +1382,127 @@ class TeacherApiController extends Controller
             'admission_number' => $student->admission_number,
             'class_name' => $student->academicClass?->name,
             'section_name' => $student->section?->name,
+            'institution_name' => $student->institution?->name,
+            'blood_group' => $student->blood_group,
         ];
 
-        if ($existing) {
-            $statusBn = $existing->status === 'late' ? 'উপস্থিত (দেরি)' : ($existing->status === 'present' ? 'উপস্থিত' : $existing->status);
+        if ($existing && in_array($existing->status, ['present', 'late'], true)) {
+            $statusBn = $existing->status === 'late'
+                ? 'উপস্থিত (দেরি)'
+                : 'উপস্থিত';
 
             return response()->json([
                 'success' => true,
                 'duplicate' => true,
+                'verified_by' => $verificationMethod,
+                'date' => $date,
+                'time' => $this->extractArrivalTime($existing),
+                'scanned_at' => $existing->updated_at?->toIso8601String(),
                 'attendance_status' => $existing->status,
                 'student' => $studentPayload,
                 'message' => "{$student->name} এর হাজিরা আজ ইতিমধ্যে দেওয়া হয়েছে ({$statusBn})।",
             ]);
         }
 
+        $now = Carbon::now();
+        $timeFormatted = $now->format('h:i A');
         $override = $validated['status_override'] ?? 'auto';
         if ($override === 'present' || $override === 'late') {
             $status = $override;
         } else {
-            $now = Carbon::now();
             $status = ($now->hour > 9 || ($now->hour === 9 && $now->minute > 15)) ? 'late' : 'present';
         }
 
         $remarks = $status === 'late'
-            ? 'QR স্ক্যান (দেরিতে উপস্থিত) - '.$user->name
-            : 'QR স্ক্যান - '.$user->name;
+            ? "QR স্ক্যান (দেরিতে উপস্থিত • {$timeFormatted}) - {$user->name}"
+            : "QR স্ক্যান (উপস্থিত • {$timeFormatted}) - {$user->name}";
 
-        Attendance::create([
-            'institution_id' => $institutionId,
-            'student_id' => $student->id,
-            'teacher_id' => $teacher?->id,
-            'date' => $date,
-            'status' => $status,
-            'remarks' => $remarks,
-        ]);
+        DB::transaction(function () use (
+            $existing,
+            $institutionId,
+            $student,
+            $teacher,
+            $date,
+            $status,
+            $remarks,
+            $now,
+            $verificationMethod,
+            $validated
+        ): void {
+            if ($existing) {
+                $existing->update([
+                    'teacher_id' => $teacher?->id ?? $existing->teacher_id,
+                    'status' => $status,
+                    'remarks' => $remarks,
+                ]);
+            } else {
+                Attendance::create([
+                    'institution_id' => $institutionId,
+                    'student_id' => $student->id,
+                    'teacher_id' => $teacher?->id,
+                    'date' => $date,
+                    'status' => $status,
+                    'remarks' => $remarks,
+                ]);
+            }
 
-        if ($student->academic_class_id) {
-            $periodNumber = $validated['period_number'] ?? 1;
-            ClassAttendance::updateOrCreate(
+            // Also store exact entry_time in GateAttendance for Student App live time display
+            GateAttendance::updateOrCreate(
                 [
                     'institution_id' => $institutionId,
                     'student_id' => $student->id,
-                    'academic_class_id' => $student->academic_class_id,
                     'date' => $date,
-                    'period_number' => $periodNumber,
                 ],
                 [
-                    'section_id' => $student->section_id,
-                    'subject_name' => $validated['subject_name'] ?? 'QR স্ক্যান হাজিরা',
-                    'teacher_id' => $teacher?->id,
                     'status' => $status,
+                    'entry_time' => $now->format('H:i:s'),
+                    'gate_number' => $verificationMethod === 'signed_qr' ? 'Signed QR' : 'ID Card QR',
                     'remarks' => $remarks,
                 ]
             );
-        }
 
-        $timeStr = Carbon::now()->format('h:i A');
+            if ($student->academic_class_id) {
+                $periodNumber = $validated['period_number'] ?? 1;
+                ClassAttendance::updateOrCreate(
+                    [
+                        'institution_id' => $institutionId,
+                        'student_id' => $student->id,
+                        'academic_class_id' => $student->academic_class_id,
+                        'date' => $date,
+                        'period_number' => $periodNumber,
+                    ],
+                    [
+                        'section_id' => $student->section_id,
+                        'subject_name' => $validated['subject_name'] ?? 'QR স্ক্যান হাজিরা',
+                        'teacher_id' => $teacher?->id,
+                        'status' => $status,
+                        'remarks' => $remarks,
+                    ]
+                );
+            }
+        });
+
         $statusText = $status === 'late' ? 'দেরিতে উপস্থিত হয়েছে' : 'উপস্থিত হয়েছে';
         NotificationService::notifyStudent(
             $student,
             'QR স্ক্যান হাজিরা আপডেট',
-            "{$student->name} আজ {$timeStr}-এ QR স্ক্যানের মাধ্যমে {$statusText}।",
+            "{$student->name} আজ {$date} তারিখে {$timeFormatted}-এ QR স্ক্যানের মাধ্যমে {$statusText}।",
             'qr_attendance',
-            ['date' => $date, 'status' => $status]
+            ['date' => $date, 'time' => $timeFormatted, 'status' => $status]
         );
 
         return response()->json([
             'success' => true,
             'duplicate' => false,
+            'verified_by' => $verificationMethod,
+            'date' => $date,
+            'time' => $timeFormatted,
+            'scanned_at' => $now->toIso8601String(),
             'attendance_status' => $status,
             'student' => $studentPayload,
             'message' => $status === 'late'
-                ? "{$student->name} এর হাজিরা সফলভাবে নেওয়া হয়েছে (দেরিতে উপস্থিত)!"
-                : "{$student->name} এর হাজিরা সফলভাবে নেওয়া হয়েছে!",
+                ? "{$student->name} (রোল #{$student->roll_number}) {$timeFormatted}-এ দেরিতে উপস্থিত হিসেবে সংরক্ষিত হয়েছে!"
+                : "{$student->name} (রোল #{$student->roll_number}) {$timeFormatted}-এ উপস্থিত হিসেবে সংরক্ষিত হয়েছে!",
         ]);
     }
 

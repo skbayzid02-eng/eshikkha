@@ -35,6 +35,12 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
   bool? _lastSuccess;
   bool _lastDuplicate = false;
   String? _lastMessage;
+  String? _lastDate;
+  String? _lastTime;
+  String? _lastVerifiedBy;
+  String? _lastErrorCode;
+  String? _lastAttendanceStatus;
+  int _lastStatusCode = 0;
   Map<String, dynamic>? _lastStudent;
 
   // Today's log from server
@@ -113,6 +119,12 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
       _lastSuccess = res.success;
       _lastDuplicate = res.data?['duplicate'] == true;
       _lastMessage = res.message;
+      _lastDate = res.data?['date']?.toString();
+      _lastTime = res.data?['time']?.toString();
+      _lastVerifiedBy = res.data?['verified_by']?.toString();
+      _lastErrorCode = res.data?['error_code']?.toString();
+      _lastAttendanceStatus = res.data?['attendance_status']?.toString();
+      _lastStatusCode = res.statusCode;
       _lastStudent = res.data?['student'] is Map<String, dynamic>
           ? res.data!['student'] as Map<String, dynamic>
           : null;
@@ -240,7 +252,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                                 ),
                                 Text(
-                                  'শিক্ষার্থীর আইডি কার্ডের QR কোড ক্যামেরার সামনে ধরুন',
+                                  'স্টুডেন্ট অ্যাপের ইউনিক QR কোড অথবা আইডি কার্ড ক্যামেরার সামনে ধরুন',
                                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                                 ),
                               ],
@@ -434,58 +446,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
               // Instant Scan Feedback Banner
               if (_lastMessage != null) ...[
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: _lastSuccess != true
-                        ? const Color(0xFFFEF2F2)
-                        : _lastDuplicate
-                            ? const Color(0xFFFFFBEB)
-                            : const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _lastSuccess != true
-                          ? const Color(0xFFFCA5A5)
-                          : _lastDuplicate
-                              ? const Color(0xFFFCD34D)
-                              : const Color(0xFF6EE7B7),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _lastSuccess != true
-                            ? Icons.error_outline
-                            : _lastDuplicate
-                                ? Icons.info_outline
-                                : Icons.check_circle,
-                        color: _lastSuccess != true
-                            ? const Color(0xFFDC2626)
-                            : _lastDuplicate
-                                ? const Color(0xFFD97706)
-                                : const Color(0xFF059669),
-                        size: 26,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _lastMessage!,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                            ),
-                            if (_lastStudent != null)
-                              Text(
-                                'রোল #${_lastStudent!['roll_number']} • ${_lastStudent!['class_name'] ?? ''}${_lastStudent!['section_name'] != null ? ' (${_lastStudent!['section_name']})' : ''}',
-                                style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                _buildScanFeedbackBanner(),
               ],
 
               const SizedBox(height: 18),
@@ -568,6 +529,166 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+  Widget _buildScanFeedbackBanner() {
+    final isSuccess = _lastSuccess == true;
+    final isRateLimited = !isSuccess && _lastStatusCode == 429;
+    final isSecurityAlert = !isSuccess &&
+        (_lastErrorCode == 'forged' ||
+            _lastErrorCode == 'expired' ||
+            _lastErrorCode == 'wrong_institution' ||
+            isRateLimited);
+
+    final bgColor = !isSuccess
+        ? const Color(0xFFFEF2F2)
+        : _lastDuplicate
+            ? const Color(0xFFFFFBEB)
+            : const Color(0xFFECFDF5);
+    final borderColor = !isSuccess
+        ? const Color(0xFFFCA5A5)
+        : _lastDuplicate
+            ? const Color(0xFFFCD34D)
+            : const Color(0xFF6EE7B7);
+    final accentColor = !isSuccess
+        ? const Color(0xFFDC2626)
+        : _lastDuplicate
+            ? const Color(0xFFD97706)
+            : const Color(0xFF059669);
+
+    String? securityBadgeLabel;
+    if (isRateLimited) {
+      securityBadgeLabel = 'রেট লিমিট সুরক্ষা (HTTP 429)';
+    } else if (_lastErrorCode == 'forged') {
+      securityBadgeLabel = 'জালিয়াতি প্রতিরোধ (Invalid Signature)';
+    } else if (_lastErrorCode == 'expired') {
+      securityBadgeLabel = 'মেয়াদোত্তীর্ণ QR কোড';
+    } else if (_lastErrorCode == 'wrong_institution') {
+      securityBadgeLabel = 'ভিন্ন প্রতিষ্ঠানের QR কোড';
+    }
+
+    final studentName = _lastStudent?['name']?.toString() ?? '';
+    final initials = studentName.isNotEmpty ? studentName.substring(0, 1).toUpperCase() : '#';
+    final isLate = _lastAttendanceStatus == 'late';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isSuccess && _lastStudent != null)
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: accentColor.withValues(alpha: 0.16),
+                  child: Text(
+                    initials,
+                    style: TextStyle(fontWeight: FontWeight.w800, color: accentColor),
+                  ),
+                )
+              else
+                Icon(
+                  isSecurityAlert
+                      ? Icons.gpp_bad_outlined
+                      : !isSuccess
+                          ? Icons.error_outline
+                          : _lastDuplicate
+                              ? Icons.info_outline
+                              : Icons.check_circle,
+                  color: accentColor,
+                  size: 28,
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (securityBadgeLabel != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          securityBadgeLabel,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF991B1B),
+                          ),
+                        ),
+                      ),
+                    Text(
+                      _lastMessage!,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    if (_lastStudent != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'নাম: $studentName • রোল #${_lastStudent!['roll_number'] ?? '-'}${_lastStudent!['admission_number'] != null ? ' • আইডি: ${_lastStudent!['admission_number']}' : ''}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                      Text(
+                        '${_lastStudent!['class_name'] ?? ''}${_lastStudent!['section_name'] != null ? ' (${_lastStudent!['section_name']})' : ''}${_lastDate != null && _lastDate!.isNotEmpty ? ' • তারিখ: $_lastDate' : ''}${_lastTime != null && _lastTime!.isNotEmpty ? ' • সময়: $_lastTime' : ''}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (isSuccess)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (isLate ? Colors.orange : const Color(0xFF059669)).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    isLate ? 'দেরিতে উপস্থিত' : 'উপস্থিত',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: isLate ? Colors.orange.shade800 : const Color(0xFF065F46),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (isSuccess && _lastVerifiedBy == 'signed_qr')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.verified_user_outlined, size: 15, color: Color(0xFF059669)),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'HMAC-SHA256 সুরক্ষিত QR যাচাইকৃত • স্টুডেন্ট অ্যাপে তারিখ ও সময় আপডেট হয়েছে',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF065F46),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

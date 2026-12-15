@@ -11,6 +11,9 @@ import 'teacher_leave_screen.dart';
 class TeacherDashboardTab extends StatelessWidget {
   final DashboardData? dashboard;
   final TeacherAiInsights? aiInsights;
+  final int unreadPushCount;
+  final VoidCallback? onOpenNotifications;
+  final VoidCallback? onOpenChat;
   final bool isLoading;
   final String? errorMessage;
   final Future<void> Function() onRefresh;
@@ -21,6 +24,9 @@ class TeacherDashboardTab extends StatelessWidget {
     super.key,
     required this.dashboard,
     this.aiInsights,
+    this.unreadPushCount = 0,
+    this.onOpenNotifications,
+    this.onOpenChat,
     required this.isLoading,
     required this.errorMessage,
     required this.onRefresh,
@@ -54,6 +60,20 @@ class TeacherDashboardTab extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
+          IconButton(
+            tooltip: 'ইন-অ্যাপ মেসেজিং',
+            icon: const Icon(Icons.chat_bubble_outline, size: 20, color: Color(0xFF059669)),
+            onPressed: onOpenChat,
+          ),
+          IconButton(
+            tooltip: 'পুশ নোটিফিকেশন',
+            icon: Badge(
+              isLabelVisible: unreadPushCount > 0,
+              label: Text('$unreadPushCount'),
+              child: const Icon(Icons.notifications_outlined, size: 22),
+            ),
+            onPressed: onOpenNotifications,
+          ),
           IconButton(
             tooltip: 'রিফ্রেশ করুন',
             icon: const Icon(Icons.refresh, size: 21),

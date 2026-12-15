@@ -1,9 +1,13 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/academic_models.dart';
 import '../models/activity_models.dart';
 import '../models/ai_insight_model.dart';
 import '../services/teacher_api_service.dart';
+import 'notification_messaging_screen.dart';
 import 'teacher_academic_tab.dart';
 import 'teacher_attendance_tab.dart';
 import 'teacher_dashboard_tab.dart';
@@ -25,10 +29,101 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
   bool _loadingDashboard = true;
   String? _dashboardError;
 
+  Timer? _pushPollTimer;
+  int _lastPushId = 0;
+  int _unreadPushCount = 0;
+  int _unreadChatCount = 0;
+
   @override
   void initState() {
     super.initState();
     _loadDashboard();
+    _initRealtimePush();
+  }
+
+  @override
+  void dispose() {
+    _pushPollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initRealtimePush() async {
+    final uid = TeacherApiService.currentTeacher?.userId ?? 0;
+    await TeacherApiService.registerDeviceToken(
+      deviceToken: 'web-local-teacher-$uid',
+      platform: kIsWeb ? 'web' : 'android',
+    );
+    await _pollPushNotifications(initial: true);
+    _pushPollTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => _pollPushNotifications(initial: false),
+    );
+  }
+
+  Future<void> _pollPushNotifications({required bool initial}) async {
+    final res = await TeacherApiService.getPushNotifications(
+      afterId: initial ? null : (_lastPushId > 0 ? _lastPushId : null),
+    );
+    if (!mounted || !res.success || res.data == null) return;
+
+    final data = res.data!;
+    final latestId = (data['latest_id'] as num?)?.toInt() ?? _lastPushId;
+    final unread = (data['unread_count'] as num?)?.toInt() ?? 0;
+    final unreadChat = (data['unread_chat_count'] as num?)?.toInt() ?? 0;
+    final incoming = data['notifications'] is List
+        ? (data['notifications'] as List).whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+
+    setState(() {
+      _lastPushId = latestId;
+      _unreadPushCount = unread;
+      _unreadChatCount = unreadChat;
+    });
+
+    if (!initial && incoming.isNotEmpty) {
+      final latest = incoming.last;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF0F172A),
+          duration: const Duration(seconds: 5),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                (latest['title'] ?? 'নতুন নোটিফিকেশন').toString(),
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+              Text(
+                (latest['body'] ?? '').toString(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFCBD5E1)),
+              ),
+            ],
+          ),
+          action: SnackBarAction(
+            label: 'দেখুন',
+            textColor: const Color(0xFF34D399),
+            onPressed: () => _openNotificationHub(
+              initialTab: latest['type'] == 'chat_message' ? 1 : 0,
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _openNotificationHub({int initialTab = 0}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => NotificationMessagingScreen(
+          initialTab: initialTab,
+          onCountsChanged: () => _pollPushNotifications(initial: true),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadDashboard() async {
@@ -115,6 +210,9 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
           TeacherDashboardTab(
             dashboard: _dashboard,
             aiInsights: _aiInsights,
+            unreadPushCount: _unreadPushCount + _unreadChatCount,
+            onOpenNotifications: () => _openNotificationHub(initialTab: 0),
+            onOpenChat: () => _openNotificationHub(initialTab: 1),
             isLoading: _loadingDashboard,
             errorMessage: _dashboardError,
             onRefresh: _loadDashboard,

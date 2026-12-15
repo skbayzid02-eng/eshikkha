@@ -4,6 +4,7 @@ import '../models/student_model.dart';
 import '../services/api_service.dart';
 import 'student_login_screen.dart';
 import 'guardian_home_screen.dart';
+import 'student_qr_code_screen.dart';
 
 class StudentProfileTab extends StatefulWidget {
   final StudentProfile? profile;
@@ -380,14 +381,20 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                               ],
                             ),
                           ),
-                          // Simulated QR icon
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
+                          // Live Attendance QR Code shortcut
+                          InkWell(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const StudentQrCodeScreen()),
                             ),
-                            child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Color(0xFF0F172A)),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Color(0xFF0F172A)),
+                            ),
                           ),
                         ],
                       ),

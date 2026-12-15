@@ -26,6 +26,7 @@ use App\Models\StudentMessage;
 use App\Models\Textbook;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\QrTokenService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -912,6 +913,115 @@ class StudentApiController extends Controller
     }
 
     /**
+     * Generate a unique cryptographically signed QR code for the authenticated student
+     * along with their real-time today attendance date & arrival time.
+     */
+    public function qrCode(Request $request, QrTokenService $qrTokenService): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || $user->role !== 'student') {
+            return response()->json([
+                'success' => false,
+                'message' => 'শুধুমাত্র শিক্ষার্থী অ্যাকাউন্ট থেকে নিজস্ব হাজিরা QR কোড তৈরি করা যাবে।',
+            ], 403);
+        }
+
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        $signed = $qrTokenService->generateForStudent($student);
+
+        return response()->json([
+            'success' => true,
+            'qr_token' => $signed['token'],
+            'expires_at' => $signed['expires_at'],
+            'expires_in_seconds' => $signed['expires_in_seconds'],
+            'student' => [
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'admission_number' => $student->admission_number,
+                'class_name' => $student->academicClass?->name,
+                'section_name' => $student->section?->name,
+                'institution_name' => $student->institution?->name,
+                'blood_group' => $student->blood_group,
+            ],
+            'today_attendance' => $this->buildTodayAttendancePayload($student),
+        ]);
+    }
+
+    /**
+     * Lightweight polling endpoint for the student app to reflect live attendance
+     * date and time updates without rotating the displayed QR token.
+     */
+    public function qrAttendanceStatus(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || $user->role !== 'student') {
+            return response()->json([
+                'success' => false,
+                'message' => 'শুধুমাত্র শিক্ষার্থী অ্যাকাউন্ট থেকে এই তথ্য দেখা যাবে।',
+            ], 403);
+        }
+
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'today_attendance' => $this->buildTodayAttendancePayload($student),
+        ]);
+    }
+
+    /**
+     * Build consistent real-time today attendance date, time, and status payload for a student.
+     *
+     * @return array{marked: bool, date: string, status: ?string, time: ?string, scanned_at: ?string, verified_by: ?string, remarks: ?string}
+     */
+    protected function buildTodayAttendancePayload(Student $student): array
+    {
+        $today = Carbon::today()->toDateString();
+
+        $todayAttendance = Attendance::where('institution_id', $student->institution_id)
+            ->where('student_id', $student->id)
+            ->whereDate('date', $today)
+            ->latest('updated_at')
+            ->first();
+
+        $todayGate = GateAttendance::where('institution_id', $student->institution_id)
+            ->where('student_id', $student->id)
+            ->whereDate('date', $today)
+            ->first();
+
+        $arrivalTime = null;
+        if ($todayGate && $todayGate->entry_time) {
+            $arrivalTime = Carbon::parse($todayGate->entry_time)->format('h:i A');
+        } elseif ($todayAttendance) {
+            if (is_string($todayAttendance->remarks) && preg_match('/(\d{1,2}:\d{2}\s?[AP]M)/i', $todayAttendance->remarks, $m)) {
+                $arrivalTime = strtoupper($m[1]);
+            } else {
+                $arrivalTime = $todayAttendance->updated_at?->format('h:i A');
+            }
+        }
+
+        $isPresentOrLate = $todayAttendance !== null && in_array($todayAttendance->status, ['present', 'late'], true);
+
+        return [
+            'marked' => $isPresentOrLate,
+            'date' => $today,
+            'status' => $todayAttendance?->status,
+            'time' => $arrivalTime,
+            'scanned_at' => $todayAttendance?->updated_at?->toIso8601String(),
+            'verified_by' => $todayGate?->gate_number,
+            'remarks' => $todayAttendance?->remarks,
+        ];
+    }
+
+    /**
      * 5. Attendance History.
      */
     public function attendanceHistory(Request $request): JsonResponse
@@ -956,6 +1066,10 @@ class StudentApiController extends Controller
     {
         $today = Carbon::today()->toDateString();
         $todayAttendance = Attendance::where('student_id', $student->id)->whereDate('date', $today)->first();
+        $todayGate = GateAttendance::where('student_id', $student->id)->whereDate('date', $today)->first();
+        $todayEntryTime = $todayGate?->entry_time
+            ? Carbon::parse($todayGate->entry_time)->format('h:i A')
+            : $todayAttendance?->updated_at?->format('h:i A');
 
         $allAttendances = Attendance::where('student_id', $student->id)
             ->orderBy('date', 'desc')
@@ -981,6 +1095,7 @@ class StudentApiController extends Controller
                 default => 'অপেক্ষমান (Pending)',
             },
             'remarks' => $todayAttendance ? $todayAttendance->remarks : 'RFID Gate Entry: 07:54 AM',
+            'time' => $todayEntryTime,
             'date' => $today,
         ];
 

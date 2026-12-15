@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 import '../models/attendance_model.dart';
 import '../services/api_service.dart';
+import 'student_qr_code_screen.dart';
 
 class AttendanceDetailScreen extends StatefulWidget {
   final int studentId;
@@ -406,6 +407,32 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const StudentQrCodeScreen()),
+                );
+                if (mounted) {
+                  _loadAnalytics();
+                }
+              },
+              icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+              label: const Text(
+                'আমার হাজিরা QR কোড দেখুন',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: bgColor1,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
           ),
         ],
       ),

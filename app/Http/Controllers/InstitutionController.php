@@ -23,6 +23,8 @@ use App\Models\HostelMealLog;
 use App\Models\HostelRoom;
 use App\Models\Institution;
 use App\Models\Notice;
+use App\Models\PushCampaign;
+use App\Models\PushNotification;
 use App\Models\ResultEngineSetting;
 use App\Models\SeatPlan;
 use App\Models\SeatPlanAllocation;
@@ -37,6 +39,8 @@ use App\Models\Teacher;
 use App\Models\TeacherMessage;
 use App\Models\TeacherPayroll;
 use App\Models\TeacherSalaryStructure;
+use App\Models\User;
+use App\Models\UserDeviceToken;
 use App\Services\NotificationService;
 use App\Services\ResultEngineService;
 use Carbon\Carbon;
@@ -7667,5 +7671,158 @@ class InstitutionController extends Controller
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    /**
+     * Push Notification Center — Target teachers, classes, or students with real-time push alerts.
+     */
+    public function pushNotifications(): View
+    {
+        $institution = $this->getActiveInstitution();
+        $allInstitutions = Institution::all();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+
+        $teachers = $institution->teachers()->orderBy('name')->get(['id', 'user_id', 'name', 'employee_id', 'designation']);
+        $classes = $institution->academicClasses()->with('sections:id,academic_class_id,name')->orderBy('numeric_level')->get();
+        $students = $institution->students()->with('academicClass:id,name')->orderBy('name')->get(['id', 'user_id', 'academic_class_id', 'name', 'roll_number', 'admission_number']);
+
+        $campaigns = PushCampaign::where('institution_id', $institution->id)
+            ->latest()
+            ->take(30)
+            ->get();
+
+        $stats = [
+            'campaigns_count' => PushCampaign::where('institution_id', $institution->id)->count(),
+            'delivered_total' => PushNotification::where('institution_id', $institution->id)->count(),
+            'unread_total' => PushNotification::where('institution_id', $institution->id)->where('is_read', false)->count(),
+            'device_tokens_count' => UserDeviceToken::where('institution_id', $institution->id)->count(),
+            'fcm_configured' => NotificationService::isFcmConfigured(),
+        ];
+
+        return view('institution.push_notifications', compact(
+            'institution',
+            'allInstitutions',
+            'activeYear',
+            'allAcademicYears',
+            'teachers',
+            'classes',
+            'students',
+            'campaigns',
+            'stats'
+        ));
+    }
+
+    /**
+     * Send a targeted real-time push notification from Institution Admin Panel.
+     */
+    public function sendPushNotification(Request $request): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+
+        $validated = $request->validate([
+            'target_type' => ['required', 'in:all_teachers,specific_teacher,all_students,class_students,specific_student,all_users'],
+            'teacher_id' => ['nullable', 'integer', 'exists:teachers,id'],
+            'academic_class_id' => ['nullable', 'integer', 'exists:academic_classes,id'],
+            'section_id' => ['nullable', 'integer', 'exists:sections,id'],
+            'student_id' => ['nullable', 'integer', 'exists:students,id'],
+            'category' => ['required', 'string', 'max:50'],
+            'title' => ['required', 'string', 'max:255'],
+            'body' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $userIds = collect();
+        $targetLabel = '';
+
+        switch ($validated['target_type']) {
+            case 'all_teachers':
+                $userIds = User::where('institution_id', $institution->id)
+                    ->where('role', 'teacher')
+                    ->pluck('id');
+                $targetLabel = 'সকল শিক্ষক';
+                break;
+
+            case 'specific_teacher':
+                $teacher = $institution->teachers()->find($validated['teacher_id'] ?? 0);
+                if (! $teacher) {
+                    return back()->with('error', 'সঠিক শিক্ষক নির্বাচন করুন।');
+                }
+                if ($teacher->user_id) {
+                    $userIds = collect([$teacher->user_id]);
+                }
+                $targetLabel = "শিক্ষক: {$teacher->name}";
+                break;
+
+            case 'all_students':
+                $userIds = Student::where('institution_id', $institution->id)
+                    ->whereNotNull('user_id')
+                    ->pluck('user_id');
+                $targetLabel = 'সকল শিক্ষার্থী';
+                break;
+
+            case 'class_students':
+                $class = $institution->academicClasses()->find($validated['academic_class_id'] ?? 0);
+                if (! $class) {
+                    return back()->with('error', 'সঠিক শ্রেণি নির্বাচন করুন।');
+                }
+                $userIds = Student::where('institution_id', $institution->id)
+                    ->where('academic_class_id', $class->id)
+                    ->when($validated['section_id'] ?? null, fn ($q, $s) => $q->where('section_id', $s))
+                    ->whereNotNull('user_id')
+                    ->pluck('user_id');
+                $targetLabel = "শ্রেণি: {$class->name}";
+                break;
+
+            case 'specific_student':
+                $student = $institution->students()->find($validated['student_id'] ?? 0);
+                if (! $student) {
+                    return back()->with('error', 'সঠিক শিক্ষার্থী নির্বাচন করুন।');
+                }
+                if ($student->user_id) {
+                    $userIds = collect([$student->user_id]);
+                }
+                $targetLabel = "শিক্ষার্থী: {$student->name}";
+                break;
+
+            case 'all_users':
+                $userIds = User::where('institution_id', $institution->id)
+                    ->whereIn('role', ['teacher', 'student'])
+                    ->pluck('id');
+                $targetLabel = 'সকল শিক্ষক ও শিক্ষার্থী';
+                break;
+        }
+
+        $result = NotificationService::dispatchToUserIds(
+            institutionId: $institution->id,
+            userIds: $userIds,
+            title: $validated['title'],
+            body: $validated['body'],
+            type: $validated['category'],
+            data: [
+                'source' => 'admin_panel',
+                'target_type' => $validated['target_type'],
+                'target_label' => $targetLabel,
+                'sent_by' => Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন',
+            ],
+        );
+
+        PushCampaign::create([
+            'institution_id' => $institution->id,
+            'sent_by_user_id' => Auth::id(),
+            'sent_by_name' => Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন',
+            'target_type' => $validated['target_type'],
+            'target_label' => $targetLabel,
+            'category' => $validated['category'],
+            'title' => $validated['title'],
+            'body' => $validated['body'],
+            'recipient_count' => $result['recipient_count'],
+            'fcm_sent_count' => $result['fcm_sent_count'],
+            'delivery_channel' => $result['delivery_channel'],
+        ]);
+
+        return back()->with(
+            'success',
+            "পুশ নোটিফিকেশন সফলভাবে পাঠানো হয়েছে! প্রাপক: {$result['recipient_count']} জন (FCM: {$result['fcm_sent_count']})।"
+        );
     }
 }

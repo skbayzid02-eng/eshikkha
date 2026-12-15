@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\GuardianApiController;
+use App\Http\Controllers\Api\PushMessagingApiController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\TeacherApiController;
 use Illuminate\Support\Facades\Route;
@@ -11,13 +12,14 @@ Route::get('/health', function () {
         'app' => 'eShikkha Smart Education Platform',
         'timestamp' => now()->toIso8601String(),
     ]);
-});
+})->middleware('throttle:api-public');
 
 // Teacher Mobile App Routes
 Route::prefix('teacher')->group(function () {
-    Route::post('/login', [TeacherApiController::class, 'login']);
+    Route::post('/login', [TeacherApiController::class, 'login'])
+        ->middleware('throttle:auth-login');
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         Route::post('/logout', [TeacherApiController::class, 'logout']);
         Route::get('/profile', [TeacherApiController::class, 'profile']);
         Route::post('/change-password', [TeacherApiController::class, 'changePassword']);
@@ -29,7 +31,8 @@ Route::prefix('teacher')->group(function () {
         Route::post('/my-attendance/check-in', [TeacherApiController::class, 'myAttendanceCheckIn']);
         Route::get('/my-leaves', [TeacherApiController::class, 'myLeaves']);
         Route::post('/my-leaves', [TeacherApiController::class, 'applyMyLeave']);
-        Route::post('/qr-attendance/scan', [TeacherApiController::class, 'qrAttendanceScan']);
+        Route::post('/qr-attendance/scan', [TeacherApiController::class, 'qrAttendanceScan'])
+            ->middleware('throttle:qr-scan');
         Route::get('/qr-attendance/today', [TeacherApiController::class, 'qrAttendanceToday']);
         Route::post('/attendance', [TeacherApiController::class, 'submitAttendance']);
         Route::post('/gate-attendance', [TeacherApiController::class, 'submitGateAttendance']);
@@ -50,19 +53,33 @@ Route::prefix('teacher')->group(function () {
         Route::get('/messages', [TeacherApiController::class, 'getMessages']);
         Route::post('/messages/{teacherMessage}/read', [TeacherApiController::class, 'markMessageRead']);
         Route::get('/payrolls', [TeacherApiController::class, 'getPayrolls']);
+
+        // Real-time Push Notifications & Two-Way In-App Messaging
+        Route::post('/device-token', [PushMessagingApiController::class, 'registerDeviceToken']);
+        Route::get('/notifications', [PushMessagingApiController::class, 'notifications']);
+        Route::post('/notifications/read-all', [PushMessagingApiController::class, 'markAllNotificationsRead']);
+        Route::post('/notifications/{pushNotification}/read', [PushMessagingApiController::class, 'markNotificationRead']);
+        Route::get('/chat/contacts', [PushMessagingApiController::class, 'chatContacts']);
+        Route::get('/chat/threads', [PushMessagingApiController::class, 'chatThreads']);
+        Route::get('/chat/messages/{peerUserId}', [PushMessagingApiController::class, 'chatMessages']);
+        Route::post('/chat/messages', [PushMessagingApiController::class, 'sendChatMessage']);
     });
 });
 
 // Student Mobile App Routes
 Route::prefix('student')->group(function () {
-    // Public routes (Registration & initial catalog lookup ONLY)
-    Route::post('/register', [StudentApiController::class, 'register']);
-    Route::post('/login', [StudentApiController::class, 'login']);
-    Route::get('/available-classes', [StudentApiController::class, 'availableClasses']);
-    Route::get('/available-institutions', [StudentApiController::class, 'availableInstitutions']);
+    // Public routes (Registration & initial catalog lookup ONLY - Rate Limited)
+    Route::post('/register', [StudentApiController::class, 'register'])
+        ->middleware('throttle:auth-register');
+    Route::post('/login', [StudentApiController::class, 'login'])
+        ->middleware('throttle:auth-login');
+    Route::get('/available-classes', [StudentApiController::class, 'availableClasses'])
+        ->middleware('throttle:api-public');
+    Route::get('/available-institutions', [StudentApiController::class, 'availableInstitutions'])
+        ->middleware('throttle:api-public');
 
-    // Authenticated Student routes (Strict auth:sanctum)
-    Route::middleware('auth:sanctum')->group(function () {
+    // Authenticated Student routes (Strict auth:sanctum + Rate Limited)
+    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         Route::post('/classes', [StudentApiController::class, 'storeClass']);
         Route::post('/logout', [StudentApiController::class, 'logout']);
         Route::get('/navigation-hub', [StudentApiController::class, 'navigationHub']);
@@ -72,6 +89,10 @@ Route::prefix('student')->group(function () {
         Route::get('/profile', [StudentApiController::class, 'profile']);
         Route::get('/dashboard', [StudentApiController::class, 'dashboard']);
         Route::get('/attendance', [StudentApiController::class, 'attendanceHistory']);
+        Route::get('/qr-code', [StudentApiController::class, 'qrCode'])
+            ->middleware('throttle:qr-token');
+        Route::get('/qr-code/status', [StudentApiController::class, 'qrAttendanceStatus'])
+            ->middleware('throttle:qr-status');
         Route::get('/gate-attendance', [StudentApiController::class, 'gateAttendance']);
         Route::get('/class-attendance', [StudentApiController::class, 'classAttendance']);
         Route::get('/class-reports', [StudentApiController::class, 'classReports']);
@@ -92,18 +113,24 @@ Route::prefix('student')->group(function () {
         Route::get('/textbooks', [StudentApiController::class, 'textbooks']);
         Route::get('/textbooks/{id}/pdf', [StudentApiController::class, 'textbookPdf']);
         Route::post('/device-token', [StudentApiController::class, 'storeDeviceToken']);
-        Route::get('/notifications', [StudentApiController::class, 'notifications']);
-        Route::post('/notifications/{id}/read', [StudentApiController::class, 'markNotificationRead']);
+        Route::get('/notifications', [PushMessagingApiController::class, 'notifications']);
+        Route::post('/notifications/read-all', [PushMessagingApiController::class, 'markAllNotificationsRead']);
+        Route::post('/notifications/{pushNotification}/read', [PushMessagingApiController::class, 'markNotificationRead']);
+        Route::get('/chat/contacts', [PushMessagingApiController::class, 'chatContacts']);
+        Route::get('/chat/threads', [PushMessagingApiController::class, 'chatThreads']);
+        Route::get('/chat/messages/{peerUserId}', [PushMessagingApiController::class, 'chatMessages']);
+        Route::post('/chat/messages', [PushMessagingApiController::class, 'sendChatMessage']);
     });
 });
 
 // Guardian Multi-Child Mobile App Routes
 Route::prefix('guardian')->group(function () {
-    // Public routes (Login ONLY)
-    Route::post('/login', [GuardianApiController::class, 'login']);
+    // Public routes (Login ONLY - Rate Limited)
+    Route::post('/login', [GuardianApiController::class, 'login'])
+        ->middleware('throttle:auth-login');
 
-    // Authenticated Guardian routes (Strict auth:sanctum)
-    Route::middleware('auth:sanctum')->group(function () {
+    // Authenticated Guardian routes (Strict auth:sanctum + Rate Limited)
+    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         Route::get('/children', [GuardianApiController::class, 'getChildren']);
         Route::get('/children/{studentId}/dashboard', [GuardianApiController::class, 'getChildDashboard']);
         Route::get('/children/{studentId}/attendance-analytics', [GuardianApiController::class, 'childAttendanceAnalytics']);

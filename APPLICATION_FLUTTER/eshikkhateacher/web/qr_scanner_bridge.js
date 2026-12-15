@@ -88,6 +88,14 @@
         }
       }
 
+      if (!detector && typeof window.jsQR !== 'function') {
+        stop(viewId);
+        if (onError) {
+          onError('QR ডিকোডার লাইব্রেরি লোড হয়নি। ইন্টারনেট সংযোগ যাচাই করে পেজ রিফ্রেশ করুন অথবা নিচের ইনপুট ব্যবহার করুন।');
+        }
+        return;
+      }
+
       const scanFrame = async () => {
         if (!inst.stream || inst.video.readyState < 2) return;
         let code = null;
@@ -110,7 +118,7 @@
             ctx.drawImage(inst.video, 0, 0, canvas.width, canvas.height);
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const decoded = window.jsQR(imageData.data, imageData.width, imageData.height, {
-              inversionAttempts: 'dontInvert',
+              inversionAttempts: 'attemptBoth',
             });
             if (decoded && decoded.data) {
               code = String(decoded.data).trim();

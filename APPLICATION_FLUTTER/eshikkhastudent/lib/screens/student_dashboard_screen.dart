@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 import '../models/student_model.dart';
@@ -5,6 +6,8 @@ import '../models/textbook_model.dart';
 import '../services/api_service.dart';
 import 'guardian_home_screen.dart';
 import 'academic_details_screen.dart';
+import 'student_notification_chat_screen.dart';
+import 'student_qr_code_screen.dart';
 import 'student_home_tab.dart';
 import 'student_study_tab.dart';
 import 'student_attendance_tab.dart';
@@ -40,11 +43,98 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   String _todayAttendanceRemarks = 'RFID Gate Entry: 07:54 AM';
   double _attendancePercentage = 96.4;
   double _overallPercentage = 58.0;
+  Timer? _pushPollTimer;
+  int _lastPushId = 0;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _initRealtimePush();
+  }
+
+  @override
+  void dispose() {
+    _pushPollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initRealtimePush() async {
+    await _pollStudentPush(initial: true);
+    _pushPollTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => _pollStudentPush(initial: false),
+    );
+  }
+
+  Future<void> _pollStudentPush({required bool initial}) async {
+    final data = await ApiService.getStudentPushNotifications(
+      afterId: initial ? null : (_lastPushId > 0 ? _lastPushId : null),
+    );
+    if (!mounted || data['success'] != true) return;
+
+    final latestId = (data['latest_id'] as num?)?.toInt() ?? _lastPushId;
+    final incoming = data['notifications'] is List
+        ? (data['notifications'] as List).whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+
+    _lastPushId = latestId;
+
+    if (!initial && incoming.isNotEmpty) {
+      final latest = incoming.last;
+      if (latest['type']?.toString() == 'qr_attendance') {
+        final payload = latest['data'] is Map ? latest['data'] as Map : const {};
+        final liveStatus = payload['status']?.toString() ?? 'present';
+        final liveDate = payload['date']?.toString() ?? '';
+        final liveTime = payload['time']?.toString() ?? '';
+        setState(() {
+          _todayAttendanceStatus = liveStatus;
+          _todayAttendanceRemarks = liveTime.isNotEmpty
+              ? 'QR হাজিরা: $liveDate • $liveTime'
+              : (latest['body']?.toString() ?? _todayAttendanceRemarks);
+        });
+        _loadData();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: latest['type']?.toString() == 'qr_attendance'
+              ? const Color(0xFF059669)
+              : const Color(0xFF1E1B4B),
+          duration: const Duration(seconds: 5),
+          content: Text(
+            '${latest['title'] ?? 'নতুন নোটিফিকেশন'}: ${latest['body'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          action: SnackBarAction(
+            label: 'দেখুন',
+            textColor: const Color(0xFFA5B4FC),
+            onPressed: _openNotificationAndChat,
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openQrCodeScreen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const StudentQrCodeScreen()),
+    );
+    if (mounted) {
+      _loadData();
+    }
+  }
+
+  void _openNotificationAndChat() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudentNotificationChatScreen(
+          initialTab: 0,
+          onCountsChanged: () => _pollStudentPush(initial: true),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadData() async {
@@ -123,69 +213,6 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         name.contains('class 1 (') ||
         name.contains('প্রথম') ||
         name.contains('১ম');
-  }
-
-  void _showMessagesDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.mail_rounded, color: Color(0xFF2563EB)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                AppStrings.tr('teacher_messages_title'),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380, maxHeight: 420),
-          child: _messages.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('No messages from teachers yet.'),
-                )
-              : ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: _messages.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (ctx, i) {
-                    final m = _messages[i];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(
-                        backgroundColor: Color(0xFFEFF6FF),
-                        child: Icon(Icons.person, color: Color(0xFF2563EB)),
-                      ),
-                      title: Text(
-                        m['sender_name'] ?? 'Teacher',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(m['title'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                          Text(m['message'] ?? '', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(AppStrings.tr('close')),
-          ),
-        ],
-      ),
-    );
   }
 
   List<StudySubjectItem> _buildDefaultStudySubjects() {
@@ -362,6 +389,17 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                   ),
                   const Divider(),
                   ListTile(
+                    leading: const Icon(Icons.qr_code_2_rounded, color: Color(0xFF4F46E5)),
+                    title: const Text('আমার হাজিরা QR কোড', style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: const Text('সুরক্ষিত ইউনিক QR কোড ও লাইভ উপস্থিতির সময়'),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openQrCodeScreen();
+                    },
+                  ),
+                  const Divider(),
+                  ListTile(
                     leading: const Icon(Icons.analytics_outlined, color: Color(0xFFF59E0B)),
                     title: Text(AppStrings.tr('academic_details_title'), style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: const Text('Internal Marks, Grade Sheet & Official Marksheet'),
@@ -488,7 +526,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                         attendancePercentage: _attendancePercentage,
                         onRefresh: _loadData,
                         onOpenDrawer: _openDrawerMenu,
-                        onOpenMessages: _showMessagesDialog,
+                        onOpenMessages: _openNotificationAndChat,
+                        onOpenQrCode: _openQrCodeScreen,
                         onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
                       ),
                       StudentStudyTab(

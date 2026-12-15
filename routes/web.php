@@ -6,19 +6,25 @@ use App\Http\Controllers\InstitutionController;
 use App\Http\Controllers\SuperAdminController;
 use Illuminate\Support\Facades\Route;
 
-// Public Landing Page
+// Public Landing Page & Authentication (CSRF + HTTPS + Rate Limiting)
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/login', [HomeController::class, 'login'])->name('login');
-Route::post('/login', [HomeController::class, 'authenticate'])->name('login.post');
+Route::post('/login', [HomeController::class, 'authenticate'])
+    ->middleware('throttle:auth-login')
+    ->name('login.post');
 Route::get('/logout', [HomeController::class, 'logout'])->name('logout');
 Route::post('/logout', [HomeController::class, 'logout'])->name('logout.post');
-Route::post('/register-institution', [HomeController::class, 'registerInstitution'])->name('register-institution');
+Route::post('/register-institution', [HomeController::class, 'registerInstitution'])
+    ->middleware('throttle:auth-register')
+    ->name('register-institution');
 
 // One-click quick demo switcher
-Route::get('/quick-login/{role}/{institutionId?}', [HomeController::class, 'quickLogin'])->name('quick-login');
+Route::get('/quick-login/{role}/{institutionId?}', [HomeController::class, 'quickLogin'])
+    ->middleware('throttle:admin-panel')
+    ->name('quick-login');
 
-// Super Admin Panel (Platform Owner - Only for Me)
-Route::prefix('super-admin')->name('super-admin.')->group(function () {
+// Super Admin Panel (Platform Owner - Rate Limited)
+Route::prefix('super-admin')->name('super-admin.')->middleware('throttle:admin-panel')->group(function () {
     Route::get('/', [SuperAdminController::class, 'dashboard'])->name('dashboard');
     Route::get('/institutions', [SuperAdminController::class, 'institutions'])->name('institutions');
     Route::post('/institutions', [SuperAdminController::class, 'storeInstitution'])->name('institutions.store');
@@ -31,8 +37,8 @@ Route::prefix('super-admin')->name('super-admin.')->group(function () {
     Route::get('/subscriptions', [SuperAdminController::class, 'subscriptions'])->name('subscriptions');
 });
 
-// Institution Management Panel (School, College, University, Madrasah)
-Route::prefix('institution')->name('institution.')->group(function () {
+// Institution Management Panel (School, College, University, Madrasah - Rate Limited)
+Route::prefix('institution')->name('institution.')->middleware('throttle:admin-panel')->group(function () {
     Route::get('/', [InstitutionController::class, 'dashboard'])->name('dashboard');
     Route::get('/switch/{id}', [InstitutionController::class, 'switchTenant'])->name('switch');
     Route::get('/classes', [InstitutionController::class, 'classes'])->name('classes');
@@ -86,6 +92,8 @@ Route::prefix('institution')->name('institution.')->group(function () {
     Route::delete('/auto-bell/{bellSchedule}', [InstitutionController::class, 'destroyBellSchedule'])->name('auto-bell.destroy');
     Route::get('/notices', [InstitutionController::class, 'notices'])->name('notices');
     Route::post('/notices', [InstitutionController::class, 'storeNotice'])->name('notices.store');
+    Route::get('/push-notifications', [InstitutionController::class, 'pushNotifications'])->name('push-notifications');
+    Route::post('/push-notifications/send', [InstitutionController::class, 'sendPushNotification'])->name('push-notifications.send');
     Route::get('/academic-years', [InstitutionController::class, 'academicYears'])->name('academic-years');
     Route::post('/academic-years', [InstitutionController::class, 'storeAcademicYear'])->name('academic-years.store');
     Route::get('/academic-years/switch/{id}', [InstitutionController::class, 'switchAcademicYear'])->name('academic-years.switch');
@@ -97,7 +105,9 @@ Route::prefix('institution')->name('institution.')->group(function () {
 
     // QR হাজিরা
     Route::get('/qr-attendance', [InstitutionController::class, 'qrAttendance'])->name('qr-attendance');
-    Route::post('/qr-attendance/scan', [InstitutionController::class, 'qrAttendanceScan'])->name('qr-attendance.scan');
+    Route::post('/qr-attendance/scan', [InstitutionController::class, 'qrAttendanceScan'])
+        ->middleware('throttle:qr-scan')
+        ->name('qr-attendance.scan');
     Route::get('/qr-attendance/print', [InstitutionController::class, 'qrAttendancePrint'])->name('qr-attendance.print');
 
     // আইডি কার্ড (ID Card)

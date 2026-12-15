@@ -4770,6 +4770,52 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>> getStudentQrCode() async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/qr-code'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      final decoded = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
+      if (decoded is Map<String, dynamic>) {
+        decoded['status_code'] = response.statusCode;
+        return decoded;
+      }
+      return {'success': false, 'status_code': response.statusCode};
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'সার্ভারের সাথে সংযোগ করা যায়নি। ইন্টারনেট ও লগইন যাচাই করুন।',
+        'error': e.toString(),
+      };
+    }
+  }
+
+  static Future<Map<String, dynamic>> getStudentQrAttendanceStatus() async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/qr-code/status'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      final decoded = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
+      if (decoded is Map<String, dynamic>) {
+        decoded['status_code'] = response.statusCode;
+        return decoded;
+      }
+      return {'success': false, 'status_code': response.statusCode};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
   static Future<bool> registerDeviceToken(String token, {String platform = 'android', bool isGuardian = false}) async {
     try {
       final url = isGuardian ? '$guardianBaseUrl/device-token' : '$studentBaseUrl/device-token';
@@ -4781,8 +4827,139 @@ class ApiService {
         request.headers.set('Authorization', 'Bearer $currentAuthToken');
       }
       request.add(utf8.encode(jsonEncode({
-        'token': token,
+        'device_token': token,
         'platform': platform,
+      })));
+      final response = await request.close();
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getStudentPushNotifications({int? afterId}) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final url = afterId != null && afterId > 0
+          ? '$studentBaseUrl/notifications?after_id=$afterId'
+          : '$studentBaseUrl/notifications';
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 200) {
+        return jsonDecode(body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return {'success': false, 'notifications': [], 'unread_count': 0, 'unread_chat_count': 0};
+  }
+
+  static Future<bool> markStudentPushNotificationRead(int notificationId) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.postUrl(Uri.parse('$studentBaseUrl/notifications/$notificationId/read'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> markAllStudentPushNotificationsRead() async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.postUrl(Uri.parse('$studentBaseUrl/notifications/read-all'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getStudentChatContacts({String? search}) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final q = (search != null && search.trim().isNotEmpty) ? '?search=${Uri.encodeQueryComponent(search.trim())}' : '';
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/chat/contacts$q'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        if (data['contacts'] is List) {
+          return (data['contacts'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<List<Map<String, dynamic>>> getStudentChatThreads() async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/chat/threads'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        if (data['threads'] is List) {
+          return (data['threads'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<List<Map<String, dynamic>>> getStudentChatMessages(int peerUserId) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/chat/messages/$peerUserId'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        if (data['messages'] is List) {
+          return (data['messages'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<bool> sendStudentChatMessage({required int receiverUserId, required String body}) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      final request = await client.postUrl(Uri.parse('$studentBaseUrl/chat/messages'));
+      request.headers.set('content-type', 'application/json');
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      request.add(utf8.encode(jsonEncode({
+        'receiver_user_id': receiverUserId,
+        'body': body.trim(),
       })));
       final response = await request.close();
       return response.statusCode == 200;
