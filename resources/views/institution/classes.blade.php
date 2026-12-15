@@ -35,6 +35,74 @@
     </div>
     @endif
 
+    <!-- Academic Year Selector & Switcher Bar -->
+    @if(isset($allAcademicYears) && $allAcademicYears->isNotEmpty())
+    <div class="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
+                <i class="fa-solid fa-graduation-cap"></i>
+            </div>
+            <div>
+                <span class="text-slate-500 font-semibold">সক্রিয় শিক্ষাবর্ষ:</span>
+                <span class="font-extrabold text-indigo-900 ml-1 font-mono text-sm">{{ $activeYear?->name ?? '২০২৬' }}</span>
+                @if($activeYear?->is_current)
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 ml-1.5">বর্তমান</span>
+                @endif
+                <span class="text-slate-400 block text-[11px] sm:inline sm:ml-2">শ্রেণির শিক্ষার্থী সংখ্যা এই শিক্ষাবর্ষ অনুযায়ী ফিল্টার করা হয়েছে</span>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-slate-400 font-bold mr-1 text-[11px]">বছর পরিবর্তন:</span>
+            @foreach($allAcademicYears as $ay)
+            <a href="{{ route('institution.academic-years.switch', $ay->id) }}" class="px-2.5 py-1 rounded-lg text-xs font-bold font-mono transition {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200' }}">
+                {{ $ay->name }}
+            </a>
+            @endforeach
+        </div>
+    </div>
+    @endif
+
+    @if($classes->isEmpty())
+    <!-- Zero State Alert when No Classes in this Academic Year -->
+    <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-900">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শ্রেণি বা শাখা যুক্ত করা হয়নি (সব ০ দেখাচ্ছে)।</div>
+                <div class="text-[11px] text-amber-700 mt-0.5">পূর্ববর্তী শিক্ষাবর্ষের ডেটাবেস তথ্য সম্পূর্ণ অক্ষুণ্ণ রয়েছে। এই বছরে ক্লাস পরিচালনা করতে নতুন শ্রেণি তৈরি করুন।</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <button @click="createModal = true" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-plus text-[10px]"></i>
+                <span>+ নতুন শ্রেণি তৈরি করুন</span>
+            </button>
+        </div>
+    </div>
+    @elseif($classes->sum('students_count') === 0)
+    <!-- Zero State Alert for Academic Year with classes but no enrollments -->
+    <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-900">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শ্রেণিতে শিক্ষার্থী এনরোল করা হয়নি (সব ০ দেখাচ্ছে)।</div>
+                <div class="text-[11px] text-amber-700 mt-0.5">পূর্ববর্তী বছরের ডেটা অক্ষুণ্ণ রয়েছে। নতুন শিক্ষাবর্ষে শ্রেণিতে শিক্ষার্থী যোগ করতে এনরোলমেন্ট শুরু করুন।</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <a href="{{ route('institution.academic-years') }}" class="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-user-plus text-[10px]"></i>
+                <span>+ শিক্ষার্থী এনরোল করুন</span>
+            </a>
+        </div>
+    </div>
+    @endif
+
     <!-- Metrics Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -67,7 +135,7 @@
                 </span>
             </div>
             <div class="text-2xl font-black text-slate-900 font-mono">{{ $classes->sum('students_count') }}</div>
-            <div class="text-[11px] text-slate-400 mt-1">শ্রেণিগুলোতে মোট শিক্ষার্থী</div>
+            <div class="text-[11px] text-slate-400 mt-1">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ ভর্তি শিক্ষার্থী</div>
         </div>
 
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -124,7 +192,7 @@
                 <div class="mb-4">
                     <a href="{{ route('institution.students', ['class_id' => $c->id]) }}" class="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-emerald-700 font-medium">
                         <i class="fa-solid fa-user-graduate text-emerald-600"></i>
-                        <span class="font-bold font-mono text-slate-800">{{ $c->students_count }}</span> জন শিক্ষার্থী ভর্তি আছেন
+                        <span class="font-bold font-mono text-slate-800">{{ $c->students_count }}</span> জন শিক্ষার্থী ({{ $activeYear?->name ?? '' }})
                         <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
                     </a>
                 </div>
@@ -186,13 +254,13 @@
             <div class="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl mx-auto mb-4">
                 <i class="fa-solid fa-shapes"></i>
             </div>
-            <h3 class="text-base font-bold text-slate-800">এখনো কোনো শ্রেণি তৈরি করা হয়নি</h3>
+            <h3 class="text-base font-bold text-slate-800">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ এখনো কোনো শ্রেণি যোগ করা হয়নি</h3>
             <p class="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-6">
-                আপনার প্রতিষ্ঠানের শিক্ষার্থীদের ভর্তি ও ম্যানেজ করতে প্রথমেই আপনার প্রয়োজনীয় শ্রেণিগুলো (যেমন: ষষ্ঠ শ্রেণি, নবম শ্রেণি, প্লে গ্রুপ ইত্যাদি) তৈরি করে নিন।
+                পূর্ববর্তী শিক্ষাবর্ষের সকল শ্রেণি ও শিক্ষার্থী ডেটা অক্ষুণ্ণ রয়েছে। শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ পাঠদান শুরু করতে নতুন শ্রেণি তৈরি করুন।
             </p>
             <button @click="createModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl inline-flex items-center gap-2 shadow-sm transition">
                 <i class="fa-solid fa-plus"></i>
-                <span>প্রথম শ্রেণি তৈরি করুন</span>
+                <span>+ নতুন শ্রেণি তৈরি করুন</span>
             </button>
         </div>
         @endforelse

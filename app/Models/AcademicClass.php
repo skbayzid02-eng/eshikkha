@@ -13,11 +13,17 @@ class AcademicClass extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'name',
         'numeric_level',
         'group',
         'medium',
     ];
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
+    }
 
     public function institution(): BelongsTo
     {
@@ -34,6 +40,11 @@ class AcademicClass extends Model
         return $this->hasMany(Student::class);
     }
 
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(StudentEnrollment::class);
+    }
+
     public function exams(): HasMany
     {
         return $this->hasMany(Exam::class);
@@ -47,5 +58,15 @@ class AcademicClass extends Model
     public function classRoutines(): HasMany
     {
         return $this->hasMany(ClassRoutine::class);
+    }
+
+    public function homeworks(): HasMany
+    {
+        return $this->hasMany(Homework::class);
+    }
+
+    public function classReports(): HasMany
+    {
+        return $this->hasMany(ClassReport::class);
     }
 }

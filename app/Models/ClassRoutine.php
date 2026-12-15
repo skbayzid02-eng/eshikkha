@@ -12,6 +12,7 @@ class ClassRoutine extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'academic_class_id',
         'class_name',
         'section_id',
@@ -37,6 +38,11 @@ class ClassRoutine extends Model
     public function institution(): BelongsTo
     {
         return $this->belongsTo(Institution::class);
+    }
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
     }
 
     public function academicClass(): BelongsTo

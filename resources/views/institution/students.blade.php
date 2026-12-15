@@ -3,18 +3,108 @@
 @section('page_title', 'শিক্ষার্থী ব্যবস্থাপনা ও ভর্তি')
 
 @section('content')
-<div class="space-y-6" x-data="{ addModal: false }">
+<div class="space-y-6" x-data="{
+    addModal: false,
+    reportModal: false,
+    reportTab: 'send',
+    activeStudent: null,
+    activeReports: [],
+    category: 'দৈনিক অগ্রগতি রিপোর্ট',
+    title: '',
+    message: '',
+    attachmentPreview: null,
+    attachmentKind: null,
+    attachmentName: '',
+    sendSms: true,
+    sendApp: true,
+
+    openReportModal(student, reports) {
+        this.activeStudent = student;
+        this.activeReports = reports || [];
+        this.reportTab = 'send';
+        this.category = 'দৈনিক অগ্রগতি রিপোর্ট';
+        this.title = 'আজকের ক্লাসে পারফরম্যান্স ও অগ্রগতি';
+        this.message = '';
+        this.clearAttachment();
+        this.sendSms = true;
+        this.sendApp = true;
+        this.reportModal = true;
+    },
+
+    setPreset(type, titleText, descText = '') {
+        this.category = type;
+        this.title = titleText;
+        if (descText && !this.message) {
+            this.message = descText;
+        }
+    },
+
+    handleAttachmentChange(e) {
+        const file = e.target.files[0];
+        if (this.attachmentPreview && this.attachmentPreview.startsWith('blob:')) {
+            URL.revokeObjectURL(this.attachmentPreview);
+        }
+        if (file) {
+            this.attachmentName = file.name;
+            if (file.type.startsWith('image/')) {
+                this.attachmentKind = 'image';
+                this.attachmentPreview = URL.createObjectURL(file);
+            } else if (file.type.startsWith('video/')) {
+                this.attachmentKind = 'video';
+                this.attachmentPreview = URL.createObjectURL(file);
+            } else if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+                this.attachmentKind = 'pdf';
+                this.attachmentPreview = null;
+            } else {
+                this.attachmentKind = 'file';
+                this.attachmentPreview = null;
+            }
+        } else {
+            this.attachmentPreview = null;
+            this.attachmentKind = null;
+            this.attachmentName = '';
+        }
+    },
+
+    clearAttachment() {
+        if (this.attachmentPreview && this.attachmentPreview.startsWith('blob:')) {
+            URL.revokeObjectURL(this.attachmentPreview);
+        }
+        this.attachmentPreview = null;
+        this.attachmentKind = null;
+        this.attachmentName = '';
+        if (this.$refs.attachmentInput) {
+            this.$refs.attachmentInput.value = '';
+        }
+    }
+}">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold text-slate-900">শিক্ষার্থী তালিকা</h1>
             <p class="text-xs text-slate-500 mt-1">{{ $institution->name }} এর সকল শ্রেণির শিক্ষার্থী বিবরণ</p>
         </div>
-
-        <button @click="addModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition">
-            <i class="fa-solid fa-user-plus"></i>
-            <span>নতুন শিক্ষার্থী ভর্তি</span>
-        </button>
     </div>
+
+    <!-- Active Academic Year Bar -->
+    @if(isset($activeYear))
+    <div class="bg-indigo-50 border border-indigo-200 px-4 py-2.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2 flex-wrap">
+            <i class="fa-solid fa-graduation-cap text-indigo-600 text-sm"></i>
+            <span class="text-slate-600">বর্তমান শিক্ষাবর্ষ:</span>
+            <span class="font-bold text-indigo-800 font-mono text-sm">{{ $activeYear->name }}</span>
+            <span class="text-slate-500">• এই শিক্ষাবর্ষে এনরোলকৃত শিক্ষার্থী তালিকা প্রদর্শিত হচ্ছে</span>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+            @if(isset($allAcademicYears))
+            @foreach($allAcademicYears as $ay)
+            <a href="{{ route('institution.academic-years.switch', $ay->id) }}" class="px-2.5 py-1 rounded-lg text-xs font-bold font-mono transition {{ ($activeYear->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200' }}">
+                {{ $ay->name }}
+            </a>
+            @endforeach
+            @endif
+        </div>
+    </div>
+    @endif
 
     <!-- Filters & Search -->
     <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -56,7 +146,8 @@
                         <th class="px-6 py-3.5">শ্রেণি ও শাখা</th>
                         <th class="px-6 py-3.5">অভিভাবক ও মোবাইল</th>
                         <th class="px-6 py-3.5">রক্তের গ্রুপ</th>
-                        <th class="px-6 py-3.5 text-right">স্ট্যাটাস</th>
+                        <th class="px-6 py-3.5">স্ট্যাটাস</th>
+                        <th class="px-6 py-3.5 text-center">একশন / অভিভাবককে রিপোর্ট</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -72,7 +163,7 @@
                             <div class="text-[11px] text-emerald-600 font-medium">{{ $st->section?->name }} ({{ $st->section?->shift }})</div>
                         </td>
                         <td class="px-6 py-4">
-                            <div class="text-slate-800">{{ $st->guardian_name }}</div>
+                            <div class="text-slate-800 font-medium">{{ $st->guardian_name }}</div>
                             <div class="text-[11px] font-mono text-slate-500">{{ $st->guardian_phone }}</div>
                         </td>
                         <td class="px-6 py-4">
@@ -80,15 +171,42 @@
                                 {{ $st->blood_group ?? 'N/A' }}
                             </span>
                         </td>
-                        <td class="px-6 py-4 text-right">
+                        <td class="px-6 py-4">
                             <span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800">
                                 সক্রিয় (Active)
                             </span>
                         </td>
+                        <td class="px-6 py-4 text-center">
+                            <button type="button" 
+                                    @click="openReportModal(@js($st), @js($st->messages))"
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs hover:shadow-sm transition hover:scale-102 cursor-pointer">
+                                <i class="fa-solid fa-paper-plane text-[10px]"></i>
+                                <span>রিপোর্ট / SMS পাঠান</span>
+                                @if($st->messages && $st->messages->count() > 0)
+                                <span class="ml-1 px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono" title="{{ $st->messages->count() }}টি পূর্বে প্রেরিত রিপোর্ট">
+                                    {{ $st->messages->count() }}
+                                </span>
+                                @endif
+                            </button>
+                        </td>
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="6" class="px-6 py-12 text-center text-slate-400">কোনো শিক্ষার্থী পাওয়া যায়নি।</td>
+                        <td colspan="7" class="px-6 py-12 text-center text-slate-400">
+                            <div class="space-y-2">
+                                <i class="fa-solid fa-user-graduate text-3xl text-slate-300"></i>
+                                <div class="font-bold text-slate-600">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
+                                <div class="text-xs text-slate-400">নতুন শিক্ষার্থী ভর্তি করুন অথবা শিক্ষাবর্ষ ও এনরোলমেন্ট পেজ থেকে শিক্ষার্থীদের এনরোল সম্পন্ন করুন।</div>
+                                <div class="pt-2 flex items-center justify-center gap-2">
+                                    <button @click="addModal = true" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition">
+                                        + নতুন শিক্ষার্থী ভর্তি
+                                    </button>
+                                    <a href="{{ route('institution.academic-years') }}" class="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs border border-indigo-200 transition">
+                                        + শিক্ষার্থী এনরোল পেজ
+                                    </a>
+                                </div>
+                            </div>
+                        </td>
                     </tr>
                     @endforelse
                 </tbody>
@@ -103,8 +221,8 @@
     </div>
 
     <!-- Modal: Add Student -->
-    <div x-show="addModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" style="display: none;">
-        <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl relative"
+    <div x-show="addModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] my-auto flex flex-col shadow-2xl relative overflow-hidden border border-slate-200"
              @click.away="addModal = false"
              x-data="{
                 sameAddress: false,
@@ -126,9 +244,9 @@
                 }
              }">
             <!-- Modal Header -->
-            <div class="flex items-center justify-between p-5 sm:p-6 border-b border-slate-200">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
                 <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg">
+                    <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg shrink-0">
                         <i class="fa-solid fa-user-plus"></i>
                     </div>
                     <div>
@@ -136,8 +254,10 @@
                         <p class="text-xs text-slate-500">শিক্ষার্থীর যাবতীয় তথ্য পূরণ করে ভর্তি প্রক্রিয়া সম্পন্ন করুন</p>
                     </div>
                 </div>
-                <button @click="addModal = false" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition">
+                <button @click="addModal = false" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
                     <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
                 </button>
             </div>
 
@@ -331,6 +451,250 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Modal: Send Individual Report / SMS to Specific Student Guardian -->
+    <div x-show="reportModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] my-auto flex flex-col shadow-2xl relative overflow-hidden border border-slate-200"
+             @click.away="reportModal = false">
+            
+            <!-- Modal Header -->
+            <div class="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white p-5 sm:p-6 flex items-center justify-between">
+                <div class="flex items-center gap-3.5">
+                    <div class="w-11 h-11 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center text-lg shadow-inner">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h3 class="font-bold text-base sm:text-lg">অভিভাবককে একক রিপোর্ট ও SMS পাঠান</h3>
+                            <span class="text-[10px] font-mono bg-white/20 px-2 py-0.5 rounded-full">একক শিক্ষার্থী</span>
+                        </div>
+                        <p class="text-xs text-blue-100 mt-0.5">
+                            শুধু নির্বাচিত শিক্ষার্থীর অভিভাবকের অ্যাপে সরাসরি রিপোর্ট, ছবি ও নোটিফিকেশন প্রদান করুন
+                        </p>
+                    </div>
+                </div>
+
+                <button type="button" @click="reportModal = false" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Target Student & Guardian Info Banner -->
+            <div class="bg-slate-50 border-b border-slate-200 px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-user-graduate"></i>
+                    </div>
+                    <div>
+                        <div class="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                            <span x-text="activeStudent?.name"></span>
+                            <span class="text-slate-400 font-normal">|</span>
+                            <span class="text-indigo-600 font-mono font-bold" x-text="'রোল #' + (activeStudent?.roll_number || '')"></span>
+                        </div>
+                        <div class="text-slate-500 text-[11px] mt-0.5">
+                            <span x-text="activeStudent?.academic_class?.name || 'শ্রেণি'"></span> • 
+                            <span x-text="activeStudent?.section?.name || 'শাখা'"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-right">
+                    <div class="text-[10px] text-slate-400 font-semibold uppercase">অভিভাবক</div>
+                    <div class="font-bold text-slate-800" x-text="activeStudent?.guardian_name || 'অভিভাবকের নাম নেই'"></div>
+                    <div class="text-[11px] font-mono text-emerald-600 font-bold" x-text="activeStudent?.guardian_phone || 'মোবাইল নেই'"></div>
+                </div>
+            </div>
+
+            <!-- Tabs: নতুন রিপোর্ট পাঠান vs পূর্বের ইতিহাস -->
+            <div class="px-5 sm:px-6 pt-3 border-b border-slate-200 flex items-center gap-4 text-xs bg-white">
+                <button type="button" @click="reportTab = 'send'" 
+                        :class="reportTab === 'send' ? 'text-blue-600 font-extrabold border-b-2 border-blue-600 pb-2.5' : 'text-slate-500 hover:text-slate-800 font-semibold pb-2.5'"
+                        class="flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-pen-fancy"></i>
+                    <span>নতুন রিপোর্ট / SMS লিখুন</span>
+                </button>
+                <button type="button" @click="reportTab = 'history'" 
+                        :class="reportTab === 'history' ? 'text-blue-600 font-extrabold border-b-2 border-blue-600 pb-2.5' : 'text-slate-500 hover:text-slate-800 font-semibold pb-2.5'"
+                        class="flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                    <span>পূর্বে পাঠানো রিপোর্ট (<span x-text="activeReports.length"></span>)</span>
+                </button>
+            </div>
+
+            <!-- TAB 1: FORM TO SEND REPORT -->
+            <div x-show="reportTab === 'send'" class="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs">
+                <form :action="'/institution/students/' + (activeStudent?.id || 0) + '/send-report'" method="POST" enctype="multipart/form-data" class="space-y-4">
+                    @csrf
+
+                    <!-- Quick Preset Buttons -->
+                    <div>
+                        <label class="block text-slate-600 font-bold mb-1.5">দ্রুত বিষয় নির্বাচন (Presets):</label>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" @click="setPreset('দৈনিক অগ্রগতি রিপোর্ট', 'আজকের ক্লাসে পারফরম্যান্স ও পাঠোন্নতি')" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold border border-blue-200 transition">
+                                📊 অগ্রগতি রিপোর্ট
+                            </button>
+                            <button type="button" @click="setPreset('উপস্থিতি সংক্রান্ত', 'আজকের ক্লাসে অনুপস্থিতি / দেরি সতর্কতা')" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold border border-amber-200 transition">
+                                ⏱️ উপস্থিতি সতর্কতা
+                            </button>
+                            <button type="button" @click="setPreset('শ্রেণি পরীক্ষা / হোমওয়ার্ক', 'ক্লাস টেস্ট ও হোমওয়ার্ক সংক্রান্ত রিপোর্ট')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200 transition">
+                                📝 পরীক্ষা / হোমওয়ার্ক
+                            </button>
+                            <button type="button" @click="setPreset('আচরণ / শৃঙ্খলা', 'শ্রেণিকক্ষে আচরণ ও শৃঙ্খলা সংক্রান্ত নোটিশ')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold border border-rose-200 transition">
+                                ⚠️ শৃঙ্খলা সংক্রান্ত
+                            </button>
+                            <button type="button" @click="setPreset('জরুরী নোটিশ', 'জরুরী নোটিশ ও বিশেষ বার্তা')" class="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 font-semibold border border-purple-200 transition">
+                                🔔 জরুরী নোটিশ
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Category & Title Grid -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-slate-700 font-bold mb-1">রিপোর্টের ধরন / ক্যাটাগরি <span class="text-rose-500">*</span></label>
+                            <select name="category" x-model="category" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 font-semibold">
+                                <option value="দৈনিক অগ্রগতি রিপোর্ট">দৈনিক অগ্রগতি রিপোর্ট</option>
+                                <option value="উপস্থিতি সংক্রান্ত">উপস্থিতি সংক্রান্ত</option>
+                                <option value="শ্রেণি পরীক্ষা / হোমওয়ার্ক">শ্রেণি পরীক্ষা / হোমওয়ার্ক</option>
+                                <option value="আচরণ / শৃঙ্খলা">আচরণ / শৃঙ্খলা</option>
+                                <option value="স্বাস্থ্য সংক্রান্ত">স্বাস্থ্য সংক্রান্ত</option>
+                                <option value="জরুরী নোটিশ">জরুরী নোটিশ</option>
+                                <option value="সাধারণ বার্তা">সাধারণ বার্তা</option>
+                            </select>
+                        </div>
+
+                        <div class="sm:col-span-2">
+                            <label class="block text-slate-700 font-bold mb-1">রিপোর্টের শিরোনাম / বিষয় <span class="text-rose-500">*</span></label>
+                            <input type="text" name="title" x-model="title" required placeholder="যেমন: আজকের ক্লাসে মনোযোগ ও উপস্থিতি রিপোর্ট" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-blue-500 font-bold">
+                        </div>
+                    </div>
+
+                    <!-- Message Textarea ("কিছু লিখে") -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="text-slate-700 font-bold">বার্তা / বিস্তারিত বিবরণ <span class="text-rose-500">*</span></label>
+                            <span class="text-[10px] text-slate-400 font-mono" x-text="message.length + ' অক্ষর'"></span>
+                        </div>
+                        <textarea name="message" x-model="message" required rows="4" placeholder="অভিভাবকের উদ্দেশ্যে বিস্তারিত বার্তা বা রিপোর্ট লিখুন..." class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 focus:outline-none focus:border-blue-500 leading-relaxed"></textarea>
+                    </div>
+
+                    <!-- Media / File Upload (Image, Video, PDF, Documents) -->
+                    <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                        <label class="block text-slate-700 font-bold flex items-center justify-between gap-2 flex-wrap">
+                            <span class="flex items-center gap-1.5">
+                                <i class="fa-solid fa-paperclip text-blue-600"></i>
+                                <span>ছবি, ভিডিও, পিডিএফ (PDF) বা যেকোনো ফাইল যুক্ত করুন:</span>
+                            </span>
+                            <span class="text-[10px] font-normal text-slate-500">ঐচ্ছিক (JPG, PNG, MP4, MOV, PDF, DOC - সর্বোচ্চ 50MB)</span>
+                        </label>
+
+                        <div class="flex items-center gap-3">
+                            <input type="file" name="attachment" x-ref="attachmentInput" @change="handleAttachmentChange($event)" accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-600 file:text-white hover:file:bg-blue-700 cursor-pointer">
+                        </div>
+
+                        <!-- Live Attachment Preview -->
+                        <div x-show="attachmentKind" class="pt-2 relative inline-block max-w-full">
+                            <template x-if="attachmentKind === 'image'">
+                                <img :src="attachmentPreview" alt="Report Attachment Preview" class="max-h-40 rounded-xl border border-slate-300 shadow-sm object-cover">
+                            </template>
+                            <template x-if="attachmentKind === 'video'">
+                                <video :src="attachmentPreview" controls class="max-h-48 rounded-xl border border-slate-300 shadow-sm bg-black"></video>
+                            </template>
+                            <template x-if="attachmentKind === 'pdf' || attachmentKind === 'file'">
+                                <div class="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 shadow-2xs">
+                                    <i class="fa-solid text-lg" :class="attachmentKind === 'pdf' ? 'fa-file-pdf text-rose-600' : 'fa-file-lines text-blue-600'"></i>
+                                    <span class="font-bold text-slate-700 text-xs max-w-xs truncate" x-text="attachmentName"></span>
+                                </div>
+                            </template>
+                            <button type="button" @click="clearAttachment()" class="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs shadow-md hover:bg-rose-700 transition">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Delivery Channels -->
+                    <div class="p-3.5 bg-indigo-50/70 border border-indigo-100 rounded-2xl space-y-2">
+                        <div class="font-bold text-indigo-900 text-xs flex items-center gap-1.5">
+                            <i class="fa-solid fa-bullhorn text-indigo-600"></i>
+                            <span>ডেলিভারি মাধ্যম নির্বাচন:</span>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-4 text-xs">
+                            <label class="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                                <input type="checkbox" name="send_app" value="1" x-model="sendApp" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                                <span>অভিভাবক অ্যাপে লাইভ রিপোর্ট প্রদান (In-App)</span>
+                            </label>
+
+                            <label class="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                                <input type="checkbox" name="send_sms" value="1" x-model="sendSms" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
+                                <span>অভিভাবকের মোবাইলে সরাসরি SMS পাঠান</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Submit Actions -->
+                    <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+                        <button type="button" @click="reportModal = false" class="px-4 py-2.5 rounded-xl font-semibold text-slate-600 hover:bg-slate-100 transition">
+                            বাতিল
+                        </button>
+                        <button type="submit" class="px-6 py-2.5 rounded-xl font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-md transition flex items-center gap-2">
+                            <i class="fa-solid fa-paper-plane"></i>
+                            <span>অভিভাবককে রিপোর্ট পাঠান</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- TAB 2: SENT REPORTS HISTORY -->
+            <div x-show="reportTab === 'history'" class="p-5 sm:p-6 overflow-y-auto space-y-3 text-xs max-h-[60vh]">
+                <template x-if="activeReports.length === 0">
+                    <div class="text-center py-12 text-slate-400 space-y-2">
+                        <i class="fa-regular fa-folder-open text-3xl text-slate-300"></i>
+                        <div class="font-bold text-slate-600">এই শিক্ষার্থীর অভিভাবককে পূর্বে কোনো রিপোর্ট পাঠানো হয়নি।</div>
+                        <div class="text-xs">নতুন রিপোর্ট তৈরি করতে 'নতুন রিপোর্ট / SMS লিখুন' ট্যাবে যান।</div>
+                    </div>
+                </template>
+
+                <template x-for="(rep, idx) in activeReports" :key="'rep-' + idx">
+                    <div class="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-2 hover:border-blue-300 transition">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 text-blue-800" x-text="rep.category || 'রিপোর্ট'"></span>
+                                <h4 class="font-bold text-slate-900 text-sm" x-text="rep.title"></h4>
+                            </div>
+                            <div class="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
+                                <span x-text="new Date(rep.created_at).toLocaleString('bn-BD', { dateStyle: 'medium', timeStyle: 'short' })"></span>
+                                <span x-show="rep.is_read" class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">পড়া হয়েছে</span>
+                                <span x-show="!rep.is_read" class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-bold">অপঠিত</span>
+                                <span x-show="rep.sent_via_sms" class="px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 font-bold">SMS প্রেরিত</span>
+                            </div>
+                        </div>
+
+                        <p class="text-slate-700 leading-relaxed text-xs whitespace-pre-line" x-text="rep.message"></p>
+
+                        <!-- Attached Media / File -->
+                        <template x-if="rep.attachment_url">
+                            <div class="pt-2 space-y-2">
+                                <template x-if="rep.attachment_type === 'video'">
+                                    <video :src="rep.attachment_url" controls class="max-h-48 rounded-xl border border-slate-200 bg-black"></video>
+                                </template>
+                                <a :href="rep.attachment_url" target="_blank" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 text-blue-600 font-bold text-xs transition">
+                                    <i class="fa-solid" :class="rep.attachment_type === 'video' ? 'fa-video text-purple-600' : (rep.attachment_type === 'pdf' ? 'fa-file-pdf text-rose-600' : (rep.attachment_type === 'image' ? 'fa-image text-blue-600' : 'fa-paperclip text-slate-600'))"></i>
+                                    <span x-text="rep.attachment_type === 'video' ? 'সংযুক্ত ভিডিও দেখুন / ডাউনলোড' : (rep.attachment_type === 'pdf' ? 'সংযুক্ত PDF ফাইল দেখুন' : (rep.attachment_type === 'image' ? 'সংযুক্ত ছবি দেখুন' : 'সংযুক্ত ফাইল দেখুন'))"></span>
+                                    <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                                </a>
+                            </div>
+                        </template>
+
+                        <div class="pt-1 text-[10px] text-slate-400 flex items-center justify-between border-t border-slate-100">
+                            <span>প্রেরক: <strong class="text-slate-600" x-text="rep.sender_name"></strong> (<span x-text="rep.sender_role"></span>)</span>
+                            <span x-show="rep.sms_phone" class="font-mono">মোবাইল: <span x-text="rep.sms_phone"></span></span>
+                        </div>
+                    </div>
+                </template>
+            </div>
         </div>
     </div>
 </div>

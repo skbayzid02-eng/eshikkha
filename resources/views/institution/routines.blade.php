@@ -11,7 +11,7 @@
 
     // Student Classes & Weekly Grids
     studentClassList: @js($initialClassList),
-    selectedStudentClass: @js($initialClassList[0] ?? 'ষষ্ঠ শ্রেণি'),
+    selectedStudentClass: @js($initialClassList[0] ?? ''),
     classGrids: @js($classWeeklyGrids),
 
     // Teacher Routine Data
@@ -24,6 +24,52 @@
     jsonText: @js(json_encode($templateJson, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)),
     copied: false,
     saving: false,
+
+    // View vs Edit Mode Toggles per day/class
+    editModeTeacherDays: {},
+    editModeStudentDays: {},
+
+    hasSavedTeacherData() {
+        const day = this.teacherDay();
+        if (!day || !day.rows || day.rows.length === 0) return false;
+        return day.rows.some(r => {
+            const hasName = r.teacher_name && r.teacher_name.trim().length > 0;
+            const hasContent = r.periods && r.periods.some(p => (p.subject && p.subject.trim().length > 0) || (p.class_name && p.class_name.trim().length > 0) || p.is_break);
+            return hasName || hasContent;
+        });
+    },
+
+    isTeacherEditMode() {
+        if (this.editModeTeacherDays[this.activeDay] !== undefined) {
+            return this.editModeTeacherDays[this.activeDay];
+        }
+        return !this.hasSavedTeacherData();
+    },
+
+    setTeacherEditMode(val) {
+        this.editModeTeacherDays[this.activeDay] = val;
+    },
+
+    hasSavedClassData() {
+        const day = this.currentClassDay();
+        if (!day || !day.rows || day.rows.length === 0) return false;
+        return day.rows.some(r => {
+            return r.periods && r.periods.some(p => (p.subject && p.subject.trim().length > 0) || (p.teacher_name && p.teacher_name.trim().length > 0) || p.is_break);
+        });
+    },
+
+    isClassEditMode() {
+        const key = (this.selectedStudentClass || '') + '_' + this.activeDay;
+        if (this.editModeStudentDays[key] !== undefined) {
+            return this.editModeStudentDays[key];
+        }
+        return !this.hasSavedClassData();
+    },
+
+    setClassEditMode(val) {
+        const key = (this.selectedStudentClass || '') + '_' + this.activeDay;
+        this.editModeStudentDays[key] = val;
+    },
 
     copyJson() {
         navigator.clipboard.writeText(this.jsonText);
@@ -114,13 +160,15 @@
     },
 
     currentClassDay() {
+        if (!this.selectedStudentClass && this.studentClassList.length > 0) {
+            this.selectedStudentClass = this.studentClassList[0];
+        }
         if (!this.selectedStudentClass) {
-            if (this.studentClassList.length > 0) {
-                this.selectedStudentClass = this.studentClassList[0];
-            } else {
-                this.studentClassList.push('ষষ্ঠ শ্রেণি');
-                this.selectedStudentClass = 'ষষ্ঠ শ্রেণি';
-            }
+            return {
+                day_name_bn: this.getDayBn(this.activeDay),
+                columns: [],
+                rows: []
+            };
         }
         this.ensureClassGrid(this.selectedStudentClass);
         return this.classGrids[this.selectedStudentClass][this.activeDay];
@@ -471,6 +519,54 @@
         </div>
     </div>
 
+    <!-- Academic Year Session Switcher Bar -->
+    @if(isset($allAcademicYears) && $allAcademicYears->isNotEmpty())
+    <div class="bg-indigo-50/70 border border-indigo-100 p-3 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2 text-indigo-900 font-bold">
+            <i class="fa-solid fa-graduation-cap text-indigo-600 text-sm"></i>
+            <span>সক্রিয় শিক্ষাবর্ষ:</span>
+            <span class="px-2.5 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-700 font-black font-mono">
+                {{ $activeYear?->name ?? '২০২৬' }}
+            </span>
+            <span class="text-indigo-600/70 font-normal hidden md:inline">• প্রতিটি শিক্ষাবর্ষের ক্লাস রুটিন শিডিউল সম্পূর্ণ পৃথকভাবে সংরক্ষিত থাকে</span>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-slate-500 font-semibold">শিক্ষাবর্ষ পরিবর্তন:</span>
+            @foreach($allAcademicYears as $ay)
+            <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
+               class="px-2.5 py-1 rounded-lg font-bold font-mono text-[11px] transition flex items-center gap-1 {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-indigo-100 text-slate-700 border border-indigo-200' }}">
+                <span>{{ $ay->name }}</span>
+                @if($activeYear?->id === $ay->id)
+                <i class="fa-solid fa-check text-[10px]"></i>
+                @endif
+            </a>
+            @endforeach
+        </div>
+    </div>
+    @endif
+
+    @if($routines->isEmpty())
+    <!-- Zero State Alert for Empty Routines in this Year -->
+    <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-900">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ এখনো কোনো ক্লাস রুটিন শিডিউল তৈরি করা হয়নি (সব ০ রয়েছে)।</div>
+                <div class="text-[11px] text-amber-700 mt-0.5">পূর্ববর্তী শিক্ষাবর্ষের সকল ক্লাস রুটিন অক্ষুণ্ণ রয়েছে। এই শিক্ষাবর্ষের জন্য নতুন ক্লাস ও পিরিয়ড সাজিয়ে 'ছক সংরক্ষণ করুন' বাটনে ক্লিক করে রুটিন তৈরি করুন।</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button" @click="mainTab === 'teacher' ? saveTeacherGrid() : saveClassRoutine()" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-floppy-disk text-[10px]"></i>
+                <span>+ নতুন রুটিন সংরক্ষণ</span>
+            </button>
+        </div>
+    </div>
+    @endif
+
     <!-- Hidden form for saving grid -->
     <form x-ref="gridSaveForm" action="{{ route('institution.routines.save-grid') }}" method="POST" class="hidden">
         @csrf
@@ -569,8 +665,169 @@
             </div>
         </div>
 
-        <!-- Teacher Routine Active Day Container -->
-        <div class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+        <!-- ============================================================== -->
+        <!-- 1. LOCKED VIEW MODE (সংরক্ষিত ও সক্রিয় রুটিন ভিউ)              -->
+        <!-- ============================================================== -->
+        <div x-show="!isTeacherEditMode() && hasSavedTeacherData()" class="space-y-4">
+            <!-- Saved Status & Action Bar -->
+            <div class="bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200/80 p-4 sm:p-5 rounded-3xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
+                <div class="flex items-center gap-3.5">
+                    <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-md shadow-emerald-500/20 shrink-0">
+                        <i class="fa-solid fa-lock"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-sm sm:text-base font-extrabold text-slate-900">
+                                <span x-text="getDayBn(activeDay)"></span>-এর শিক্ষক ক্লাস রুটিন সংরক্ষিত ও লক করা আছে
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                                <span>অ্যাপ ও ওয়েবসাইটে লাইভ সক্রিয়</span>
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-600 mt-0.5">
+                            এই রুটিনটি সুরক্ষিত অবস্থায় রয়েছে যাতে ভুলবশত কোনো ঘর বা তথ্য মুছে না যায়। কোনো ঘর পরিবর্তন বা সংশোধন করতে 'এডিট করুন' বাটনে চাপ দিন।
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2.5 shrink-0 flex-wrap">
+                    <!-- Edit Routine Button (Prominent CTA) -->
+                    <button type="button" @click="setTeacherEditMode(true)" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition flex items-center gap-2 shadow-sm hover:shadow-md cursor-pointer">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                        <span>রুটিন পরিবর্তন / এডিট করুন</span>
+                    </button>
+
+                    <!-- Print Button -->
+                    <button type="button" @click="window.print()" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-print text-slate-500"></i>
+                        <span>প্রিন্ট</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Locked Timetable Grid Table -->
+            <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+                <table class="w-full border-collapse text-left text-xs">
+                    <thead>
+                        <tr class="bg-slate-100/90 text-slate-800 border-b border-slate-200">
+                            <th class="p-3.5 font-extrabold text-xs text-slate-900 min-w-[190px] sticky left-0 bg-slate-100 z-10 border-r border-slate-200">
+                                <div class="flex items-center gap-2">
+                                    <i class="fa-solid fa-chalkboard-user text-blue-600"></i>
+                                    <span>শিক্ষক \ পিরিয়ড</span>
+                                </div>
+                            </th>
+                            <template x-for="(col, colIndex) in teacherDay().columns" :key="'view-col-' + colIndex">
+                                <th class="p-3 font-bold min-w-[190px] border-r border-slate-200 text-center"
+                                    :class="col.is_break ? 'bg-amber-100/80 text-amber-900' : 'bg-slate-100/90 text-slate-800'">
+                                    <div class="flex items-center justify-center gap-1.5">
+                                        <span x-text="col.label"></span>
+                                        <i x-show="col.is_break" class="fa-solid fa-mug-hot text-amber-600 text-[11px]"></i>
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 font-mono mt-0.5">
+                                        <span x-text="col.start_time"></span> - <span x-text="col.end_time"></span>
+                                    </div>
+                                </th>
+                            </template>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 bg-white">
+                        <template x-for="(row, rowIndex) in teacherDay().rows" :key="'view-row-' + rowIndex">
+                            <tr class="hover:bg-slate-50/50 transition">
+                                <td class="p-3.5 sticky left-0 bg-white hover:bg-slate-50 z-10 border-r border-slate-200 align-top min-w-[190px]">
+                                    <div class="font-extrabold text-slate-900 text-xs flex items-center gap-2">
+                                        <span class="w-7 h-7 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-xs shadow-2xs">
+                                            <i class="fa-solid fa-user-tie"></i>
+                                        </span>
+                                        <div>
+                                            <div x-text="row.teacher_name || 'শিক্ষক #' + (rowIndex + 1)"></div>
+                                            <div class="text-[10px] text-slate-400 font-normal font-mono">ক্রম #<span x-text="rowIndex + 1"></span></div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <template x-for="(period, periodIndex) in row.periods" :key="'view-cell-' + rowIndex + '-' + periodIndex">
+                                    <td class="p-2.5 border-r border-slate-200 align-top min-w-[190px]"
+                                        :class="period.is_break ? 'bg-amber-50/40' : 'bg-white'">
+                                        <!-- If Break -->
+                                        <template x-if="period.is_break">
+                                            <div class="p-2.5 rounded-xl bg-amber-100/70 border border-amber-200 text-center text-amber-900 font-bold text-xs flex flex-col items-center justify-center gap-1 min-h-[75px]">
+                                                <i class="fa-solid fa-mug-hot text-amber-600 text-sm"></i>
+                                                <span x-text="period.subject || 'টিফিন বিরতি'"></span>
+                                            </div>
+                                        </template>
+                                        <!-- If Regular Subject -->
+                                        <template x-if="!period.is_break && period.subject">
+                                            <div class="p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50/60 border border-slate-200 transition flex flex-col justify-between gap-2 min-h-[75px] shadow-2xs">
+                                                <div>
+                                                    <div class="font-extrabold text-slate-900 text-xs leading-snug" x-text="period.subject"></div>
+                                                    <div x-show="period.class_name" class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-bold">
+                                                        <i class="fa-solid fa-graduation-cap text-[9px]"></i>
+                                                        <span x-text="period.class_name"></span>
+                                                    </div>
+                                                </div>
+                                                <div x-show="period.room" class="text-[10px] text-slate-500 font-mono flex items-center gap-1 border-t border-slate-200/60 pt-1">
+                                                    <i class="fa-solid fa-door-open text-slate-400"></i>
+                                                    <span x-text="period.room"></span>
+                                                </div>
+                                            </div>
+                                        </template>
+                                        <!-- If Empty Cell -->
+                                        <template x-if="!period.is_break && !period.subject">
+                                            <div class="h-full min-h-[75px] flex items-center justify-center text-slate-300 font-mono text-sm">
+                                                <span>—</span>
+                                            </div>
+                                        </template>
+                                    </td>
+                                </template>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Bottom Action Footer -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-xs text-slate-500">
+                <div class="flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-check text-emerald-600"></i>
+                    <span>মোট <strong class="text-blue-700" x-text="teacherDay().rows.length"></strong> জন শিক্ষকের রুটিন সম্পূর্ণ সক্রিয় ও অ্যাপে প্রদর্শিত হচ্ছে।</span>
+                </div>
+                <button type="button" @click="setTeacherEditMode(true)" class="text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1.5 transition self-start sm:self-auto cursor-pointer">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                    <span>কোনো ঘর বা তথ্য পরিবর্তন করতে এডিট মোড খুলুন</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- 2. EDIT MODE (সম্পাদনা মোড - পরিবর্তন ও নতুন এন্ট্রি)         -->
+        <!-- ============================================================== -->
+        <div x-show="isTeacherEditMode() || !hasSavedTeacherData()" class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+            <!-- Active Editing Notice (When already has saved data) -->
+            <div x-show="hasSavedTeacherData()" class="bg-amber-50 border border-amber-200 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                    </div>
+                    <div>
+                        <span class="font-extrabold text-amber-900">সম্পাদনা মোড সক্রিয়:</span>
+                        <span class="text-amber-800">
+                            আপনি এখন <strong x-text="getDayBn(activeDay)"></strong>-এর ক্লাস রুটিনের যেকোনো ঘর বা তথ্য পরিবর্তন করছেন। পরিবর্তন শেষে 'ছক সংরক্ষণ করুন' বাটনে চাপ দিন।
+                        </span>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" @click="setTeacherEditMode(false)" class="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition flex items-center gap-1 shadow-2xs">
+                        <i class="fa-solid fa-xmark text-slate-500"></i>
+                        <span>এডিট বাতিল</span>
+                    </button>
+                    <button type="button" @click="saveTeacherGrid()" :disabled="saving" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-floppy-disk text-[10px]" :class="saving ? 'fa-spin' : ''"></i>
+                        <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'"></span>
+                    </button>
+                </div>
+            </div>
+
             <!-- Day Toolbar -->
             <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-100">
                 <div class="flex items-center gap-3">
@@ -804,10 +1061,17 @@
                     <span><strong x-text="getDayBn(activeDay)"></strong>-এর তথ্যাদি সম্পন্ন হলে <strong>'ছক সংরক্ষণ করুন'</strong> বাটনে চাপ দিন।</span>
                 </div>
 
-                <button type="button" @click="saveTeacherGrid()" :disabled="saving" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl shadow-sm transition flex items-center gap-2 justify-center">
-                    <i class="fa-solid fa-floppy-disk" :class="saving ? 'fa-spin' : ''"></i>
-                    <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'ছক সংরক্ষণ করুন (Save ' + getDayBn(activeDay) + ')'"></span>
-                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" x-show="hasSavedTeacherData()" @click="setTeacherEditMode(false)" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold px-4 py-2.5 rounded-xl shadow-2xs transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-xmark text-slate-500"></i>
+                        <span>বাতিল</span>
+                    </button>
+
+                    <button type="button" @click="saveTeacherGrid()" :disabled="saving" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl shadow-sm transition flex items-center gap-2 justify-center">
+                        <i class="fa-solid fa-floppy-disk" :class="saving ? 'fa-spin' : ''"></i>
+                        <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'ছক সংরক্ষণ করুন (Save ' + getDayBn(activeDay) + ')'"></span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -970,8 +1234,169 @@
             </div>
         </div>
 
-        <!-- Selected Class Day Routine Container -->
-        <div class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+        <!-- ============================================================== -->
+        <!-- 1. LOCKED VIEW MODE (সংরক্ষিত ও সক্রিয় রুটিন ভিউ)              -->
+        <!-- ============================================================== -->
+        <div x-show="!isClassEditMode() && hasSavedClassData()" class="space-y-4">
+            <!-- Saved Status & Action Bar -->
+            <div class="bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200/80 p-4 sm:p-5 rounded-3xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
+                <div class="flex items-center gap-3.5">
+                    <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-md shadow-emerald-500/20 shrink-0">
+                        <i class="fa-solid fa-lock"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-sm sm:text-base font-extrabold text-slate-900">
+                                <span x-text="selectedStudentClass"></span>-এর <span x-text="getDayBn(activeDay)"></span>-এর ক্লাস রুটিন সংরক্ষিত ও লক করা আছে
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                                <span>অ্যাপ ও ওয়েবসাইটে লাইভ সক্রিয়</span>
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-600 mt-0.5">
+                            এই রুটিনটি সুরক্ষিত অবস্থায় রয়েছে যাতে ভুলবশত কোনো ঘর মুছে না যায়। কোনো তথ্য বা পিরিয়ড সংশোধন করতে 'এডিট করুন' বাটনে চাপ দিন।
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2.5 shrink-0 flex-wrap">
+                    <!-- Edit Routine Button (Prominent CTA) -->
+                    <button type="button" @click="setClassEditMode(true)" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm transition flex items-center gap-2 shadow-sm hover:shadow-md cursor-pointer">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                        <span>রুটিন পরিবর্তন / এডিট করুন</span>
+                    </button>
+
+                    <!-- Print Button -->
+                    <button type="button" @click="window.print()" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-print text-slate-500"></i>
+                        <span>প্রিন্ট</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Locked Timetable Grid Table -->
+            <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+                <table class="w-full border-collapse text-left text-xs">
+                    <thead>
+                        <tr class="bg-slate-100/90 text-slate-800 border-b border-slate-200">
+                            <th class="p-3.5 font-extrabold text-xs text-slate-900 min-w-[180px] sticky left-0 bg-slate-100 z-10 border-r border-slate-200">
+                                <div class="flex items-center gap-2">
+                                    <i class="fa-solid fa-graduation-cap text-emerald-600"></i>
+                                    <span>শাখা / সারি \ পিরিয়ড</span>
+                                </div>
+                            </th>
+                            <template x-for="(col, colIndex) in currentClassDay().columns" :key="'view-sc-col-' + colIndex">
+                                <th class="p-3 font-bold min-w-[190px] border-r border-slate-200 text-center"
+                                    :class="col.is_break ? 'bg-amber-100/80 text-amber-900' : 'bg-slate-100/90 text-slate-800'">
+                                    <div class="flex items-center justify-center gap-1.5">
+                                        <span x-text="col.label"></span>
+                                        <i x-show="col.is_break" class="fa-solid fa-mug-hot text-amber-600 text-[11px]"></i>
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 font-mono mt-0.5">
+                                        <span x-text="col.start_time"></span> - <span x-text="col.end_time"></span>
+                                    </div>
+                                </th>
+                            </template>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 bg-white">
+                        <template x-for="(row, rowIndex) in currentClassDay().rows" :key="'view-sc-row-' + rowIndex">
+                            <tr class="hover:bg-slate-50/50 transition">
+                                <td class="p-3.5 sticky left-0 bg-white hover:bg-slate-50 z-10 border-r border-slate-200 align-top min-w-[180px]">
+                                    <div class="font-extrabold text-slate-900 text-xs flex items-center gap-2">
+                                        <span class="w-7 h-7 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs shadow-2xs">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </span>
+                                        <div>
+                                            <div x-text="row.row_title || 'সারি #' + (rowIndex + 1)"></div>
+                                            <div class="text-[10px] text-slate-400 font-normal font-mono">ক্রম #<span x-text="rowIndex + 1"></span></div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <template x-for="(period, periodIndex) in row.periods" :key="'view-sc-cell-' + rowIndex + '-' + periodIndex">
+                                    <td class="p-2.5 border-r border-slate-200 align-top min-w-[190px]"
+                                        :class="period.is_break ? 'bg-amber-50/40' : 'bg-white'">
+                                        <!-- If Break -->
+                                        <template x-if="period.is_break">
+                                            <div class="p-2.5 rounded-xl bg-amber-100/70 border border-amber-200 text-center text-amber-900 font-bold text-xs flex flex-col items-center justify-center gap-1 min-h-[75px]">
+                                                <i class="fa-solid fa-mug-hot text-amber-600 text-sm"></i>
+                                                <span x-text="period.subject || 'টিফিন বিরতি'"></span>
+                                            </div>
+                                        </template>
+                                        <!-- If Regular Subject -->
+                                        <template x-if="!period.is_break && period.subject">
+                                            <div class="p-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50/60 border border-slate-200 transition flex flex-col justify-between gap-2 min-h-[75px] shadow-2xs">
+                                                <div>
+                                                    <div class="font-extrabold text-slate-900 text-xs leading-snug" x-text="period.subject"></div>
+                                                    <div x-show="period.teacher_name" class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                                        <i class="fa-solid fa-chalkboard-user text-[9px]"></i>
+                                                        <span x-text="period.teacher_name"></span>
+                                                    </div>
+                                                </div>
+                                                <div x-show="period.room" class="text-[10px] text-slate-500 font-mono flex items-center gap-1 border-t border-slate-200/60 pt-1">
+                                                    <i class="fa-solid fa-door-open text-slate-400"></i>
+                                                    <span x-text="period.room"></span>
+                                                </div>
+                                            </div>
+                                        </template>
+                                        <!-- If Empty Cell -->
+                                        <template x-if="!period.is_break && !period.subject">
+                                            <div class="h-full min-h-[75px] flex items-center justify-center text-slate-300 font-mono text-sm">
+                                                <span>—</span>
+                                            </div>
+                                        </template>
+                                    </td>
+                                </template>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Bottom Action Footer -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-xs text-slate-500">
+                <div class="flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-check text-emerald-600"></i>
+                    <span><strong class="text-emerald-700" x-text="selectedStudentClass"></strong>-এর রুটিন সম্পূর্ণ সক্রিয় ও অ্যাপে প্রদর্শিত হচ্ছে।</span>
+                </div>
+                <button type="button" @click="setClassEditMode(true)" class="text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1.5 transition self-start sm:self-auto cursor-pointer">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                    <span>কোনো ঘর বা তথ্য পরিবর্তন করতে এডিট মোড খুলুন</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- 2. EDIT MODE (সম্পাদনা মোড - পরিবর্তন ও নতুন এন্ট্রি)         -->
+        <!-- ============================================================== -->
+        <div x-show="isClassEditMode() || !hasSavedClassData()" class="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
+            <!-- Active Editing Notice (When already has saved data) -->
+            <div x-show="hasSavedClassData()" class="bg-amber-50 border border-amber-200 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                    </div>
+                    <div>
+                        <span class="font-extrabold text-amber-900">সম্পাদনা মোড সক্রিয়:</span>
+                        <span class="text-amber-800">
+                            আপনি এখন <strong class="text-emerald-700" x-text="selectedStudentClass"></strong>-এর <strong x-text="getDayBn(activeDay)"></strong>-এর ক্লাস রুটিনের ঘর বা তথ্য পরিবর্তন করছেন। কাজ শেষে 'ছক সংরক্ষণ করুন' বাটনে চাপ দিন।
+                        </span>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" @click="setClassEditMode(false)" class="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition flex items-center gap-1 shadow-2xs">
+                        <i class="fa-solid fa-xmark text-slate-500"></i>
+                        <span>এডিট বাতিল</span>
+                    </button>
+                    <button type="button" @click="saveClassRoutine()" :disabled="saving" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-floppy-disk text-[10px]" :class="saving ? 'fa-spin' : ''"></i>
+                        <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'"></span>
+                    </button>
+                </div>
+            </div>
+
             <!-- Day Toolbar: Controls to add column, add row, delete empty cells -->
             <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-100">
                 <!-- Day & Class Info Badge -->
@@ -1196,10 +1621,17 @@
                     <span><strong x-text="selectedStudentClass"></strong>-এর <strong x-text="getDayBn(activeDay)"></strong>-এর তথ্যাদি সম্পন্ন হলে <strong>'ছক সংরক্ষণ করুন'</strong> বাটনে চাপ দিন।</span>
                 </div>
 
-                <button type="button" @click="saveClassRoutine()" :disabled="saving" class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl shadow-sm transition flex items-center gap-2 justify-center">
-                    <i class="fa-solid fa-floppy-disk" :class="saving ? 'fa-spin' : ''"></i>
-                    <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'ছক সংরক্ষণ করুন (Save ' + selectedStudentClass + ' - ' + getDayBn(activeDay) + ')'"></span>
-                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" x-show="hasSavedClassData()" @click="setClassEditMode(false)" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold px-4 py-2.5 rounded-xl shadow-2xs transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-xmark text-slate-500"></i>
+                        <span>বাতিল</span>
+                    </button>
+
+                    <button type="button" @click="saveClassRoutine()" :disabled="saving" class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-6 py-2.5 rounded-xl shadow-sm transition flex items-center gap-2 justify-center">
+                        <i class="fa-solid fa-floppy-disk" :class="saving ? 'fa-spin' : ''"></i>
+                        <span x-text="saving ? 'সংরক্ষণ হচ্ছে...' : 'ছক সংরক্ষণ করুন (Save ' + selectedStudentClass + ' - ' + getDayBn(activeDay) + ')'"></span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

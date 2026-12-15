@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Teacher extends Model
 {
@@ -50,5 +51,20 @@ class Teacher extends Model
     public function classRoutines(): HasMany
     {
         return $this->hasMany(ClassRoutine::class);
+    }
+
+    public function messages(): HasMany
+    {
+        return $this->hasMany(TeacherMessage::class);
+    }
+
+    public function salaryStructure(): HasOne
+    {
+        return $this->hasOne(TeacherSalaryStructure::class);
+    }
+
+    public function payrolls(): HasMany
+    {
+        return $this->hasMany(TeacherPayroll::class);
     }
 }

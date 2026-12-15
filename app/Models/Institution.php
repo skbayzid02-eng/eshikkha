@@ -469,6 +469,81 @@ class Institution extends Model
         return $this->hasMany(ClassReport::class);
     }
 
+    public function homeworks(): HasMany
+    {
+        return $this->hasMany(Homework::class);
+    }
+
+    public function bellSchedules(): HasMany
+    {
+        return $this->hasMany(BellSchedule::class);
+    }
+
+    public function examRooms(): HasMany
+    {
+        return $this->hasMany(ExamRoom::class);
+    }
+
+    public function seatPlans(): HasMany
+    {
+        return $this->hasMany(SeatPlan::class);
+    }
+
+    public function resultEngineSettings(): HasMany
+    {
+        return $this->hasMany(ResultEngineSetting::class);
+    }
+
+    public function hostelBuildings(): HasMany
+    {
+        return $this->hasMany(HostelBuilding::class);
+    }
+
+    public function hostelRooms(): HasMany
+    {
+        return $this->hasMany(HostelRoom::class);
+    }
+
+    public function hostelAllocations(): HasMany
+    {
+        return $this->hasMany(HostelAllocation::class);
+    }
+
+    public function hostelGatePasses(): HasMany
+    {
+        return $this->hasMany(HostelGatePass::class);
+    }
+
+    public function hostelMealLogs(): HasMany
+    {
+        return $this->hasMany(HostelMealLog::class);
+    }
+
+    public function studentTestimonials(): HasMany
+    {
+        return $this->hasMany(StudentTestimonial::class);
+    }
+
+    public function teacherSalaryStructures(): HasMany
+    {
+        return $this->hasMany(TeacherSalaryStructure::class);
+    }
+
+    public function teacherPayrolls(): HasMany
+    {
+        return $this->hasMany(TeacherPayroll::class);
+    }
+
+    public function accountHeads(): HasMany
+    {
+        return $this->hasMany(AccountHead::class);
+    }
+
+    public function accountTransactions(): HasMany
+    {
+        return $this->hasMany(AccountTransaction::class);
+    }
+
     public function pushNotifications(): HasMany
     {
         return $this->hasMany(PushNotification::class);

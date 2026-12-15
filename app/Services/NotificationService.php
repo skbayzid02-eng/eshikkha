@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\GuardianStudent;
 use App\Models\PushNotification;
 use App\Models\Student;
+use App\Models\Teacher;
 use App\Models\User;
 
 class NotificationService
@@ -43,6 +44,29 @@ class NotificationService
                 'is_read' => false,
             ]);
         }
+    }
+
+    /**
+     * Send notification to a specific teacher's user account if linked.
+     */
+    public static function notifyTeacher(Teacher $teacher, string $title, string $body, string $type, array $data = []): void
+    {
+        if (! $teacher->user_id) {
+            return;
+        }
+
+        PushNotification::create([
+            'institution_id' => $teacher->institution_id,
+            'user_id' => $teacher->user_id,
+            'title' => $title,
+            'body' => $body,
+            'type' => $type,
+            'data' => array_merge($data, [
+                'teacher_id' => $teacher->id,
+                'teacher_name' => $teacher->name,
+            ]),
+            'is_read' => false,
+        ]);
     }
 
     /**

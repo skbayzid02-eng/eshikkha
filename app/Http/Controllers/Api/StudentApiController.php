@@ -1358,13 +1358,35 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
-        $query = Homework::where('academic_class_id', $student->academic_class_id)->with('teacher');
+        $query = Homework::where('institution_id', $student->institution_id)
+            ->where('academic_class_id', $student->academic_class_id)
+            ->when($student->section_id, function ($q) use ($student) {
+                $q->where(function ($inner) use ($student) {
+                    $inner->where('section_id', $student->section_id)
+                        ->orWhereNull('section_id');
+                });
+            })
+            ->with('teacher:id,name,designation');
 
         if ($request->has('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
         }
 
-        $homeworks = $query->orderBy('due_date', 'asc')->get();
+        $today = Carbon::today()->toDateString();
+        $homeworks = $query->orderByDesc('due_date')->get()->map(function (Homework $hw) use ($today) {
+            $assignedDate = $hw->assigned_date?->toDateString() ?? $hw->created_at?->toDateString() ?? $today;
+            $dueDate = $hw->due_date?->toDateString() ?? $today;
+            $timeline = $assignedDate > $today || $dueDate > $today
+                ? ($assignedDate === $today ? 'today' : 'upcoming')
+                : (($assignedDate === $today || $dueDate === $today) ? 'today' : 'past');
+
+            $arr = $hw->toArray();
+            $arr['assigned_date'] = $assignedDate;
+            $arr['teacher_name'] = $hw->teacher?->name ?? 'শিক্ষক';
+            $arr['timeline_status'] = $timeline;
+
+            return $arr;
+        })->values();
 
         return response()->json([
             'success' => true,
@@ -1373,6 +1395,9 @@ class StudentApiController extends Controller
             'due_count' => $homeworks->where('status', 'due')->count(),
             'overdue_count' => $homeworks->where('status', 'overdue')->count(),
             'submitted_count' => $homeworks->where('status', 'submitted')->count(),
+            'past_count' => $homeworks->where('timeline_status', 'past')->count(),
+            'today_count' => $homeworks->where('timeline_status', 'today')->count(),
+            'upcoming_count' => $homeworks->where('timeline_status', 'upcoming')->count(),
             'homeworks' => $homeworks,
         ]);
     }
@@ -2270,6 +2295,8 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'অননুমোদিত শিক্ষার্থী তথ্য।'], 403);
         }
 
+        $today = Carbon::today()->toDateString();
+
         $reports = ClassReport::where('institution_id', $student->institution_id)
             ->where('academic_class_id', $student->academic_class_id)
             ->when($student->section_id, function ($q) use ($student) {
@@ -2277,10 +2304,26 @@ class StudentApiController extends Controller
                     $sq->where('section_id', $student->section_id)->orWhereNull('section_id');
                 });
             })
-            ->with(['teacher', 'academicClass', 'section'])
-            ->orderBy('date', 'desc')
-            ->take(30)
-            ->get();
+            ->with(['teacher:id,name,designation', 'academicClass:id,name', 'section:id,name'])
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->take(200)
+            ->get()
+            ->map(function (ClassReport $report) use ($today) {
+                $dateStr = $report->date?->toDateString() ?? substr((string) $report->date, 0, 10);
+                $planType = $report->plan_type ?: ($report->class_conducted ? 'completed' : 'cancelled');
+                $timeline = ($planType === 'planned' || $dateStr > $today)
+                    ? 'upcoming'
+                    : ($dateStr === $today ? 'today' : 'past');
+
+                $arr = $report->toArray();
+                $arr['teacher_name'] = $report->teacher?->name ?? 'শিক্ষক';
+                $arr['plan_type'] = $planType;
+                $arr['timeline_status'] = $timeline;
+
+                return $arr;
+            })
+            ->values();
 
         return response()->json([
             'success' => true,

@@ -36,8 +36,22 @@
                 </p>
             </div>
 
-            <!-- Quick Date Badge -->
-            <div class="flex items-center gap-2">
+            <!-- Quick Date & Academic Year Switcher -->
+            <div class="flex items-center gap-2 flex-wrap">
+                @if(isset($allAcademicYears) && $allAcademicYears->isNotEmpty())
+                <div class="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-2xl border border-slate-200">
+                    <span class="text-[11px] font-bold text-slate-500 px-2 flex items-center gap-1">
+                        <i class="fa-solid fa-graduation-cap text-indigo-600"></i>
+                        <span>শিক্ষাবর্ষ:</span>
+                    </span>
+                    @foreach($allAcademicYears as $ay)
+                    <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
+                       class="px-2.5 py-1 rounded-xl text-xs font-bold font-mono transition {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-slate-200 text-slate-700' }}">
+                        {{ $ay->name }}
+                    </a>
+                    @endforeach
+                </div>
+                @endif
                 <span class="px-4 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 shadow-2xs">
                     <i class="fa-solid fa-calendar-day text-emerald-600"></i>
                     <span>তারিখ: {{ \Carbon\Carbon::parse($selectedDate)->translatedFormat('d F, Y') }}</span>
@@ -263,8 +277,16 @@
                                 <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2 text-xl">
                                     <i class="fa-regular fa-folder-open"></i>
                                 </div>
-                                <div class="font-bold text-slate-700">এই শ্রেণি বা শাখায় কোনো শিক্ষার্থী পাওয়া যায়নি।</div>
-                                <div class="text-xs text-slate-500 mt-1">অন্য কোনো শ্রেণি বা শাখা নির্বাচন করে আবার চেষ্টা করুন।</div>
+                                <div class="font-bold text-slate-700">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ এই শ্রেণি বা শাখায় কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
+                                <div class="text-xs text-slate-500 mt-1">পূর্ববর্তী বছরের ডেটা অক্ষুণ্ণ রয়েছে। এই শিক্ষাবর্ষে হাজিরা নেওয়ার জন্য শিক্ষার্থী ভর্তি বা প্রমোশন সম্পন্ন করুন।</div>
+                                <div class="pt-3 flex items-center justify-center gap-2">
+                                    <a href="{{ route('institution.academic-years') }}" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition">
+                                        + শিক্ষার্থী এনরোল করুন
+                                    </a>
+                                    <a href="{{ route('institution.students') }}" class="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200 transition">
+                                        + নতুন শিক্ষার্থী ভর্তি
+                                    </a>
+                                </div>
                             </td>
                         </tr>
                         @endforelse

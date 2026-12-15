@@ -12,6 +12,7 @@ class ClassReport extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'teacher_id',
         'academic_class_id',
         'section_id',
@@ -20,9 +21,12 @@ class ClassReport extends Model
         'period_number',
         'date',
         'class_conducted',
+        'plan_type',
         'cancellation_reason',
         'topics_covered',
         'homework_assigned',
+        'next_class_plan',
+        'next_class_date',
         'present_count',
         'absent_count',
         'remarks',
@@ -32,6 +36,7 @@ class ClassReport extends Model
     {
         return [
             'date' => 'date',
+            'next_class_date' => 'date',
             'class_conducted' => 'boolean',
             'period_number' => 'integer',
             'present_count' => 'integer',
@@ -42,6 +47,11 @@ class ClassReport extends Model
     public function institution(): BelongsTo
     {
         return $this->belongsTo(Institution::class);
+    }
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
     }
 
     public function teacher(): BelongsTo

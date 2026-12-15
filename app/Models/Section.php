@@ -14,10 +14,16 @@ class Section extends Model
     protected $fillable = [
         'institution_id',
         'academic_class_id',
+        'academic_year_id',
         'name',
         'shift',
         'room_number',
     ];
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
+    }
 
     public function institution(): BelongsTo
     {
@@ -32,6 +38,11 @@ class Section extends Model
     public function students(): HasMany
     {
         return $this->hasMany(Student::class);
+    }
+
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(StudentEnrollment::class);
     }
 
     public function classRoutines(): HasMany

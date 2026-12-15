@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Attendance;
 use App\Models\Institution;
 use App\Models\Student;
+use App\Models\StudentEnrollment;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -54,9 +55,20 @@ class AttendanceController extends Controller
     {
         $institution = $this->getActiveInstitution();
         $allInstitutions = Institution::all();
+        $activeYear = app(InstitutionController::class)->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
-        // 1. Fetch all academic classes for this institution with their sections
-        $classes = $institution->academicClasses()->with('sections')->get();
+        // 1. Fetch academic classes for this institution and active year with their sections
+        $classesQuery = $institution->academicClasses()->with('sections');
+        if ($activeYear) {
+            $classesQuery->where(function ($q) use ($activeYear) {
+                $q->where('academic_year_id', $activeYear->id);
+                if ($activeYear->name === '2026') {
+                    $q->orWhereNull('academic_year_id');
+                }
+            });
+        }
+        $classes = $classesQuery->get();
 
         // 2. Sanitize and validate class_id from request
         $rawClassId = $request->input('class_id');
@@ -115,6 +127,25 @@ class AttendanceController extends Controller
         // 5. Query students safely without passing any null values to WHERE clauses
         $studentsQuery = Student::where('institution_id', $institution->id);
 
+        if ($activeYear && $activeYear->enrollments()->exists()) {
+            $enrolledIds = $activeYear->enrollments()->pluck('student_id');
+            if ($activeYear->is_current || $activeYear->name === '2026') {
+                $otherYearIds = StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', '!=', $activeYear->id)
+                    ->pluck('student_id');
+                $studentsQuery->where(function ($q) use ($enrolledIds, $otherYearIds) {
+                    $q->whereIn('id', $enrolledIds)
+                        ->orWhereNotIn('id', $otherYearIds);
+                });
+            } else {
+                $studentsQuery->whereIn('id', $enrolledIds);
+            }
+        } elseif ($activeYear && $activeYear->name !== '2026') {
+            $studentsQuery->whereRaw('1 = 0');
+        } elseif ($activeYear && $activeYear->name !== '2026') {
+            $studentsQuery->whereRaw('1 = 0');
+        }
+
         if (! empty($selectedClassId)) {
             $studentsQuery->where('academic_class_id', $selectedClassId);
         }
@@ -149,7 +180,9 @@ class AttendanceController extends Controller
             'selectedSectionId',
             'selectedDate',
             'students',
-            'attendanceRecords'
+            'attendanceRecords',
+            'activeYear',
+            'allAcademicYears'
         ));
     }
 
@@ -175,6 +208,8 @@ class AttendanceController extends Controller
     public function storeAttendance(Request $request): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
+        $activeYear = app(InstitutionController::class)->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
         $validated = $request->validate([
             'date' => 'required|date',
@@ -193,6 +228,7 @@ class AttendanceController extends Controller
                     'date' => $validated['date'],
                 ],
                 [
+                    'academic_year_id' => $activeYear?->id,
                     'status' => in_array($status, ['present', 'absent', 'late', 'half_day']) ? $status : 'present',
                     'remarks' => 'Manual web update at '.Carbon::now()->format('h:i A'),
                 ]

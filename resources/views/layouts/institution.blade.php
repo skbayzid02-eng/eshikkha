@@ -106,7 +106,11 @@
                     <i class="fa-solid fa-shapes w-5"></i>
                     <span>শ্রেণি ও শাখা ব্যবস্থাপনা</span>
                     <span class="ml-auto text-xs px-2 py-0.5 rounded-full {{ request()->routeIs('institution.classes*') ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-600' }}">
-                        {{ $institution->academicClasses()->count() }}
+                        @if(isset($activeYear) && $activeYear)
+                            {{ $institution->academicClasses()->where(function($q) use ($activeYear) { $q->where('academic_year_id', $activeYear->id); if ($activeYear->name === '2026') { $q->orWhereNull('academic_year_id'); } })->count() }}
+                        @else
+                            {{ $institution->academicClasses()->count() }}
+                        @endif
                     </span>
                 </a>
 
@@ -114,7 +118,11 @@
                     <i class="fa-solid fa-user-graduate w-5"></i>
                     <span>শিক্ষার্থী তালিকা ও ভর্তি</span>
                     <span class="ml-auto text-xs px-2 py-0.5 rounded-full {{ request()->routeIs('institution.students*') ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-600' }}">
-                        {{ $institution->students()->count() }}
+                        @if(isset($activeYear) && $activeYear)
+                            {{ $activeYear->enrollments()->exists() ? $activeYear->enrollments()->count() : ($activeYear->name === '2026' ? $institution->students()->count() : 0) }}
+                        @else
+                            {{ $institution->students()->count() }}
+                        @endif
                     </span>
                 </a>
 
@@ -126,14 +134,34 @@
                     </span>
                 </a>
 
-                <a href="{{ route('institution.attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.attendance*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                <a href="{{ route('institution.payroll') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.payroll*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-money-check-dollar w-5"></i>
+                    <span>শিক্ষক পে-রোল (Payroll)</span>
+                </a>
+
+                <a href="{{ route('institution.attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.attendance') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-clipboard-check w-5"></i>
                     <span>দৈনিক হাজিরা ও RFID</span>
                 </a>
 
-                <a href="{{ route('institution.fees') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                <a href="{{ route('institution.qr-attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.qr-attendance*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-qrcode w-5"></i>
+                    <span>QR হাজিরা স্ক্যানার</span>
+                </a>
+
+                <a href="{{ route('institution.id-cards') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.id-cards*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-id-card w-5"></i>
+                    <span>আইডি কার্ড (ID Card)</span>
+                </a>
+
+                <a href="{{ route('institution.fees') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees') || request()->routeIs('institution.fees.store') || request()->routeIs('institution.fees.pay') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-receipt w-5"></i>
                     <span>ফি আদায় ও হিসাবরক্ষণ</span>
+                </a>
+
+                <a href="{{ route('institution.fees-accounts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees-accounts*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-scale-balanced w-5"></i>
+                    <span>ফি ও অ্যাকাউন্টস (Accounts)</span>
                 </a>
 
                 <a href="{{ route('institution.exams') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.exams*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
@@ -141,9 +169,39 @@
                     <span>পরীক্ষা ও মার্কশিট</span>
                 </a>
 
+                <a href="{{ route('institution.result-engine') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.result-engine*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-calculator w-5"></i>
+                    <span>রেজাল্ট ইঞ্জিন (Result Engine)</span>
+                </a>
+
+                <a href="{{ route('institution.seat-plans') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.seat-plans*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-chair w-5"></i>
+                    <span>সিট প্ল্যান (Seat Plan)</span>
+                </a>
+
                 <a href="{{ route('institution.routines') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.routines*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calendar-days w-5"></i>
                     <span>ক্লাস রুটিন ও শিডিউল</span>
+                </a>
+
+                <a href="{{ route('institution.homework-diary') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.homework-diary*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-book-open-reader w-5"></i>
+                    <span>হোমওয়ার্ক ও ডায়েরি</span>
+                </a>
+
+                <a href="{{ route('institution.auto-bell') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.auto-bell*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-bell-concierge w-5"></i>
+                    <span>অটো ঘন্টা (Auto Bell)</span>
+                </a>
+
+                <a href="{{ route('institution.hostel') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.hostel*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-bed w-5"></i>
+                    <span>আবাসিক ব্যবস্থাপনা</span>
+                </a>
+
+                <a href="{{ route('institution.testimonials') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.testimonials*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-award w-5"></i>
+                    <span>প্রশংসাপত্র (Testimonial)</span>
                 </a>
 
                 <a href="{{ route('institution.notices') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.notices*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
@@ -191,14 +249,33 @@
                 </div>
 
                 <div class="flex items-center gap-3">
-                    <a href="{{ route('institution.students') }}" class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-sm transition">
-                        <i class="fa-solid fa-plus"></i>
-                        <span>নতুন ভর্তি</span>
-                    </a>
-                    <a href="{{ route('institution.notices') }}" class="text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-sm transition">
-                        <i class="fa-solid fa-comment-sms"></i>
-                        <span>SMS পাঠান</span>
-                    </a>
+                    @if(isset($layoutAcademicYears) && $layoutAcademicYears->isNotEmpty())
+                    <div class="relative" x-data="{ openYearDropdown: false }">
+                        <button @click="openYearDropdown = !openYearDropdown" type="button" class="text-xs bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition">
+                            <i class="fa-solid fa-graduation-cap text-indigo-600"></i>
+                            <span>শিক্ষাবর্ষ: {{ $layoutActiveYear?->name ?? '২০২৬' }}</span>
+                            <i class="fa-solid fa-chevron-down text-[10px] ml-0.5"></i>
+                        </button>
+                        <div x-show="openYearDropdown" @click.away="openYearDropdown = false" class="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs" style="display: none;">
+                            <div class="px-3 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider">শিক্ষাবর্ষ পরিবর্তন</div>
+                            @foreach($layoutAcademicYears as $ay)
+                            <a href="{{ route('institution.academic-years.switch', $ay->id) }}" class="flex items-center justify-between px-3 py-2 hover:bg-indigo-50 transition {{ ($layoutActiveYear?->id === $ay->id) ? 'font-bold text-indigo-600 bg-indigo-50/50' : 'text-slate-700' }}">
+                                <span>{{ $ay->name }} @if($ay->is_current) <span class="text-[10px] text-emerald-600 font-normal">(চলতি)</span> @endif</span>
+                                @if($layoutActiveYear?->id === $ay->id)
+                                <i class="fa-solid fa-check text-indigo-600 text-xs"></i>
+                                @endif
+                            </a>
+                            @endforeach
+                            <div class="border-t border-slate-100 mt-1 pt-1">
+                                <a href="{{ route('institution.academic-years') }}" class="flex items-center gap-1.5 px-3 py-1.5 text-slate-500 hover:text-indigo-600 transition text-[11px]">
+                                    <i class="fa-solid fa-gear"></i>
+                                    <span>শিক্ষাবর্ষ ও এনরোলমেন্ট পরিচালনা</span>
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                    @endif
+
                 </div>
             </header>
 

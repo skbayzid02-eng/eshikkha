@@ -13,6 +13,7 @@ class ExamResult extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'exam_id',
         'exam_type_id',
         'student_id',
@@ -56,6 +57,11 @@ class ExamResult extends Model
     public function exam(): BelongsTo
     {
         return $this->belongsTo(Exam::class);
+    }
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
     }
 
     public function examType(): BelongsTo

@@ -16,6 +16,27 @@
         </button>
     </div>
 
+    <!-- Active Academic Year Bar -->
+    @if(isset($activeYear))
+    <div class="bg-indigo-50 border border-indigo-200 px-4 py-2.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2 flex-wrap">
+            <i class="fa-solid fa-graduation-cap text-indigo-600 text-sm"></i>
+            <span class="text-slate-600">বর্তমান শিক্ষাবর্ষ:</span>
+            <span class="font-bold text-indigo-800 font-mono text-sm">{{ $activeYear->name }}</span>
+            <span class="text-slate-500">• শুধুমাত্র এই শিক্ষাবর্ষের ফি ও ইনভয়েস প্রদর্শিত হচ্ছে</span>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+            @if(isset($allAcademicYears))
+            @foreach($allAcademicYears as $ay)
+            <a href="{{ route('institution.academic-years.switch', $ay->id) }}" class="px-2.5 py-1 rounded-lg text-xs font-bold font-mono transition {{ ($activeYear->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200' }}">
+                {{ $ay->name }}
+            </a>
+            @endforeach
+            @endif
+        </div>
+    </div>
+    @endif
+
     <!-- Fee Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
@@ -105,7 +126,21 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="7" class="px-6 py-12 text-center text-slate-400">কোনো ইনভয়েস পাওয়া যায়নি।</td>
+                        <td colspan="7" class="px-6 py-12 text-center text-slate-400">
+                            <div class="space-y-2">
+                                <i class="fa-solid fa-receipt text-3xl text-slate-300"></i>
+                                <div class="font-bold text-slate-600">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো ফি ইনভয়েস পাওয়া যায়নি।</div>
+                                <div class="text-xs text-slate-400">নতুন ইনভয়েস তৈরি করতে নিচের বাটনে ক্লিক করুন অথবা শিক্ষার্থী ভর্তি নিশ্চিত করুন।</div>
+                                <div class="pt-2 flex items-center justify-center gap-2">
+                                    <button @click="addInvoiceModal = true" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition">
+                                        + নতুন ইনভয়েস তৈরি করুন
+                                    </button>
+                                    <a href="{{ route('institution.academic-years') }}" class="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs border border-indigo-200 transition">
+                                        + শিক্ষার্থী এনরোল করুন
+                                    </a>
+                                </div>
+                            </div>
+                        </td>
                     </tr>
                     @endforelse
                 </tbody>

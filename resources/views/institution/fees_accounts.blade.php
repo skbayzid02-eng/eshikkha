@@ -1,0 +1,759 @@
+@extends('layouts.institution')
+
+@section('page_title', 'ফি ও অ্যাকাউন্টস (Fees & Accounts)')
+
+@section('content')
+@php
+    $paymentMethods = [
+        'Cash' => 'নগদ (Cash)',
+        'Bank' => 'ব্যাংক (Bank)',
+        'bKash' => 'বিকাশ (bKash)',
+        'Nagad' => 'নগদ (Nagad)',
+        'Rocket' => 'রকেট (Rocket)',
+    ];
+
+    $incomeHeadsPayload = $incomeHeads->map(fn ($h) => ['id' => $h->id, 'name' => $h->name, 'code' => $h->code])->values();
+    $expenseHeadsPayload = $expenseHeads->map(fn ($h) => ['id' => $h->id, 'name' => $h->name, 'code' => $h->code])->values();
+@endphp
+
+<div class="space-y-6" x-data="{
+    activeTab: @js($activeTab),
+    searchQuery: '',
+    bulkFeeModal: false,
+    collectModal: false,
+    txModal: false,
+    headModal: false,
+
+    incomeHeads: @js($incomeHeadsPayload),
+    expenseHeads: @js($expenseHeadsPayload),
+
+    // Collect fee modal state
+    collectActionUrl: '',
+    collectStudentName: '',
+    collectInvoiceTitle: '',
+    collectAmount: 0,
+    collectMethod: 'Cash',
+    collectTrxId: '',
+
+    // Income / Expense Voucher modal state
+    txType: 'income',
+    txHeadId: '',
+
+    openCollectModal(url, studentName, title, remainingDue) {
+        this.collectActionUrl = url;
+        this.collectStudentName = studentName;
+        this.collectInvoiceTitle = title;
+        this.collectAmount = remainingDue;
+        this.collectMethod = 'Cash';
+        this.collectTrxId = '';
+        this.collectModal = true;
+    },
+
+    openTxModal(type) {
+        this.txType = type;
+        this.txHeadId = '';
+        this.txModal = true;
+    },
+
+    currentHeads() {
+        return this.txType === 'income' ? this.incomeHeads : this.expenseHeads;
+    },
+
+    matchesSearch(text) {
+        const q = this.searchQuery.trim().toLowerCase();
+        if (!q) return true;
+        return String(text || '').toLowerCase().includes(q);
+    }
+}">
+
+    <!-- ============================================================== -->
+    <!-- TOP HEADER BAR                                                 -->
+    <!-- ============================================================== -->
+    <div class="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center text-xl shadow-md shadow-emerald-500/20 shrink-0">
+                <i class="fa-solid fa-scale-balanced"></i>
+            </div>
+            <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">ফি ও অ্যাকাউন্টস (Fees &amp; Accounts)</h2>
+                    @if(isset($activeYear) && $activeYear)
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {{ $activeYear->name }} শিক্ষাবর্ষ
+                    </span>
+                    @endif
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">শ্রেণিভিত্তিক ফি আদায়, অটো-লেজার পোস্টিং, আয়-ব্যয় ভাউচার, ক্যাশবুক, হিসাবের খাত ও আর্থিক বিবরণী (P&amp;L)</p>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" @click="openTxModal('income')"
+                    class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-arrow-trend-up text-xs"></i>
+                <span>+ আয় ভাউচার</span>
+            </button>
+
+            <button type="button" @click="openTxModal('expense')"
+                    class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-arrow-trend-down text-xs"></i>
+                <span>+ ব্যয় ভাউচার</span>
+            </button>
+
+            <button type="button" @click="bulkFeeModal = true"
+                    class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-layer-group text-xs"></i>
+                <span>+ শ্রেণি ফি জেনারেট</span>
+            </button>
+
+            <a href="{{ route('institution.fees-accounts.print', ['mode' => 'statement', 'from_date' => $fromDate, 'to_date' => $toDate]) }}" target="_blank"
+               class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 shadow-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-print text-xs"></i>
+                <span>আর্থিক বিবরণী</span>
+            </a>
+
+            <a href="{{ route('institution.fees-accounts.export-csv', ['from_date' => $fromDate, 'to_date' => $toDate]) }}"
+               class="px-3 py-2.5 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 shadow-xs flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-file-csv text-xs"></i>
+                <span>CSV</span>
+            </a>
+        </div>
+    </div>
+
+    @if(session('error'))
+    <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2.5">
+        <i class="fa-solid fa-triangle-exclamation text-rose-600 text-sm shrink-0"></i>
+        <span>{{ session('error') }}</span>
+    </div>
+    @endif
+
+    @if($errors->any())
+    <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+        <div class="font-bold flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span>তথ্য যাচাইয়ে ত্রুটি হয়েছে:</span>
+        </div>
+        <ul class="list-disc list-inside text-[11px]">
+            @foreach($errors->all() as $err)
+            <li>{{ $err }}</li>
+            @endforeach
+        </ul>
+    </div>
+    @endif
+
+    <!-- Date Period Filter Bar -->
+    <form method="GET" action="{{ route('institution.fees-accounts') }}" class="bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+        <input type="hidden" name="tab" :value="activeTab">
+        <div class="flex items-center gap-2 font-bold text-slate-700">
+            <i class="fa-regular fa-calendar-days text-emerald-600"></i>
+            <span>হিসাবের সময়কাল:</span>
+            <span class="font-mono text-indigo-700">{{ $fromDate }} থেকে {{ $toDate }}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <input type="date" name="from_date" value="{{ $fromDate }}" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">
+            <span class="text-slate-400">থেকে</span>
+            <input type="date" name="to_date" value="{{ $toDate }}" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">
+            <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs transition">ফিল্টার</button>
+        </div>
+    </form>
+
+    <!-- ============================================================== -->
+    <!-- 5 KPI SUMMARY CARDS                                            -->
+    <!-- ============================================================== -->
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        <div class="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-emerald-700">মোট আয় (Income)</span>
+                <span class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-trend-up"></i></span>
+            </div>
+            <div class="text-xl font-black text-emerald-700 mt-2">৳ {{ number_format($stats['total_income'], 0) }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">নির্বাচিত সময়কালের আয়</div>
+        </div>
+
+        <div class="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-rose-700">মোট ব্যয় (Expense)</span>
+                <span class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-xs"><i class="fa-solid fa-arrow-trend-down"></i></span>
+            </div>
+            <div class="text-xl font-black text-rose-700 mt-2">৳ {{ number_format($stats['total_expense'], 0) }}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">মোট ভাউচার: {{ $stats['transactions_count'] }} টি</div>
+        </div>
+
+        <div class="bg-gradient-to-br {{ $stats['net_balance'] >= 0 ? 'from-emerald-50 to-teal-50 border-emerald-300' : 'from-rose-50 to-orange-50 border-rose-300' }} p-4 rounded-2xl border shadow-xs">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">নিট ব্যালেন্স (উদ্বৃত্ত)</span>
+                <span class="w-8 h-8 rounded-xl bg-white/80 text-slate-700 flex items-center justify-center text-xs"><i class="fa-solid fa-wallet"></i></span>
+            </div>
+            <div class="text-xl font-black {{ $stats['net_balance'] >= 0 ? 'text-emerald-800' : 'text-rose-700' }} mt-2">
+                ৳ {{ number_format($stats['net_balance'], 0) }}
+            </div>
+            <div class="text-[11px] text-slate-500 mt-0.5">{{ $stats['net_balance'] >= 0 ? 'উদ্বৃত্ত (Surplus)' : 'ঘাটতি (Deficit)' }}</div>
+        </div>
+
+        <div class="bg-white p-4 rounded-2xl border border-indigo-200 shadow-xs">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-indigo-700">আদায়কৃত শিক্ষার্থী ফি</span>
+                <span class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs"><i class="fa-solid fa-receipt"></i></span>
+            </div>
+            <div class="text-xl font-black text-indigo-900 mt-2">৳ {{ number_format($stats['fee_collected'], 0) }}</div>
+            <div class="text-[11px] text-indigo-600 font-semibold mt-0.5">আদায়ের হার: {{ $stats['fee_collection_rate'] }}%</div>
+        </div>
+
+        <div class="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs col-span-2 lg:col-span-1">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-amber-800">বকেয়া শিক্ষার্থী ফি</span>
+                <span class="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xs"><i class="fa-solid fa-clock"></i></span>
+            </div>
+            <div class="text-xl font-black text-amber-800 mt-2">৳ {{ number_format($stats['fee_due'], 0) }}</div>
+            <div class="text-[11px] text-amber-700 mt-0.5">বকেয়া ইনভয়েস: {{ $stats['unpaid_invoices_count'] }} টি</div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- TAB BAR                                                        -->
+    <!-- ============================================================== -->
+    <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap gap-1.5">
+        <button type="button" @click="activeTab = 'fees'"
+                :class="activeTab === 'fees' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition">
+            <i class="fa-solid fa-file-invoice-dollar"></i>
+            <span>ফি কালেকশন ও বকেয়া ({{ $fees->count() }})</span>
+        </button>
+
+        <button type="button" @click="activeTab = 'ledger'"
+                :class="activeTab === 'ledger' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition">
+            <i class="fa-solid fa-book"></i>
+            <span>আয়-ব্যয় লেজার ও ক্যাশবুক ({{ $transactions->count() }})</span>
+        </button>
+
+        <button type="button" @click="activeTab = 'statement'"
+                :class="activeTab === 'statement' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition">
+            <i class="fa-solid fa-chart-column"></i>
+            <span>আর্থিক বিবরণী (P&amp;L)</span>
+        </button>
+
+        <button type="button" @click="activeTab = 'heads'"
+                :class="activeTab === 'heads' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition">
+            <i class="fa-solid fa-folder-tree"></i>
+            <span>হিসাবের খাত ({{ $accountHeads->count() }})</span>
+        </button>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- TAB 1: FEE COLLECTION & DUES                                   -->
+    <!-- ============================================================== -->
+    <div x-show="activeTab === 'fees'" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">শিক্ষার্থী ফি কালেকশন ও মানি রসিদ</h3>
+                <p class="text-[11px] text-slate-500">ফি গ্রহণ করলেই স্বয়ংক্রিয়ভাবে আয় লেজারে ভাউচার পোস্ট হবে</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <form method="GET" action="{{ route('institution.fees-accounts') }}" class="flex items-center gap-2">
+                    <input type="hidden" name="tab" value="fees">
+                    <input type="hidden" name="from_date" value="{{ $fromDate }}">
+                    <input type="hidden" name="to_date" value="{{ $toDate }}">
+                    <select name="fee_status" onchange="this.form.submit()" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                        <option value="">সকল ইনভয়েস</option>
+                        <option value="unpaid" {{ $feeStatusFilter === 'unpaid' ? 'selected' : '' }}>বকেয়া (Unpaid)</option>
+                        <option value="partial" {{ $feeStatusFilter === 'partial' ? 'selected' : '' }}>আংশিক (Partial)</option>
+                        <option value="paid" {{ $feeStatusFilter === 'paid' ? 'selected' : '' }}>পরিশোধিত (Paid)</option>
+                    </select>
+                </form>
+                <div class="relative w-56">
+                    <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" x-model="searchQuery" placeholder="শিক্ষার্থী, রোল বা ইনভয়েস..."
+                           class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs">
+                </div>
+            </div>
+        </div>
+
+        @if($fees->isEmpty())
+        <div class="p-10 text-center text-xs text-slate-500 space-y-2">
+            <p class="font-semibold">কোনো ফি ইনভয়েস পাওয়া যায়নি।</p>
+            <button type="button" @click="bulkFeeModal = true" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">+ শ্রেণিভিত্তিক ফি তৈরি করুন</button>
+        </div>
+        @else
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                        <th class="px-4 py-3">ইনভয়েস ও শিরোনাম</th>
+                        <th class="px-4 py-3">শিক্ষার্থী ও শ্রেণি</th>
+                        <th class="px-3 py-3 text-right">মোট ফি</th>
+                        <th class="px-3 py-3 text-right">পরিশোধিত / বকেয়া</th>
+                        <th class="px-3 py-3">শেষ তারিখ</th>
+                        <th class="px-3 py-3 text-center">অবস্থা</th>
+                        <th class="px-4 py-3 text-right">অ্যাকশন</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    @foreach($fees as $fee)
+                    @php
+                        $paidAmt = $fee->status === 'paid' ? (float) $fee->amount : (float) $fee->paid_amount;
+                        $dueAmt = max(0, (float) $fee->amount - $paidAmt);
+                    @endphp
+                    <tr x-show="matchesSearch(@js($fee->invoice_no.' '.$fee->title.' '.($fee->student?->name ?? '').' '.($fee->student?->roll_number ?? '')))"
+                        class="hover:bg-slate-50">
+                        <td class="px-4 py-3">
+                            <div class="font-bold text-slate-900">{{ $fee->title }}</div>
+                            <div class="text-[10px] font-mono text-slate-400">{{ $fee->invoice_no }}</div>
+                        </td>
+                        <td class="px-4 py-3">
+                            <div class="font-bold text-slate-800">{{ $fee->student?->name }}</div>
+                            <div class="text-[11px] text-slate-400">{{ $fee->student?->academicClass?->name }} • রোল {{ $fee->student?->roll_number }}</div>
+                        </td>
+                        <td class="px-3 py-3 text-right font-bold text-slate-900">৳ {{ number_format((float) $fee->amount, 0) }}</td>
+                        <td class="px-3 py-3 text-right">
+                            <div class="font-bold text-emerald-700">৳ {{ number_format($paidAmt, 0) }}</div>
+                            @if($dueAmt > 0)
+                            <div class="text-[10px] text-rose-600 font-semibold">বকেয়া: ৳{{ number_format($dueAmt, 0) }}</div>
+                            @endif
+                        </td>
+                        <td class="px-3 py-3 font-mono text-slate-600">{{ $fee->due_date?->format('d M, Y') }}</td>
+                        <td class="px-3 py-3 text-center">
+                            @if($fee->status === 'paid')
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">পরিশোধিত</span>
+                            @elseif($fee->status === 'partial')
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">আংশিক</span>
+                            @else
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">বকেয়া</span>
+                            @endif
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <div class="flex items-center justify-end gap-1.5">
+                                @if($dueAmt > 0)
+                                <button type="button"
+                                        @click="openCollectModal(@js(route('institution.fees-accounts.fees.collect', $fee)), @js($fee->student?->name ?? ''), @js($fee->title), {{ $dueAmt }})"
+                                        class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition">
+                                    ফি গ্রহণ
+                                </button>
+                                @endif
+                                <a href="{{ route('institution.fees-accounts.print', ['mode' => 'receipt', 'fee_id' => $fee->id]) }}" target="_blank"
+                                   class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-800 hover:text-white text-slate-700 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-print"></i> রসিদ
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        @endif
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- TAB 2: INCOME & EXPENSE LEDGER (CASHBOOK)                      -->
+    <!-- ============================================================== -->
+    <div x-show="activeTab === 'ledger'" style="display: none;" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">আয়-ব্যয় লেজার ও ক্যাশবুক ({{ $fromDate }} — {{ $toDate }})</h3>
+                <p class="text-[11px] text-slate-500">সকল আয় ও ব্যয়ের ভাউচার এবং লেনদেনের বিস্তারিত বিবরণ</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <form method="GET" action="{{ route('institution.fees-accounts') }}" class="flex items-center gap-2">
+                    <input type="hidden" name="tab" value="ledger">
+                    <input type="hidden" name="from_date" value="{{ $fromDate }}">
+                    <input type="hidden" name="to_date" value="{{ $toDate }}">
+                    <select name="tx_type" onchange="this.form.submit()" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                        <option value="">সকল লেনদেন</option>
+                        <option value="income" {{ $txTypeFilter === 'income' ? 'selected' : '' }}>শুধুমাত্র আয় (Income)</option>
+                        <option value="expense" {{ $txTypeFilter === 'expense' ? 'selected' : '' }}>শুধুমাত্র ব্যয় (Expense)</option>
+                    </select>
+                </form>
+                <div class="relative w-56">
+                    <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" x-model="searchQuery" placeholder="ভাউচার, খাত বা বিবরণ..."
+                           class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs">
+                </div>
+            </div>
+        </div>
+
+        @if($transactions->isEmpty())
+        <div class="p-10 text-center text-xs text-slate-500 space-y-2">
+            <p class="font-semibold">এই সময়কালে কোনো আয় বা ব্যয় ভাউচার পাওয়া যায়নি।</p>
+            <div class="flex items-center justify-center gap-2">
+                <button type="button" @click="openTxModal('income')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">+ আয় যোগ করুন</button>
+                <button type="button" @click="openTxModal('expense')" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">+ ব্যয় যোগ করুন</button>
+            </div>
+        </div>
+        @else
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                        <th class="px-4 py-3">তারিখ ও ভাউচার</th>
+                        <th class="px-4 py-3">খাত ও বিবরণ</th>
+                        <th class="px-3 py-3">দাতা / প্রাপক</th>
+                        <th class="px-3 py-3 text-center">মাধ্যম</th>
+                        <th class="px-3 py-3 text-right">আয় (৳)</th>
+                        <th class="px-3 py-3 text-right">ব্যয় (৳)</th>
+                        <th class="px-4 py-3 text-right">অ্যাকশন</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    @foreach($transactions as $tx)
+                    <tr x-show="matchesSearch(@js($tx->voucher_no.' '.$tx->category_name.' '.$tx->title.' '.($tx->party_name ?? '')))"
+                        class="hover:bg-slate-50">
+                        <td class="px-4 py-3">
+                            <div class="font-mono font-bold text-slate-800">{{ $tx->transaction_date?->format('d M, Y') }}</div>
+                            <div class="font-mono text-[10px] text-indigo-600">{{ $tx->voucher_no }}</div>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $tx->type === 'income' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700' }}">
+                                {{ $tx->category_name }}
+                            </span>
+                            <div class="font-semibold text-slate-900 mt-0.5">{{ $tx->title }}</div>
+                        </td>
+                        <td class="px-3 py-3 text-slate-600">{{ $tx->party_name ?: '—' }}</td>
+                        <td class="px-3 py-3 text-center">
+                            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[10px]">{{ $tx->payment_method }}</span>
+                            @if($tx->transaction_ref)
+                            <div class="text-[10px] font-mono text-slate-400">{{ $tx->transaction_ref }}</div>
+                            @endif
+                        </td>
+                        <td class="px-3 py-3 text-right font-black text-emerald-700">
+                            {{ $tx->type === 'income' ? '৳ '.number_format((float) $tx->amount, 0) : '—' }}
+                        </td>
+                        <td class="px-3 py-3 text-right font-black text-rose-700">
+                            {{ $tx->type === 'expense' ? '৳ '.number_format((float) $tx->amount, 0) : '—' }}
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <div class="flex items-center justify-end gap-1.5">
+                                <a href="{{ route('institution.fees-accounts.print', ['mode' => 'voucher', 'transaction_id' => $tx->id]) }}" target="_blank"
+                                   class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-800 hover:text-white text-slate-700 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-print"></i> ভাউচার
+                                </a>
+                                <form method="POST" action="{{ route('institution.fees-accounts.transactions.destroy', $tx) }}" onsubmit="return confirm('ভাউচার {{ $tx->voucher_no }} মুছে ফেলতে চান?')">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white text-[11px] transition">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        @endif
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- TAB 3: FINANCIAL STATEMENT (P&L) & CASHBOOK BREAKDOWN          -->
+    <!-- ============================================================== -->
+    <div x-show="activeTab === 'statement'" style="display: none;" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <h3 class="text-sm font-bold text-emerald-800 flex items-center gap-2">
+                <i class="fa-solid fa-arrow-trend-up"></i>
+                <span>খাতভিত্তিক আয়ের বিবরণ (মোট ৳{{ number_format($stats['total_income'], 0) }})</span>
+            </h3>
+            @forelse($incomeByCategory as $cat => $row)
+            @php $pct = $stats['total_income'] > 0 ? round(($row['total'] / $stats['total_income']) * 100, 1) : 0; @endphp
+            <div class="space-y-1 text-xs">
+                <div class="flex justify-between">
+                    <span class="font-bold text-slate-800">{{ $cat }} ({{ $row['count'] }})</span>
+                    <span class="font-black text-emerald-700">৳ {{ number_format($row['total'], 0) }} ({{ $pct }}%)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div class="h-full bg-emerald-500 rounded-full" style="width: {{ min(100, $pct) }}%"></div>
+                </div>
+            </div>
+            @empty
+            <p class="text-xs text-slate-400">এই সময়কালে কোনো আয়ের রেকর্ড নেই।</p>
+            @endforelse
+        </div>
+
+        <div class="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <h3 class="text-sm font-bold text-rose-800 flex items-center gap-2">
+                <i class="fa-solid fa-arrow-trend-down"></i>
+                <span>খাতভিত্তিক ব্যয়ের বিবরণ (মোট ৳{{ number_format($stats['total_expense'], 0) }})</span>
+            </h3>
+            @forelse($expenseByCategory as $cat => $row)
+            @php $pct = $stats['total_expense'] > 0 ? round(($row['total'] / $stats['total_expense']) * 100, 1) : 0; @endphp
+            <div class="space-y-1 text-xs">
+                <div class="flex justify-between">
+                    <span class="font-bold text-slate-800">{{ $cat }} ({{ $row['count'] }})</span>
+                    <span class="font-black text-rose-700">৳ {{ number_format($row['total'], 0) }} ({{ $pct }}%)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div class="h-full bg-rose-500 rounded-full" style="width: {{ min(100, $pct) }}%"></div>
+                </div>
+            </div>
+            @empty
+            <p class="text-xs text-slate-400">এই সময়কালে কোনো ব্যয়ের রেকর্ড নেই।</p>
+            @endforelse
+        </div>
+
+        <div class="lg:col-span-12 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-900">মাধ্যমভিত্তিক ক্যাশবুক (Cash / Bank / MFS Summary)</h3>
+                @if($stats['payroll_paid_period'] > 0)
+                <span class="text-xs px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
+                    এই সময়কালে শিক্ষক পে-রোল পরিশোধ: ৳ {{ number_format($stats['payroll_paid_period'], 0) }}
+                </span>
+                @endif
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                @forelse($cashbookByMethod as $m => $mRow)
+                <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div class="font-black text-slate-900">{{ $paymentMethods[$m] ?? $m }}</div>
+                    <div class="text-emerald-700 font-semibold">আয়: ৳ {{ number_format($mRow['income'], 0) }}</div>
+                    <div class="text-rose-600 font-semibold">ব্যয়: ৳ {{ number_format($mRow['expense'], 0) }}</div>
+                    <div class="pt-1 border-t border-slate-200 font-black {{ $mRow['net'] >= 0 ? 'text-slate-900' : 'text-rose-700' }}">
+                        নিট: ৳ {{ number_format($mRow['net'], 0) }}
+                    </div>
+                </div>
+                @empty
+                <div class="col-span-5 text-slate-400 text-center py-4">কোনো লেনদেন পাওয়া যায়নি।</div>
+                @endforelse
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- TAB 4: CHART OF ACCOUNTS (ACCOUNT HEADS)                       -->
+    <!-- ============================================================== -->
+    <div x-show="activeTab === 'heads'" style="display: none;" class="space-y-4">
+        <div class="flex justify-end">
+            <button type="button" @click="headModal = true" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5">
+                <i class="fa-solid fa-plus"></i> + নতুন হিসাবের খাত যুক্ত করুন
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-white rounded-2xl border border-emerald-200 overflow-hidden">
+                <div class="p-4 bg-emerald-50 border-b border-emerald-200 font-bold text-emerald-900 text-sm">আয়ের খাতসমূহ (Income Heads)</div>
+                <div class="divide-y divide-slate-100 text-xs">
+                    @foreach($incomeHeads as $ih)
+                    <div class="p-3.5 flex items-center justify-between">
+                        <div>
+                            <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold mr-1.5">{{ $ih->code ?: 'INC' }}</span>
+                            <span class="font-bold text-slate-900">{{ $ih->name }}</span>
+                        </div>
+                        <form method="POST" action="{{ route('institution.fees-accounts.heads.destroy', $ih) }}" onsubmit="return confirm('খাতটি মুছতে চান?')">
+                            @csrf @method('DELETE')
+                            <button type="submit" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash-can"></i></button>
+                        </form>
+                    </div>
+                    @endforeach
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-rose-200 overflow-hidden">
+                <div class="p-4 bg-rose-50 border-b border-rose-200 font-bold text-rose-900 text-sm">ব্যয়ের খাতসমূহ (Expense Heads)</div>
+                <div class="divide-y divide-slate-100 text-xs">
+                    @foreach($expenseHeads as $eh)
+                    <div class="p-3.5 flex items-center justify-between">
+                        <div>
+                            <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold mr-1.5">{{ $eh->code ?: 'EXP' }}</span>
+                            <span class="font-bold text-slate-900">{{ $eh->name }}</span>
+                        </div>
+                        <form method="POST" action="{{ route('institution.fees-accounts.heads.destroy', $eh) }}" onsubmit="return confirm('খাতটি মুছতে চান?')">
+                            @csrf @method('DELETE')
+                            <button type="submit" class="text-rose-500 hover:text-rose-700"><i class="fa-solid fa-trash-can"></i></button>
+                        </form>
+                    </div>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 1: BULK CLASS FEE GENERATOR                              -->
+    <!-- ============================================================== -->
+    <div x-show="bulkFeeModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div @click.away="bulkFeeModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+                <h3 class="text-base font-black text-slate-900">শ্রেণিভিত্তিক বাল্ক ফি ইনভয়েস তৈরি</h3>
+                <button type="button" @click="bulkFeeModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <form method="POST" action="{{ route('institution.fees-accounts.bulk-fees') }}" class="p-5 space-y-3 text-xs">
+                @csrf
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">শ্রেণি নির্বাচন করুন</label>
+                    <select name="academic_class_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold">
+                        <option value="">সকল শ্রেণির সক্রিয় শিক্ষার্থী</option>
+                        @foreach($classes as $cls)
+                        <option value="{{ $cls->id }}">{{ $cls->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">ফির শিরোনাম *</label>
+                    <input type="text" name="title" required placeholder="যেমন: ডিসেম্বর ২০২৬ মাসিক টিউশন ফি" class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">টাকার পরিমাণ (৳) *</label>
+                        <input type="number" name="amount" min="1" step="10" required placeholder="1500" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">পরিশোধের শেষ তারিখ *</label>
+                        <input type="date" name="due_date" value="{{ now()->addDays(10)->toDateString() }}" required class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="bulkFeeModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">বাতিল</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">ইনভয়েস জেনারেট করুন</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 2: COLLECT FEE PAYMENT + AUTO LEDGER                     -->
+    <!-- ============================================================== -->
+    <div x-show="collectModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div @click.away="collectModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-black text-slate-900">ফি গ্রহণ ও লেজার পোস্টিং</h3>
+                    <div class="text-xs text-emerald-700 font-bold" x-text="collectStudentName + ' — ' + collectInvoiceTitle"></div>
+                </div>
+                <button type="button" @click="collectModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <form method="POST" :action="collectActionUrl" class="p-5 space-y-3 text-xs">
+                @csrf
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">গ্রহণের পরিমাণ (৳) *</label>
+                    <input type="number" name="received_amount" x-model="collectAmount" min="1" step="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black text-slate-900">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">পেমেন্ট মাধ্যম *</label>
+                    <select name="payment_method" x-model="collectMethod" required class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                        @foreach($paymentMethods as $pk => $pl)
+                        <option value="{{ $pk }}">{{ $pl }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">TrxID / রসিদ রেফারেন্স</label>
+                    <input type="text" name="transaction_id" x-model="collectTrxId" placeholder="ঐচ্ছিক (ফাঁকা রাখলে স্বয়ংক্রিয়)" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="collectModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">বাতিল</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">ফি গ্রহণ করুন</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 3: INCOME / EXPENSE VOUCHER ENTRY                        -->
+    <!-- ============================================================== -->
+    <div x-show="txModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div @click.away="txModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+                <h3 class="text-base font-black" :class="txType === 'income' ? 'text-emerald-800' : 'text-rose-800'" x-text="txType === 'income' ? 'নতুন আয় ভাউচার (Credit Voucher)' : 'নতুন ব্যয় ভাউচার (Debit Voucher)'"></h3>
+                <button type="button" @click="txModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <form method="POST" action="{{ route('institution.fees-accounts.transactions.store') }}" class="p-5 space-y-3 text-xs">
+                @csrf
+                <input type="hidden" name="type" :value="txType">
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">হিসাবের খাত</label>
+                        <select name="account_head_id" x-model="txHeadId" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold">
+                            <option value="">-- খাত বাছাই করুন --</option>
+                            <template x-for="h in currentHeads()" :key="h.id">
+                                <option :value="h.id" x-text="(h.code ? h.code + ' — ' : '') + h.name"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">তারিখ *</label>
+                        <input type="date" name="transaction_date" value="{{ now()->toDateString() }}" required class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">বিবরণ / শিরোনাম *</label>
+                    <input type="text" name="title" required placeholder="যেমন: ডিসেম্বর মাসের বিদ্যুৎ বিল পরিশোধ / সরকারি অনুদান" class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">টাকার পরিমাণ (৳) *</label>
+                        <input type="number" name="amount" min="1" step="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">মাধ্যম *</label>
+                        <select name="payment_method" required class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                            @foreach($paymentMethods as $pk => $pl)
+                            <option value="{{ $pk }}">{{ $pl }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">দাতা / প্রাপক</label>
+                        <input type="text" name="party_name" placeholder="ব্যক্তি বা প্রতিষ্ঠান" class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">চেক / TrxID রেফারেন্স</label>
+                        <input type="text" name="transaction_ref" placeholder="ঐচ্ছিক" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">নোট / মন্তব্য</label>
+                        <input type="text" name="notes" placeholder="ঐচ্ছিক মন্তব্য" class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="txModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">বাতিল</button>
+                    <button type="submit" :class="txType === 'income' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'" class="px-5 py-2 rounded-xl text-white font-bold">ভাউচার সংরক্ষণ করুন</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 4: ADD ACCOUNT HEAD                                      -->
+    <!-- ============================================================== -->
+    <div x-show="headModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div @click.away="headModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+                <h3 class="text-base font-black text-slate-900">নতুন হিসাবের খাত যুক্ত করুন</h3>
+                <button type="button" @click="headModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <form method="POST" action="{{ route('institution.fees-accounts.heads.store') }}" class="p-5 space-y-3 text-xs">
+                @csrf
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">ধরন *</label>
+                        <select name="type" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-semibold">
+                            <option value="income">আয়ের খাত (Income)</option>
+                            <option value="expense">ব্যয়ের খাত (Expense)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">কোড</label>
+                        <input type="text" name="code" placeholder="INC-106 / EXP-206" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono">
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">খাতের নাম *</label>
+                    <input type="text" name="name" required placeholder="যেমন: ল্যাবরেটরি ও লাইব্রেরি ফি / পরিবহন জ্বালানি" class="w-full rounded-xl border border-slate-300 px-3 py-2">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="headModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">বাতিল</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">খাত সংরক্ষণ করুন</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+</div>
+@endsection

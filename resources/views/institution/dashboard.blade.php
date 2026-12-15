@@ -21,20 +21,91 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
-                <a href="{{ route('institution.classes') }}" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs backdrop-blur border border-white/20 transition flex items-center gap-2">
-                    <i class="fa-solid fa-shapes"></i>
-                    <span>শ্রেণি ও শাখা</span>
+                <a href="{{ route('institution.academic-years') }}" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs backdrop-blur border border-white/20 transition flex items-center gap-2">
+                    <i class="fa-solid fa-calendar-days"></i>
+                    <span>শিক্ষাবর্ষ ব্যবস্থাপনা</span>
                 </a>
-                <a href="{{ route('institution.students') }}" class="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-emerald-800 font-bold text-xs shadow-md transition flex items-center gap-2">
-                    <i class="fa-solid fa-user-plus"></i>
-                    <span>নতুন শিক্ষার্থী ভর্তি</span>
-                </a>
-                <a href="{{ route('institution.attendance') }}" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
-                    <i class="fa-solid fa-clipboard-check"></i>
-                    <span>হাজিরা গ্রহণ</span>
+                <a href="{{ route('institution.exams') }}" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
+                    <i class="fa-solid fa-chart-simple"></i>
+                    <span>পরীক্ষা ও ফলাফল</span>
                 </a>
             </div>
         </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- ACADEMIC YEAR SELECTOR & SESSION BAR                           -->
+    <!-- ============================================================== -->
+    <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-xs space-y-3">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-lg shrink-0">
+                    <i class="fa-solid fa-graduation-cap"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs font-semibold text-slate-500">চলতি ড্যাশবোর্ড শিক্ষাবর্ষ:</span>
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-black font-mono bg-indigo-100 text-indigo-800">
+                            {{ $activeYear?->name ?? '২০২৬' }}
+                        </span>
+                        @if($activeYear?->is_current)
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            অ্যাক্টিভ শিক্ষাবর্ষ
+                        </span>
+                        @endif
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                        যেকোনো শিক্ষাবর্ষের বাটনে ক্লিক করলে শুধুমাত্র ওই বছরের শিক্ষার্থী, হাজিরা, ফি ও মার্কশিট ফিল্টার হবে।
+                    </p>
+                </div>
+            </div>
+
+            <!-- Year Switcher Buttons -->
+            <div class="flex flex-wrap items-center gap-2">
+                @if(isset($allAcademicYears))
+                @foreach($allAcademicYears as $ay)
+                <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
+                   class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-indigo-500/20' : 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}">
+                    <i class="fa-solid fa-calendar-days text-[11px]"></i>
+                    <span>শিক্ষাবর্ষ {{ $ay->name }}</span>
+                    @if($activeYear?->id === $ay->id)
+                    <i class="fa-solid fa-check text-xs ml-0.5"></i>
+                    @endif
+                </a>
+                @endforeach
+                @endif
+            </div>
+        </div>
+
+        @if($totalStudents === 0)
+        <!-- Empty State Alert for New / Empty Year -->
+        <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <div>
+                    <div class="font-bold text-amber-900">
+                        শিক্ষাবর্ষ {{ $activeYear?->name ?? 'নতুন' }}-এ এখনো কোনো শিক্ষার্থী বা কার্যক্রম শুরু হয়নি!
+                    </div>
+                    <div class="text-amber-700 mt-0.5">
+                        পূর্ববর্তী শিক্ষাবর্ষের সকল ডেটাবেস রেকর্ড অক্ষুণ্ণ রয়েছে। নতুন বছরের ডেটা যুক্ত করতে নিচের অপশন ব্যবহার করুন:
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <a href="{{ route('institution.academic-years') }}" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1">
+                    <i class="fa-solid fa-user-plus text-[10px]"></i>
+                    <span>শিক্ষার্থী এনরোলমেন্ট</span>
+                </a>
+                <a href="{{ route('institution.exams') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1">
+                    <i class="fa-solid fa-file-pen text-[10px]"></i>
+                    <span>পরীক্ষা ও মার্কশিট তৈরি</span>
+                </a>
+            </div>
+        </div>
+        @endif
     </div>
 
     <!-- Quick Metrics Grid -->
@@ -129,6 +200,16 @@
                     <i class="fa-solid fa-comment-sms text-xl mb-1.5"></i>
                     <span class="font-bold">SMS অ্যালার্ট</span>
                 </a>
+
+                <a href="{{ route('institution.homework-diary') }}" class="p-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-100 flex flex-col items-center justify-center text-center transition">
+                    <i class="fa-solid fa-book-open-reader text-xl mb-1.5"></i>
+                    <span class="font-bold">হোমওয়ার্ক ও ডায়েরি</span>
+                </a>
+
+                <a href="{{ route('institution.routines') }}" class="p-3.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-100 flex flex-col items-center justify-center text-center transition">
+                    <i class="fa-solid fa-calendar-days text-xl mb-1.5"></i>
+                    <span class="font-bold">ক্লাস রুটিন</span>
+                </a>
             </div>
 
             <!-- Campus Support Info -->
@@ -169,7 +250,15 @@
                     </div>
                 </div>
                 @empty
-                <div class="text-center py-6 text-xs text-slate-400">কোনো শিক্ষার্থী পাওয়া যায়নি।</div>
+                <div class="text-center py-8 text-xs text-slate-400 space-y-2">
+                    <div>শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
+                    <div>
+                        <a href="{{ route('institution.academic-years') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100 transition border border-emerald-200">
+                            <i class="fa-solid fa-user-plus text-[10px]"></i>
+                            <span>শিক্ষার্থী এনরোল করুন</span>
+                        </a>
+                    </div>
+                </div>
                 @endforelse
             </div>
         </div>

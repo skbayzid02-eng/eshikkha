@@ -561,6 +561,44 @@ class GuardianApiController extends Controller
     }
 
     /**
+     * Get all messages & reports for a child.
+     */
+    public function childMessages(Request $request, int $studentId): JsonResponse
+    {
+        $guardian = $request->user();
+
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json([
+                'success' => false,
+                'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।',
+            ], 401);
+        }
+
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই শিক্ষার্থীর সাথে আপনার কোনো অনুমোদিত অভিভাবক সংযোগ নেই।',
+            ], 403);
+        }
+
+        $messages = StudentMessage::where('student_id', $studentId)
+            ->latest()
+            ->paginate(20);
+
+        return response()->json([
+            'success' => true,
+            'student_id' => $studentId,
+            'unread_count' => StudentMessage::where('student_id', $studentId)->where('is_read', false)->count(),
+            'messages' => $messages,
+        ]);
+    }
+
+    /**
      * Mark a message as read.
      */
     public function markMessageAsRead(Request $request, int $studentId, int $messageId): JsonResponse

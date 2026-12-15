@@ -5,13 +5,18 @@
 @section('content')
 <div class="space-y-6" x-data="{
     classList: @js($initialClassList),
-    selectedClass: @js($initialClassList[0] ?? 'অষ্টম শ্রেণি (Class 8)'),
+    selectedClass: @js($initialClassList[0] ?? ''),
     newCustomClassName: '',
     searchQuery: '',
     classDataMap: @js($classResultsData),
     expandedStudentId: null,
+    academicYearModal: false,
     examModal: false,
     resultModal: false,
+    resultJsonModal: false,
+    resultSchemaModal: false,
+    resultJsonCopied: false,
+    resultJsonText: @js(json_encode($templateResultsJson ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)),
     selectedStudentForModal: null,
 
     selectClass(name) {
@@ -54,6 +59,15 @@
     currentClassData() {
         if (!this.selectedClass && this.classList.length > 0) {
             this.selectedClass = this.classList[0];
+        }
+        if (!this.selectedClass) {
+            return {
+                class_id: null,
+                class_name: '',
+                students_count: 0,
+                passed_count: 0,
+                students: []
+            };
         }
         if (!this.classDataMap[this.selectedClass]) {
             this.classDataMap[this.selectedClass] = {
@@ -350,8 +364,244 @@
         if (gpa >= 2.0) return 'C';
         if (gpa >= 1.0) return 'D';
         return 'F';
+    },
+
+    openResultJsonModal() {
+        this.resultJsonModal = true;
+    },
+
+    copyResultJson() {
+        if (navigator.clipboard && this.resultJsonText) {
+            navigator.clipboard.writeText(this.resultJsonText);
+            this.resultJsonCopied = true;
+            setTimeout(() => this.resultJsonCopied = false, 2000);
+        }
+    },
+
+    loadSelectedClassResultJson() {
+        const curClass = this.currentClassData();
+        const examsForClass = this.availableExamsForSelectedClass();
+        const defaultExam = examsForClass.length > 0 ? examsForClass[0] : null;
+        const students = (curClass.students || []).map(st => ({
+            student_id: st.id,
+            roll_number: st.roll_number,
+            student_name: st.name,
+            section: st.section_name || 'সাধারণ শাখা',
+            subjects: (st.results && st.results.length > 0)
+                ? st.results.map(r => ({
+                    subject_name: r.subject_name,
+                    total_marks: Number(r.total_marks) || 100,
+                    obtained_marks: Number(r.obtained_marks) || 0
+                }))
+                : [
+                    { subject_name: 'বাংলা ১ম পত্র', total_marks: 100, obtained_marks: 85 },
+                    { subject_name: 'ইংরেজি ১ম পত্র', total_marks: 100, obtained_marks: 78 },
+                    { subject_name: 'সাধারণ গণিত', total_marks: 100, obtained_marks: 92 }
+                ]
+        }));
+
+        const payload = {
+            academic_year: @js($activeYear?->name ?? date('Y')),
+            exam_title: defaultExam ? defaultExam.title : 'বার্ষিক পরীক্ষা',
+            classes: [
+                {
+                    class_id: curClass.class_id || null,
+                    class_name: curClass.class_name || this.selectedClass || 'দশম শ্রেণি',
+                    exam_title: defaultExam ? defaultExam.title : 'বার্ষিক পরীক্ষা',
+                    students: students.length > 0 ? students : [
+                        {
+                            roll_number: 1,
+                            student_name: 'নমুনা শিক্ষার্থী',
+                            section: 'শাখা - ক (Section A)',
+                            subjects: [
+                                { subject_name: 'বাংলা ১ম পত্র', total_marks: 100, obtained_marks: 85 },
+                                { subject_name: 'ইংরেজি ১ম পত্র', total_marks: 100, obtained_marks: 78 },
+                                { subject_name: 'সাধারণ গণিত', total_marks: 100, obtained_marks: 92 }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        this.resultJsonText = JSON.stringify(payload, null, 2);
+    },
+
+    handleResultJsonFileSelect(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            if (typeof e.target.result === 'string') {
+                this.resultJsonText = e.target.result;
+            }
+        };
+        reader.readAsText(file);
     }
 }">
+
+    <!-- ============================================================== -->
+    <!-- TOP PAGE HEADER & ACTION BUTTONS BAR (Image 1)                 -->
+    <!-- ============================================================== -->
+    <div class="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-xl shadow-md shadow-indigo-500/20 shrink-0">
+                <i class="fa-solid fa-chart-simple"></i>
+            </div>
+            <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">পরীক্ষা ও ফলাফল মার্কশিট</h2>
+                    @if(isset($activeYear))
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {{ $activeYear->name }} শিক্ষাবর্ষ
+                    </span>
+                    @endif
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">NCTB ও শিক্ষা বোর্ড স্ট্যান্ডার্ড গ্রেডিং, প্রতিটি শ্রেণির পৃথক মার্কশিট, অর্জিত নম্বর, লেটার গ্রেড ও জিপিএ মূল্যায়ন</p>
+            </div>
+        </div>
+
+        <!-- Action Buttons Row (Image 1) -->
+        <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Dynamic Marksheet Form -->
+            <button type="button" @click="openDynamicMarksheetModal()" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-table-list text-xs"></i>
+                <span>+ ডাইনামিক মার্কশিট ফর্ম</span>
+            </button>
+
+            <!-- New Exam -->
+            <button type="button" @click="examModal = true" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-plus text-xs"></i>
+                <span>+ নতুন পরীক্ষা</span>
+            </button>
+
+            <!-- Result Entry -->
+            <button type="button" @click="resultModal = true" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-pen-to-square text-xs"></i>
+                <span>+ ফলাফল এন্ট্রি</span>
+            </button>
+
+            <!-- Print / Download -->
+            <button type="button" onclick="window.print()" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-print text-xs"></i>
+                <span>প্রিন্ট / ডাউনলোড</span>
+            </button>
+
+            <!-- Result JSON Editor Button -->
+            <button type="button" @click="openResultJsonModal()" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-code text-xs"></i>
+                <span>রেজাল্ট JSON এডিটর</span>
+            </button>
+
+            <!-- Result JSON Export Download -->
+            <a href="{{ route('institution.exams.export-json') }}" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-file-arrow-down text-xs"></i>
+                <span>JSON ডাউনলোড</span>
+            </a>
+
+            <!-- Result JSON Schema Guide -->
+            <button type="button" @click="resultSchemaModal = true" class="px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-circle-question text-indigo-600 text-xs"></i>
+                <span>কাঠামো</span>
+            </button>
+
+            <!-- New Academic Year Button (for 2027/2028) -->
+            <button type="button" @click="academicYearModal = true" class="px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 shadow-sm flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-calendar-plus text-xs"></i>
+                <span>+ নতুন শিক্ষাবর্ষ চালু</span>
+            </button>
+        </div>
+    </div>
+
+    @if(session('error'))
+    <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2.5">
+        <i class="fa-solid fa-triangle-exclamation text-rose-600 text-sm shrink-0"></i>
+        <span>{{ session('error') }}</span>
+    </div>
+    @endif
+
+    @if($errors->any())
+    <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+        <div class="font-bold flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span>ফর্ম সংরক্ষণে ত্রুটি হয়েছে:</span>
+        </div>
+        <ul class="list-disc list-inside text-[11px]">
+            @foreach($errors->all() as $err)
+            <li>{{ $err }}</li>
+            @endforeach
+        </ul>
+    </div>
+    @endif
+
+    <!-- Academic Year Session Switcher Bar -->
+    @if(isset($allAcademicYears) && $allAcademicYears->isNotEmpty())
+    <div class="bg-indigo-50/70 border border-indigo-100 p-3 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2 text-indigo-900 font-bold">
+            <i class="fa-solid fa-graduation-cap text-indigo-600 text-sm"></i>
+            <span>সক্রিয় শিক্ষাবর্ষ:</span>
+            <span class="px-2.5 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-700 font-black font-mono">
+                {{ $activeYear?->name ?? '২০২৬' }}
+            </span>
+            <span class="text-indigo-600/70 font-normal hidden md:inline">• পূর্ববর্তী শিক্ষাবর্ষের সকল ফলাফল ও মার্কশিট ডাটাবেসে অক্ষুণ্ণ রয়েছে</span>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-slate-500 font-semibold">শিক্ষাবর্ষ পরিবর্তন:</span>
+            @foreach($allAcademicYears as $ay)
+            <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
+               class="px-2.5 py-1 rounded-lg font-bold font-mono text-[11px] transition flex items-center gap-1 {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-indigo-100 text-slate-700 border border-indigo-200' }}">
+                <span>{{ $ay->name }}</span>
+                @if($activeYear?->id === $ay->id)
+                <i class="fa-solid fa-check text-[10px]"></i>
+                @endif
+            </a>
+            @endforeach
+        </div>
+    </div>
+    @endif
+
+    @if($exams->isEmpty() && $classes->isEmpty())
+    <!-- Zero State Alert for Empty Academic Year -->
+    <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-900">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শ্রেণি, পরীক্ষা বা মার্কশিটের তথ্য যুক্ত করা হয়নি (সব ০ দেখাচ্ছে)।</div>
+                <div class="text-[11px] text-amber-700 mt-0.5">পূর্ববর্তী শিক্ষাবর্ষের সকল পরীক্ষার রেকর্ড ও মার্কশিট ডাটাবেসে অক্ষুণ্ণ রয়েছে। নতুন বছরের কার্যক্রম শুরু করতে নতুন শ্রেণি তৈরি করুন অথবা নতুন পরীক্ষা ও ফলাফল এন্ট্রি করুন।</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button" @click="examModal = true" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-plus text-[10px]"></i>
+                <span>+ নতুন পরীক্ষা তৈরি</span>
+            </button>
+            <a href="{{ route('institution.classes') }}" class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 transition">
+                + শ্রেণি যোগ করুন
+            </a>
+        </div>
+    </div>
+    @elseif($exams->isEmpty())
+    <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-900">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো পরীক্ষার রেকর্ড পাওয়া যায়নি (সব ০ দেখাচ্ছে)।</div>
+                <div class="text-[11px] text-amber-700 mt-0.5">পূর্ববর্তী শিক্ষাবর্ষের সকল পরীক্ষার ফলাফল অক্ষুণ্ণ রয়েছে। এই বছরের শিক্ষার্থীদের জন্য নতুন পরীক্ষা যুক্ত করুন বা মার্কশিট ফর্ম পূরণ করুন।</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button" @click="examModal = true" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-plus text-[10px]"></i>
+                <span>+ নতুন পরীক্ষা তৈরি</span>
+            </button>
+        </div>
+    </div>
+    @endif
 
     <!-- ============================================================== -->
     <!-- DYNAMIC CLASS TABS & CREATOR BAR                              -->
@@ -488,7 +738,7 @@
             </div>
             <div>
                 <h4 class="font-bold text-slate-800 text-base">
-                    <span x-text="selectedClass"></span> শ্রেণিতে এখনো কোনো শিক্ষার্থীর ফলাফল তালিকাভুক্ত নেই
+                    <span x-text="selectedClass ? selectedClass + ' শ্রেণিতে এখনো কোনো শিক্ষার্থীর ফলাফল তালিকাভুক্ত নেই' : 'শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো পরীক্ষার ফলাফল পাওয়া যায়নি'"></span>
                 </h4>
                 <p class="text-xs text-slate-500 max-w-md mx-auto mt-1">
                     এই শ্রেণিতে কোনো শিক্ষার্থীর নাম যোগ করা হলে অথবা পরীক্ষার ফলাফল এন্ট্রি দেওয়া হলে স্বয়ংক্রিয়ভাবে তাদের অর্জিত নম্বর, লেটার গ্রেড এবং জিপিএ প্রদর্শিত হবে।
@@ -705,11 +955,11 @@
     <!-- ============================================================== -->
     <!-- MODAL 1: নতুন পরীক্ষা তৈরির ফর্ম (Create Exam Modal)           -->
     <!-- ============================================================== -->
-    <div x-show="examModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 pt-8 sm:pt-12" style="display: none;">
-        <div class="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl relative max-h-[calc(100vh-4rem)] overflow-y-auto" @click.away="examModal = false">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-4 shrink-0">
+    <div x-show="examModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl relative my-auto max-h-[90vh] flex flex-col overflow-hidden border border-slate-200" @click.away="examModal = false">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
                 <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-lg">
+                    <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-lg shrink-0">
                         <i class="fa-solid fa-file-signature"></i>
                     </div>
                     <div>
@@ -717,12 +967,12 @@
                         <p class="text-xs text-slate-500">মূল্যায়ন বা সেমিস্টার পরীক্ষা যুক্ত করুন</p>
                     </div>
                 </div>
-                <button @click="examModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition">
+                <button @click="examModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
                     <i class="fa-solid fa-xmark text-base"></i>
                 </button>
             </div>
 
-            <form action="{{ route('institution.exams.store') }}" method="POST" class="space-y-4 text-xs">
+            <form action="{{ route('institution.exams.store') }}" method="POST" class="p-6 space-y-4 text-xs overflow-y-auto flex-1">
                 @csrf
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">শ্রেণি নির্বাচন করুন:</label>
@@ -745,7 +995,7 @@
 
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">পরীক্ষার নাম (Title):</label>
-                    <input type="text" name="title" required placeholder="যেমন: অর্ধবার্ষিক মূল্যায়ন ২০২৬" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-indigo-500">
+                    <input type="text" name="title" required placeholder="যেমন: অর্ধবার্ষিক মূল্যায়ন {{ $activeYear?->name ?? date('Y') }}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-indigo-500">
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">
@@ -761,7 +1011,7 @@
 
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">শিক্ষাবর্ষ (Session Year):</label>
-                    <input type="text" name="session_year" value="{{ date('Y') }}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-indigo-500">
+                    <input type="text" name="session_year" value="{{ $activeYear?->name ?? date('Y') }}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-indigo-500">
                 </div>
 
                 <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
@@ -780,11 +1030,11 @@
     <!-- ============================================================== -->
     <!-- MODAL 2: ফলাফল এন্ট্রি ফর্ম (Enter Exam Result Modal)          -->
     <!-- ============================================================== -->
-    <div x-show="resultModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 pt-8 sm:pt-12" style="display: none;">
-        <div class="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl relative max-h-[calc(100vh-4rem)] overflow-y-auto" @click.away="resultModal = false">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-4 shrink-0">
+    <div x-show="resultModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl relative my-auto max-h-[90vh] flex flex-col overflow-hidden border border-slate-200" @click.away="resultModal = false">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
                 <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg">
+                    <div class="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg shrink-0">
                         <i class="fa-solid fa-pen-nib"></i>
                     </div>
                     <div>
@@ -792,12 +1042,12 @@
                         <p class="text-xs text-slate-500">শিক্ষার্থীর পরীক্ষার একক নম্বর এন্ট্রি করুন</p>
                     </div>
                 </div>
-                <button @click="resultModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition">
+                <button @click="resultModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
                     <i class="fa-solid fa-xmark text-base"></i>
                 </button>
             </div>
 
-            <form action="{{ route('institution.exams.results.store') }}" method="POST" class="space-y-4 text-xs">
+            <form action="{{ route('institution.exams.results.store') }}" method="POST" class="p-6 space-y-4 text-xs overflow-y-auto flex-1">
                 @csrf
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">পরীক্ষা নির্বাচন করুন:</label>
@@ -864,10 +1114,10 @@
     <!-- ============================================================== -->
     <!-- MODAL 3: ডাইনামিক মার্কশিট সিস্টেম (Dynamic Multi-Row Marksheet) -->
     <!-- ============================================================== -->
-    <div x-show="dynamicMarksheetModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-start justify-center p-3 sm:p-5 pt-8 sm:pt-12 pb-10" style="display: none;">
-        <div class="bg-white rounded-3xl max-w-4xl w-full p-5 sm:p-6 shadow-2xl relative max-h-[calc(100vh-5rem)] flex flex-col" @click.away="dynamicMarksheetModal = false">
+    <div x-show="dynamicMarksheetModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-4xl w-full shadow-2xl relative my-auto max-h-[90vh] flex flex-col overflow-hidden border border-slate-200" @click.away="dynamicMarksheetModal = false">
             <!-- Modal Header (Always visible, non-shrinking at top) -->
-            <div class="flex items-center justify-between pb-3.5 border-b border-slate-200 mb-4 shrink-0">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
                 <div class="flex items-center gap-3">
                     <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center text-xl shadow-md shadow-violet-500/20 shrink-0">
                         <i class="fa-solid fa-table-list"></i>
@@ -890,7 +1140,7 @@
                 @csrf
 
                 <!-- Scrollable Form Body -->
-                <div class="flex-1 overflow-y-auto min-h-0 pr-1.5 space-y-4">
+                <div class="flex-1 overflow-y-auto min-h-0 p-6 space-y-4">
                     <!-- Top Selection Filters: Exam, Exam Type, Student -->
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
                         <!-- Exam Selection -->
@@ -1086,7 +1336,7 @@
                 </div>
 
                 <!-- Modal Footer Buttons (Always visible at bottom of card) -->
-                <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 mt-2 shrink-0">
+                <div class="flex items-center justify-end gap-3 px-6 py-4 bg-slate-50 border-t border-slate-200 shrink-0">
                     <button type="button" @click="dynamicMarksheetModal = false" class="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition">
                         বাতিল
                     </button>
@@ -1096,6 +1346,208 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 4: নতুন শিক্ষাবর্ষ শুরুর ফর্ম (Academic Year Modal)      -->
+    <!-- ============================================================== -->
+    <div x-show="academicYearModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl relative my-auto max-h-[90vh] flex flex-col overflow-hidden border border-slate-200" @click.away="academicYearModal = false">
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0">
+                        <i class="fa-solid fa-calendar-plus"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">নতুন শিক্ষাবর্ষ শুরু করুন</h3>
+                        <p class="text-xs text-slate-500">যেমন: ২০২৭ শিক্ষাবর্ষ তৈরি ও সক্রিয়করণ</p>
+                    </div>
+                </div>
+                <button @click="academicYearModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
+                    <i class="fa-solid fa-xmark text-base"></i>
+                </button>
+            </div>
+
+            <form action="{{ route('institution.academic-years.store') }}" method="POST" class="p-6 space-y-4 text-xs overflow-y-auto flex-1">
+                @csrf
+                <div>
+                    <label class="block text-slate-700 font-bold mb-1">শিক্ষাবর্ষের নাম (Year Name):</label>
+                    <input type="text" name="name" required value="{{ date('Y') + 1 }}" placeholder="যেমন: 2027" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-bold focus:outline-none focus:border-amber-500 font-mono">
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-slate-700 font-bold mb-1">শুরুর তারিখ:</label>
+                        <input type="date" name="start_date" required value="{{ (date('Y') + 1) . '-01-01' }}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-amber-500">
+                    </div>
+                    <div>
+                        <label class="block text-slate-700 font-bold mb-1">শেষের তারিখ:</label>
+                        <input type="date" name="end_date" required value="{{ (date('Y') + 1) . '-12-31' }}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-amber-500">
+                    </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 space-y-1.5">
+                    <label class="flex items-center gap-2 font-bold cursor-pointer">
+                        <input type="checkbox" name="is_current" value="1" checked class="rounded text-amber-600 focus:ring-amber-500">
+                        <span>তৈরির সাথে সাথে এই শিক্ষাবর্ষটি সক্রিয় (Active) করুন</span>
+                    </label>
+                    <p class="text-[11px] text-amber-700 ml-5 leading-relaxed">
+                        পূর্ববর্তী শিক্ষাবর্ষের (২০২৬) সকল ডেটাবেস রেকর্ড (শিক্ষার্থী, ফলাফল, মার্কশিট, হাজিরা, ফি) স্থায়ীভাবে সংরক্ষিত থাকবে। নতুন বছরে সম্পূর্ণ ফ্রেশ মার্কশিট শুরু হবে।
+                    </p>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+                    <button type="button" @click="academicYearModal = false" class="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition">
+                        বাতিল
+                    </button>
+                    <button type="submit" class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 shadow-sm flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-floppy-disk"></i>
+                        <span>নতুন শিক্ষাবর্ষ সংরক্ষণ করুন</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 5: রেজাল্ট JSON এডিটর ও বাল্ক ইমপোর্ট (Result JSON Modal) -->
+    <!-- ============================================================== -->
+    <div x-show="resultJsonModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-3xl w-full max-h-[92vh] flex flex-col p-6 sm:p-7 shadow-2xl relative border border-slate-200" @click.away="resultJsonModal = false">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-4 shrink-0">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center text-lg shrink-0">
+                        <i class="fa-solid fa-file-code"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-slate-900">পরীক্ষার রেজাল্ট JSON এডিটর ও ইমপোর্ট</h3>
+                        <p class="text-xs text-slate-500">শ্রেণি ও শিক্ষার্থী অনুযায়ী সম্পূর্ণ ফলাফল JSON কোড এডিট, পেস্ট বা .json ফাইল আপলোড করে ইমপোর্ট করুন</p>
+                    </div>
+                </div>
+                <button type="button" @click="resultJsonModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
+                    <i class="fa-solid fa-xmark text-base"></i>
+                </button>
+            </div>
+
+            <form action="{{ route('institution.exams.import-json') }}" method="POST" enctype="multipart/form-data" class="flex flex-col flex-1 min-h-0 space-y-4 text-xs">
+                @csrf
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="text-slate-700 font-bold flex items-center gap-1.5">
+                        <i class="fa-solid fa-code text-blue-600"></i>
+                        <span>রেজাল্ট JSON কোড:</span>
+                    </label>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" @click="loadSelectedClassResultJson()" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 flex items-center gap-1.5 transition">
+                            <i class="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
+                            <span>নির্বাচিত শ্রেণির JSON লোড</span>
+                        </button>
+
+                        <button type="button" @click="copyResultJson()" class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-300 hover:bg-slate-100 flex items-center gap-1.5 transition">
+                            <i class="fa-regular fa-copy" :class="resultJsonCopied ? 'text-emerald-600' : 'text-slate-500'"></i>
+                            <span x-text="resultJsonCopied ? 'কপি হয়েছে!' : 'JSON কপি করুন'"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex-1 min-h-[280px]">
+                    <textarea name="json_content" x-model="resultJsonText" rows="14" class="w-full h-full bg-slate-900 text-emerald-400 font-mono text-[11px] p-4 rounded-2xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 leading-relaxed"></textarea>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl shrink-0">
+                    <div>
+                        <label class="block text-slate-700 font-semibold mb-1">অথবা .json ফাইল আপলোড করুন:</label>
+                        <input type="file" name="json_file" accept=".json,application/json" @change="handleResultJsonFileSelect($event)" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                    </div>
+
+                    <div class="flex items-center">
+                        <label class="flex items-center gap-2 cursor-pointer text-slate-700 font-semibold">
+                            <input type="checkbox" name="replace_existing" value="1" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                            <span>পূর্বের ফলাফল মুছে নতুনভাবে সেট করুন</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 shrink-0">
+                    <button type="button" @click="resultJsonModal = false" class="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition">
+                        বাতিল
+                    </button>
+                    <button type="submit" class="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-sm flex items-center gap-2 transition">
+                        <i class="fa-solid fa-file-import"></i>
+                        <span>JSON থেকে ফলাফল আপডেট করুন</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- MODAL 6: রেজাল্ট JSON কাঠামো ও ফরম্যাট গাইড (Schema Modal)     -->
+    <!-- ============================================================== -->
+    <div x-show="resultSchemaModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" style="display: none;">
+        <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col p-6 sm:p-7 shadow-2xl relative border border-slate-200" @click.away="resultSchemaModal = false">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-4 shrink-0">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-lg shrink-0">
+                        <i class="fa-solid fa-book"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-slate-900">রেজাল্ট JSON ফরম্যাট ও কাঠামো গাইড</h3>
+                        <p class="text-xs text-slate-500">শ্রেণি, শিক্ষার্থী এবং বিষয়ভিত্তিক নম্বর ইমপোর্ট/এক্সপোর্ট স্ট্রাকচার</p>
+                    </div>
+                </div>
+                <button type="button" @click="resultSchemaModal = false" class="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
+                    <i class="fa-solid fa-xmark text-base"></i>
+                </button>
+            </div>
+
+            <div class="overflow-y-auto space-y-4 text-xs pr-1">
+                <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                    <h4 class="font-bold text-slate-900 mb-2 text-sm flex items-center gap-2">
+                        <i class="fa-solid fa-list-check text-indigo-600"></i>
+                        <span>JSON-এর মূল ফিল্ডসমূহ:</span>
+                    </h4>
+                    <ul class="space-y-1.5 text-slate-700">
+                        <li><strong>academic_year</strong> (শিক্ষাবর্ষ): যেমন <code>"{{ $activeYear?->name ?? '2026' }}"</code> (ঐচ্ছিক, না দিলে সক্রিয় শিক্ষাবর্ষ ব্যবহৃত হবে)।</li>
+                        <li><strong>exam_title</strong> (পরীক্ষার নাম): যেমন <code>"বার্ষিক পরীক্ষা {{ $activeYear?->name ?? date('Y') }}"</code>।</li>
+                        <li><strong>classes[]</strong> (শ্রেণির তালিকা): প্রতিটি অবজেক্টে <code>class_name</code> এবং <code>students[]</code> থাকবে।</li>
+                        <li><strong>students[]</strong> (শিক্ষার্থীদের তালিকা): <code>student_id</code> অথবা <code>roll_number</code> + <code>student_name</code> এবং <code>subjects[]</code>।</li>
+                        <li><strong>subjects[]</strong> (বিষয়ভিত্তিক নম্বর): <code>subject_name</code>, <code>total_marks</code> (ডিফল্ট 100), এবং <code>obtained_marks</code>।</li>
+                        <li><strong>গ্রেড ও GPA:</strong> NCTB স্ট্যান্ডার্ড অনুযায়ী প্রতিটি বিষয়ের লেটার গ্রেড, গ্রেড পয়েন্ট এবং শিক্ষার্থীর সার্বিক GPA স্বয়ংক্রিয়ভাবে হিসাব হয়ে সংরক্ষিত হবে।</li>
+                    </ul>
+                </div>
+
+                <div class="bg-slate-900 text-emerald-400 p-4 rounded-2xl font-mono text-[11px] overflow-x-auto leading-relaxed">
+<pre>{
+  "academic_year": "{{ $activeYear?->name ?? date('Y') }}",
+  "exam_title": "বার্ষিক পরীক্ষা {{ $activeYear?->name ?? date('Y') }}",
+  "classes": [
+    {
+      "class_name": "দশম শ্রেণি",
+      "students": [
+        {
+          "roll_number": 1,
+          "student_name": "তানভীর আহমেদ",
+          "section": "শাখা - ক",
+          "subjects": [
+            { "subject_name": "বাংলা ১ম পত্র", "total_marks": 100, "obtained_marks": 88 },
+            { "subject_name": "সাধারণ গণিত", "total_marks": 100, "obtained_marks": 95 }
+          ]
+        }
+      ]
+    }
+  ]
+}</pre>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-end pt-4 border-t border-slate-200 mt-4 shrink-0">
+                <button type="button" @click="resultSchemaModal = false" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+                    বুঝেছি, বন্ধ করুন
+                </button>
+            </div>
         </div>
     </div>
 </div>

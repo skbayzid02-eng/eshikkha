@@ -18,17 +18,38 @@ Route::prefix('teacher')->group(function () {
     Route::post('/login', [TeacherApiController::class, 'login']);
 
     Route::middleware('auth:sanctum')->group(function () {
+        Route::post('/logout', [TeacherApiController::class, 'logout']);
+        Route::get('/profile', [TeacherApiController::class, 'profile']);
+        Route::post('/change-password', [TeacherApiController::class, 'changePassword']);
         Route::get('/dashboard', [TeacherApiController::class, 'dashboard']);
+        Route::get('/routine', [TeacherApiController::class, 'getRoutine']);
         Route::get('/students', [TeacherApiController::class, 'getStudents']);
+        Route::get('/attendance/yearly', [TeacherApiController::class, 'yearlyAttendance']);
+        Route::get('/my-attendance', [TeacherApiController::class, 'myAttendance']);
+        Route::post('/my-attendance/check-in', [TeacherApiController::class, 'myAttendanceCheckIn']);
+        Route::get('/my-leaves', [TeacherApiController::class, 'myLeaves']);
+        Route::post('/my-leaves', [TeacherApiController::class, 'applyMyLeave']);
+        Route::post('/qr-attendance/scan', [TeacherApiController::class, 'qrAttendanceScan']);
+        Route::get('/qr-attendance/today', [TeacherApiController::class, 'qrAttendanceToday']);
         Route::post('/attendance', [TeacherApiController::class, 'submitAttendance']);
         Route::post('/gate-attendance', [TeacherApiController::class, 'submitGateAttendance']);
         Route::post('/class-attendance', [TeacherApiController::class, 'submitClassAttendance']);
         Route::post('/class-reports', [TeacherApiController::class, 'submitClassReport']);
         Route::get('/class-reports', [TeacherApiController::class, 'getClassReports']);
+        Route::put('/class-reports/{classReport}', [TeacherApiController::class, 'updateClassReport']);
         Route::post('/homework', [TeacherApiController::class, 'submitHomework']);
         Route::get('/homework', [TeacherApiController::class, 'getHomeworkList']);
+        Route::put('/homework/{homework}', [TeacherApiController::class, 'updateHomework']);
+        Route::get('/ai-insights', [TeacherApiController::class, 'aiInsights']);
+        Route::get('/exams', [TeacherApiController::class, 'getExams']);
+        Route::get('/marks', [TeacherApiController::class, 'getMarks']);
         Route::post('/marks', [TeacherApiController::class, 'submitMarks']);
+        Route::get('/leaves', [TeacherApiController::class, 'getLeaves']);
+        Route::post('/leaves/{studentLeave}/status', [TeacherApiController::class, 'updateLeaveStatus']);
         Route::get('/notices', [TeacherApiController::class, 'getNotices']);
+        Route::get('/messages', [TeacherApiController::class, 'getMessages']);
+        Route::post('/messages/{teacherMessage}/read', [TeacherApiController::class, 'markMessageRead']);
+        Route::get('/payrolls', [TeacherApiController::class, 'getPayrolls']);
     });
 });
 
@@ -95,6 +116,7 @@ Route::prefix('guardian')->group(function () {
         Route::post('/children/request-link', [GuardianApiController::class, 'requestLink']);
         Route::post('/children/verify-otp', [GuardianApiController::class, 'verifyOtp']);
         Route::post('/children/{studentId}/pay-fee', [GuardianApiController::class, 'payChildFee']);
+        Route::get('/children/{studentId}/messages', [GuardianApiController::class, 'childMessages']);
         Route::post('/children/{studentId}/messages/{messageId}/read', [GuardianApiController::class, 'markMessageAsRead']);
         Route::post('/device-token', [GuardianApiController::class, 'storeDeviceToken']);
         Route::get('/notifications', [GuardianApiController::class, 'notifications']);

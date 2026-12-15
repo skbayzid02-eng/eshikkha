@@ -12,6 +12,7 @@ class Attendance extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'student_id',
         'teacher_id',
         'date',
@@ -29,6 +30,11 @@ class Attendance extends Model
     public function institution(): BelongsTo
     {
         return $this->belongsTo(Institution::class);
+    }
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
     }
 
     public function student(): BelongsTo

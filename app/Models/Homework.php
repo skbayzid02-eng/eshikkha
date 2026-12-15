@@ -14,12 +14,14 @@ class Homework extends Model
 
     protected $fillable = [
         'institution_id',
+        'academic_year_id',
         'academic_class_id',
         'section_id',
         'teacher_id',
         'subject',
         'title',
         'description',
+        'assigned_date',
         'due_date',
         'total_marks',
         'status',
@@ -30,6 +32,7 @@ class Homework extends Model
     protected function casts(): array
     {
         return [
+            'assigned_date' => 'date',
             'due_date' => 'date',
             'submitted_at' => 'datetime',
         ];
@@ -38,6 +41,11 @@ class Homework extends Model
     public function institution(): BelongsTo
     {
         return $this->belongsTo(Institution::class);
+    }
+
+    public function academicYear(): BelongsTo
+    {
+        return $this->belongsTo(AcademicYear::class);
     }
 
     public function academicClass(): BelongsTo
