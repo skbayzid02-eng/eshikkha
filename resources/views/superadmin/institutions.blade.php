@@ -65,7 +65,7 @@
                         <th class="px-6 py-3.5">প্রতিষ্ঠান ও EIIN</th>
                         <th class="px-6 py-3.5">ধরন ও ক্যাম্পাস</th>
                         <th class="px-6 py-3.5">শিক্ষার্থী / শিক্ষক</th>
-                        <th class="px-6 py-3.5">প্যাকেজ</th>
+                        <th class="px-6 py-3.5">স্টুডেন্ট অ্যাপ (৳১০০/মোবাইল)</th>
                         <th class="px-6 py-3.5">স্ট্যাটাস পরিবর্তন</th>
                         <th class="px-6 py-3.5 text-right">ম্যানেজমেন্ট</th>
                     </tr>
@@ -91,9 +91,15 @@
                             <div class="text-[11px] text-slate-500">{{ $inst->teachers_count }} জন শিক্ষক</div>
                         </td>
                         <td class="px-6 py-4">
-                            <span class="capitalize font-semibold text-slate-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
-                                {{ $inst->subscription_plan }}
-                            </span>
+                            <form action="{{ route('super-admin.institutions.student-app', $inst->id) }}" method="POST">
+                                @csrf
+                                <input type="hidden" name="student_app_enabled" value="{{ $inst->student_app_enabled ? '0' : '1' }}">
+                                <button type="submit" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition {{ $inst->student_app_enabled ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-900 text-slate-400 border-slate-700 hover:border-emerald-500/40 hover:text-emerald-300' }}">
+                                    <i class="fa-solid {{ $inst->student_app_enabled ? 'fa-toggle-on text-emerald-400' : 'fa-toggle-off text-slate-500' }}"></i>
+                                    <span>{{ $inst->student_app_enabled ? 'চালু (৳' . ($inst->student_app_price_per_device ?? 100) . ')' : 'বন্ধ — চালু করুন' }}</span>
+                                </button>
+                            </form>
+                            <div class="text-[10px] text-slate-500 mt-1">প্যানেল ও শিক্ষক অ্যাপ: ফ্রি</div>
                         </td>
                         <td class="px-6 py-4">
                             <form action="{{ route('super-admin.institutions.status', $inst->id) }}" method="POST">

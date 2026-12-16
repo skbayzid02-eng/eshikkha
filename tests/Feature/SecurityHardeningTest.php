@@ -118,7 +118,9 @@ class SecurityHardeningTest extends TestCase
             ->assertStatus(200)
             ->assertHeader('X-RateLimit-Limit', '120');
 
-        $this->get('/institution')
+        $instAdmin = User::where('role', 'institution_admin')->firstOrFail();
+        $this->actingAs($instAdmin)
+            ->get('/institution')
             ->assertStatus(200)
             ->assertHeader('X-RateLimit-Limit', '120');
     }

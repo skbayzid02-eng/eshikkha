@@ -15,24 +15,27 @@ use Illuminate\View\View;
 class AttendanceController extends Controller
 {
     /**
-     * Resolve the current institution context safely.
+     * Resolve the current institution context safely with strict tenant isolation.
      */
     protected function getActiveInstitution(): Institution
     {
+        $user = Auth::user();
+
+        if ($user && $user->role !== 'super_admin') {
+            $institution = $user->institution_id ? Institution::find($user->institution_id) : null;
+            if (! $institution) {
+                abort(403, 'আপনার অ্যাকাউন্টের সাথে কোনো বৈধ শিক্ষা প্রতিষ্ঠান যুক্ত নেই।');
+            }
+            session(['active_institution_id' => $institution->id]);
+
+            return $institution;
+        }
+
         $sessionInstitutionId = session('active_institution_id');
 
         if ($sessionInstitutionId) {
             $institution = Institution::find($sessionInstitutionId);
             if ($institution) {
-                return $institution;
-            }
-        }
-
-        if (Auth::check() && Auth::user()->institution_id) {
-            $institution = Institution::find(Auth::user()->institution_id);
-            if ($institution) {
-                session(['active_institution_id' => $institution->id]);
-
                 return $institution;
             }
         }

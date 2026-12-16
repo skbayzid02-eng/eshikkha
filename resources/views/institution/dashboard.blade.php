@@ -214,9 +214,9 @@
 
             <!-- Campus Support Info -->
             <div class="mt-6 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                <div class="font-semibold text-slate-900 mb-1">সুপার অ্যাডমিন হেল্পডেস্ক</div>
+                <div class="font-semibold text-slate-900 mb-1">ই-শিক্ষা সাপোর্ট হেল্পডেস্ক</div>
                 <div>ই-শিক্ষা সাপোর্ট হটলাইন: ০৯৬৩৮-৭৭৭০০০</div>
-                <div class="text-[11px] text-slate-400 mt-1">SaaS বিলিং চক্র: মাসিক স্বয়ংক্রিয় bKash ডেবিট</div>
+                <div class="text-[11px] text-emerald-600 font-semibold mt-1">প্রতিষ্ঠান অ্যাডমিন প্যানেল ও শিক্ষক অ্যাপ সম্পূর্ণ ফ্রি (৳০)</div>
             </div>
         </div>
 

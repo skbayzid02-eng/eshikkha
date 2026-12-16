@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -67,6 +68,74 @@ class HomeController extends Controller
         return back()->withErrors([
             'email' => 'প্রদত্ত ইমেইল বা পাসওয়ার্ড সঠিক নয়।',
         ])->onlyInput('email');
+    }
+
+    public function institutionPortalLogin(?string $token = null): View
+    {
+        $invalidLink = false;
+
+        if ($token !== null) {
+            $validInstitution = Institution::where('portal_token', $token)
+                ->where('status', 'active')
+                ->exists();
+
+            if (! $validInstitution) {
+                $invalidLink = true;
+            }
+        }
+
+        return view('auth.institution_portal_login', [
+            'portalToken' => $token,
+            'invalidLink' => $invalidLink,
+        ]);
+    }
+
+    public function authenticateInstitutionPortal(Request $request, ?string $token = null): RedirectResponse
+    {
+        $validated = $request->validate([
+            'school_code' => ['required', 'string', 'max:50'],
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['required', 'string'],
+        ], [
+            'school_code.required' => 'স্কুল কোড প্রদান করুন।',
+            'email.required' => 'ইউজারনেম (ইমেইল) প্রদান করুন।',
+            'password.required' => 'পাসওয়ার্ড প্রদান করুন।',
+        ]);
+
+        $schoolCode = trim($validated['school_code']);
+        $institution = Institution::where('code', $schoolCode)->first();
+
+        if (! $institution || $institution->status !== 'active' || ! $institution->portal_token) {
+            return back()
+                ->withErrors(['school_code' => 'স্কুল কোড সঠিক নয় অথবা সুপার অ্যাডমিন কর্তৃক এই প্রতিষ্ঠান এখনো সক্রিয় করা হয়নি।'])
+                ->onlyInput('school_code', 'email');
+        }
+
+        if ($token !== null && ! hash_equals((string) $institution->portal_token, $token)) {
+            return back()
+                ->withErrors(['school_code' => 'এই অ্যাক্সেস লিংকের সাথে প্রদত্ত স্কুল কোড মেলেনি। সঠিক লিংক ও কোড ব্যবহার করুন।'])
+                ->onlyInput('school_code', 'email');
+        }
+
+        $user = User::where('institution_id', $institution->id)
+            ->where('email', trim($validated['email']))
+            ->whereIn('role', ['institution_admin', 'teacher'])
+            ->where('status', 'active')
+            ->first();
+
+        if (! $user || ! Hash::check($validated['password'], $user->password)) {
+            return back()
+                ->withErrors(['email' => 'ইউজারনেম (ইমেইল) অথবা পাসওয়ার্ড সঠিক নয়।'])
+                ->onlyInput('school_code', 'email');
+        }
+
+        Auth::login($user, $request->boolean('remember'));
+        $request->session()->regenerate();
+        session(['active_institution_id' => $institution->id]);
+
+        return redirect()
+            ->route('institution.dashboard')
+            ->with('success', "স্বাগতম! '{$institution->name}' এর শিক্ষা প্রতিষ্ঠান প্যানেলে সফলভাবে প্রবেশ করেছেন।");
     }
 
     public function quickLogin(string $role, ?int $institutionId = null): RedirectResponse
@@ -145,9 +214,15 @@ class HomeController extends Controller
 
     public function logout(Request $request): RedirectResponse
     {
+        $redirectTo = $request->query('redirect');
+
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        if ($redirectTo === 'login') {
+            return redirect()->route('login')->with('info', 'লগআউট সম্পন্ন হয়েছে। এখন সুপার অ্যাডমিন হিসেবে লগইন করুন।');
+        }
 
         return redirect()->route('home')->with('info', 'আপনি সফলভাবে লগআউট হয়েছেন।');
     }

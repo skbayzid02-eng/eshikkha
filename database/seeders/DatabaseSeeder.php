@@ -19,6 +19,7 @@ use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\Section;
 use App\Models\Student;
+use App\Models\StudentAppSubscription;
 use App\Models\StudentEnrollment;
 use App\Models\StudentExamSummary;
 use App\Models\StudentLeave;
@@ -374,6 +375,12 @@ class DatabaseSeeder extends Seeder
 
         // 8.1 Create Academic Years & Student Enrollments (Point 3)
         foreach ([$rajshahiCollegiate, $drmc, $tamirulMillat, $sust] as $inst) {
+            $inst->update([
+                'subscription_plan' => 'free',
+                'student_app_enabled' => true,
+                'student_app_price_per_device' => StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE,
+            ]);
+
             $ay2026 = AcademicYear::firstOrCreate(
                 ['institution_id' => $inst->id, 'name' => '2026'],
                 ['start_date' => '2026-01-01', 'end_date' => '2026-12-31', 'is_current' => true, 'status' => 'active']
@@ -392,6 +399,19 @@ class DatabaseSeeder extends Seeder
                         'roll_number' => $st->roll_number,
                         'enrollment_date' => '2026-01-01',
                         'status' => 'enrolled',
+                    ]
+                );
+
+                StudentAppSubscription::firstOrCreate(
+                    ['student_id' => $st->id],
+                    [
+                        'institution_id' => $inst->id,
+                        'status' => 'active',
+                        'allowed_devices' => 1,
+                        'price_per_device' => StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE,
+                        'total_amount' => StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE,
+                        'payment_method' => 'bKash',
+                        'approved_at' => now(),
                     ]
                 );
             }

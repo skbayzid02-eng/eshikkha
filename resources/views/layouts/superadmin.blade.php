@@ -74,9 +74,14 @@
                     <span class="ml-auto text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">{{ \App\Models\Institution::count() }}</span>
                 </a>
 
+                <a href="{{ route('super-admin.portals') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium transition {{ request()->routeIs('super-admin.portals') || request()->routeIs('super-admin.teachers.inspect') || request()->routeIs('super-admin.students.inspect') ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60' }}">
+                    <i class="fa-solid fa-eye w-5"></i>
+                    <span>সকল পোর্টাল পরিদর্শন</span>
+                </a>
+
                 <a href="{{ route('super-admin.subscriptions') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium transition {{ request()->routeIs('super-admin.subscriptions') ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60' }}">
-                    <i class="fa-solid fa-credit-card w-5"></i>
-                    <span>প্যাকেজ ও রাজস্ব</span>
+                    <i class="fa-solid fa-mobile-screen-button w-5"></i>
+                    <span>স্টুডেন্ট অ্যাপ সাবস্ক্রিপশন</span>
                 </a>
 
                 <a href="{{ route('super-admin.notices') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium transition {{ request()->routeIs('super-admin.notices') ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60' }}">
@@ -86,7 +91,7 @@
 
                 <div class="pt-5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-3 mb-2">সুইচ ও পোর্টাল</div>
 
-                <a href="{{ route('institution.dashboard') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-emerald-400 bg-emerald-950/40 border border-emerald-800/50 hover:bg-emerald-900/40 transition">
+                <a href="{{ route('super-admin.enter-institution-panel') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-emerald-400 bg-emerald-950/40 border border-emerald-800/50 hover:bg-emerald-900/40 transition">
                     <i class="fa-solid fa-school w-5"></i>
                     <span>প্রতিষ্ঠান ম্যানেজমেন্ট প্যানেল</span>
                     <i class="fa-solid fa-arrow-up-right-from-square text-xs ml-auto"></i>
@@ -131,13 +136,13 @@
                 </div>
 
                 <div class="flex items-center gap-3">
-                    <a href="{{ route('quick-login', ['role' => 'institution_admin']) }}" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-1.5 rounded-lg flex items-center gap-2 transition">
-                        <i class="fa-solid fa-arrow-right-arrow-left text-emerald-400"></i>
-                        <span>প্রতিষ্ঠান প্যানেলে যান</span>
+                    <a href="{{ route('super-admin.portals') }}" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-1.5 rounded-lg flex items-center gap-2 transition">
+                        <i class="fa-solid fa-eye text-emerald-400"></i>
+                        <span>শিক্ষক ও স্টুডেন্ট অ্যাপ দেখুন</span>
                     </a>
-                    <a href="{{ route('super-admin.institutions') }}" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-md shadow-emerald-600/30 transition">
-                        <i class="fa-solid fa-plus"></i>
-                        <span>নতুন প্রতিষ্ঠান যোগ</span>
+                    <a href="{{ route('super-admin.enter-institution-panel') }}" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-md shadow-emerald-600/30 transition">
+                        <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                        <span>প্রতিষ্ঠান প্যানেলে যান</span>
                     </a>
                 </div>
             </header>

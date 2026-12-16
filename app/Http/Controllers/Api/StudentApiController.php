@@ -20,6 +20,8 @@ use App\Models\Notice;
 use App\Models\PushNotification;
 use App\Models\Section;
 use App\Models\Student;
+use App\Models\StudentAppDevice;
+use App\Models\StudentAppSubscription;
 use App\Models\StudentExamSummary;
 use App\Models\StudentLeave;
 use App\Models\StudentMessage;
@@ -411,13 +413,29 @@ class StudentApiController extends Controller
             'status' => 'active',
         ]);
 
+        $student->load(['academicClass', 'section', 'institution']);
+        $instEnabled = (bool) ($student->institution?->student_app_enabled ?? false);
+        $pricePerDevice = (int) ($student->institution?->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
+
+        StudentAppSubscription::firstOrCreate(
+            ['student_id' => $student->id],
+            [
+                'institution_id' => $student->institution_id,
+                'status' => $instEnabled ? 'active' : 'pending',
+                'allowed_devices' => 1,
+                'price_per_device' => $pricePerDevice,
+                'total_amount' => $pricePerDevice,
+                'approved_at' => $instEnabled ? now() : null,
+            ]
+        );
+
         $token = $user->createToken('student_app')->plainTextToken;
 
         return response()->json([
             'success' => true,
             'message' => 'রেজিস্ট্রেশন সফলভাবে সম্পন্ন হয়েছে (Registration successful)',
             'token' => $token,
-            'student' => $student->load(['academicClass', 'section', 'institution']),
+            'student' => $student,
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -468,23 +486,151 @@ class StudentApiController extends Controller
             ], 401);
         }
 
-        $token = $user->createToken('student_app')->plainTextToken;
         if (! $student) {
             $student = Student::where('user_id', $user->id)
-                ->with(['academicClass', 'section', 'institution'])
+                ->with(['academicClass', 'section', 'institution', 'studentAppSubscription'])
                 ->first();
+        } else {
+            $student->loadMissing(['academicClass', 'section', 'institution', 'studentAppSubscription']);
         }
+
+        $subscriptionPayload = null;
+        if ($student && $user->role === 'student') {
+            $institution = $student->institution;
+            if (! $institution || ! $institution->student_app_enabled) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'student_app_disabled',
+                    'message' => 'এই শিক্ষা প্রতিষ্ঠানের জন্য স্টুডেন্ট অ্যাপ এখনো সুপার অ্যাডমিন কর্তৃক অনুমোদিত হয়নি। অনুগ্রহ করে প্রতিষ্ঠানের সাথে যোগাযোগ করুন।',
+                ], 403);
+            }
+
+            $pricePerDevice = (int) ($institution->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
+            $subscription = $student->studentAppSubscription;
+
+            if (! $subscription || ! $subscription->isActive()) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'subscription_required',
+                    'price_per_device' => $pricePerDevice,
+                    'message' => "স্টুডেন্ট অ্যাপ ব্যবহার করতে প্রতি মোবাইলের জন্য ৳{$pricePerDevice} সাবস্ক্রিপশন ও সুপার অ্যাডমিনের অনুমোদন প্রয়োজন।",
+                ], 403);
+            }
+
+            $deviceId = trim((string) $request->input('device_id', ''));
+            $deviceName = trim((string) $request->input('device_name', 'Mobile App'));
+            $platform = trim((string) $request->input('platform', 'android')) ?: 'android';
+
+            if ($deviceId !== '') {
+                $existingDevice = StudentAppDevice::where('student_id', $student->id)
+                    ->where('device_id', $deviceId)
+                    ->where('is_active', true)
+                    ->first();
+
+                if ($existingDevice) {
+                    $existingDevice->update([
+                        'device_name' => $deviceName !== '' ? $deviceName : $existingDevice->device_name,
+                        'platform' => $platform,
+                        'last_active_at' => now(),
+                    ]);
+                } else {
+                    $activeDevicesCount = StudentAppDevice::where('student_id', $student->id)
+                        ->where('is_active', true)
+                        ->count();
+
+                    if ($activeDevicesCount >= $subscription->allowed_devices) {
+                        $nextDevices = $subscription->allowed_devices + 1;
+                        $nextTotal = StudentAppSubscription::calculateTotalAmount($nextDevices, $subscription->price_per_device);
+
+                        return response()->json([
+                            'success' => false,
+                            'error_code' => 'device_limit_exceeded',
+                            'allowed_devices' => $subscription->allowed_devices,
+                            'active_devices' => $activeDevicesCount,
+                            'price_per_device' => $subscription->price_per_device,
+                            'current_total_amount' => $subscription->total_amount,
+                            'next_total_amount' => $nextTotal,
+                            'message' => "আপনার সাবস্ক্রিপশন সর্বোচ্চ {$subscription->allowed_devices}টি মোবাইলের জন্য (৳{$subscription->total_amount})। {$nextDevices}টি মোবাইলে চালাতে মোট ৳{$nextTotal} (প্রতি মোবাইলে ৳{$subscription->price_per_device}) সাবস্ক্রিপশন অনুমোদন প্রয়োজন।",
+                        ], 403);
+                    }
+
+                    StudentAppDevice::updateOrCreate(
+                        [
+                            'student_id' => $student->id,
+                            'device_id' => $deviceId,
+                        ],
+                        [
+                            'institution_id' => $student->institution_id,
+                            'device_name' => $deviceName !== '' ? $deviceName : 'Mobile App',
+                            'platform' => $platform,
+                            'is_active' => true,
+                            'last_active_at' => now(),
+                        ]
+                    );
+                }
+            }
+
+            $activeDevicesCount = StudentAppDevice::where('student_id', $student->id)
+                ->where('is_active', true)
+                ->count();
+
+            $subscriptionPayload = [
+                'status' => $subscription->status,
+                'allowed_devices' => $subscription->allowed_devices,
+                'active_devices' => $activeDevicesCount,
+                'price_per_device' => $subscription->price_per_device,
+                'total_amount' => $subscription->total_amount,
+            ];
+        }
+
+        $token = $user->createToken('student_app')->plainTextToken;
 
         return response()->json([
             'success' => true,
             'message' => 'সফলভাবে লগইন হয়েছে (Login successful)',
             'token' => $token,
             'student' => $student,
+            'subscription' => $subscriptionPayload,
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
                 'role' => $user->role,
+            ],
+        ]);
+    }
+
+    /**
+     * Get live Student App subscription & mobile device quota status.
+     */
+    public function subscriptionStatus(Request $request): JsonResponse
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        $institution = $student->institution;
+        $subscription = $student->studentAppSubscription;
+        $devices = StudentAppDevice::where('student_id', $student->id)
+            ->where('is_active', true)
+            ->orderByDesc('last_active_at')
+            ->get(['id', 'device_id', 'device_name', 'platform', 'last_active_at']);
+
+        $pricePerDevice = (int) ($institution?->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
+        $allowedDevices = $subscription?->allowed_devices ?? 1;
+
+        return response()->json([
+            'success' => true,
+            'institution_student_app_enabled' => (bool) ($institution?->student_app_enabled ?? false),
+            'subscription' => [
+                'status' => $subscription?->status ?? 'pending',
+                'is_active' => (bool) ($institution?->student_app_enabled && $subscription?->isActive()),
+                'allowed_devices' => $allowedDevices,
+                'active_devices' => $devices->count(),
+                'price_per_device' => $pricePerDevice,
+                'total_amount' => $subscription?->total_amount ?? ($allowedDevices * $pricePerDevice),
+                'devices' => $devices,
             ],
         ]);
     }

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class Institution extends Model
 {
@@ -14,6 +15,8 @@ class Institution extends Model
         'name',
         'slug',
         'code',
+        'portal_token',
+        'admin_initial_password',
         'eiin',
         'type',
         'division',
@@ -24,9 +27,64 @@ class Institution extends Model
         'website',
         'logo',
         'status',
+        'student_app_enabled',
+        'student_app_price_per_device',
         'subscription_plan',
         'student_capacity',
     ];
+
+    protected $hidden = [
+        'portal_token',
+        'admin_initial_password',
+    ];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'admin_initial_password' => 'encrypted',
+            'student_app_enabled' => 'boolean',
+            'student_app_price_per_device' => 'integer',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (Institution $institution): void {
+            if (($institution->status ?? 'active') === 'active' && ! $institution->portal_token) {
+                $institution->portal_token = Str::random(32);
+            }
+        });
+    }
+
+    public function ensurePortalToken(): string
+    {
+        if (! $this->portal_token) {
+            $this->portal_token = Str::random(32);
+            $this->save();
+        }
+
+        return $this->portal_token;
+    }
+
+    public function portalLoginUrl(): ?string
+    {
+        if (! $this->portal_token) {
+            return null;
+        }
+
+        return route('manage.login');
+    }
+
+    public function primaryAdmin(): ?User
+    {
+        return $this->users()
+            ->where('role', 'institution_admin')
+            ->oldest('id')
+            ->first();
+    }
 
     /**
      * Complete list of all 19 supported institution types with Full Management (পূর্ণাঙ্গ ব্যবস্থাপনা)
@@ -547,5 +605,15 @@ class Institution extends Model
     public function pushNotifications(): HasMany
     {
         return $this->hasMany(PushNotification::class);
+    }
+
+    public function studentAppSubscriptions(): HasMany
+    {
+        return $this->hasMany(StudentAppSubscription::class);
+    }
+
+    public function studentAppDevices(): HasMany
+    {
+        return $this->hasMany(StudentAppDevice::class);
     }
 }

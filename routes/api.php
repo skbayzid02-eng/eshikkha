@@ -87,6 +87,7 @@ Route::prefix('student')->group(function () {
         Route::get('/profile-hub', [StudentApiController::class, 'profileHub']);
         Route::get('/portal-data', [StudentApiController::class, 'portalData']);
         Route::get('/profile', [StudentApiController::class, 'profile']);
+        Route::get('/subscription', [StudentApiController::class, 'subscriptionStatus']);
         Route::get('/dashboard', [StudentApiController::class, 'dashboard']);
         Route::get('/attendance', [StudentApiController::class, 'attendanceHistory']);
         Route::get('/qr-code', [StudentApiController::class, 'qrCode'])

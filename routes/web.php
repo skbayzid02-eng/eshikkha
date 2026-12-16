@@ -4,6 +4,8 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InstitutionController;
 use App\Http\Controllers\SuperAdminController;
+use App\Http\Middleware\EnsureInstitutionPortalAccess;
+use App\Http\Middleware\EnsureSuperAdminAccess;
 use Illuminate\Support\Facades\Route;
 
 // Public Landing Page & Authentication (CSRF + HTTPS + Rate Limiting)
@@ -12,6 +14,11 @@ Route::get('/login', [HomeController::class, 'login'])->name('login');
 Route::post('/login', [HomeController::class, 'authenticate'])
     ->middleware('throttle:auth-login')
     ->name('login.post');
+Route::get('/manage/login/{token?}', [HomeController::class, 'institutionPortalLogin'])
+    ->name('manage.login');
+Route::post('/manage/login/{token?}', [HomeController::class, 'authenticateInstitutionPortal'])
+    ->middleware('throttle:auth-login')
+    ->name('manage.login.post');
 Route::get('/logout', [HomeController::class, 'logout'])->name('logout');
 Route::post('/logout', [HomeController::class, 'logout'])->name('logout.post');
 Route::post('/register-institution', [HomeController::class, 'registerInstitution'])
@@ -23,22 +30,30 @@ Route::get('/quick-login/{role}/{institutionId?}', [HomeController::class, 'quic
     ->middleware('throttle:admin-panel')
     ->name('quick-login');
 
-// Super Admin Panel (Platform Owner - Rate Limited)
-Route::prefix('super-admin')->name('super-admin.')->middleware('throttle:admin-panel')->group(function () {
+// Super Admin Panel (Platform Owner - Strict Super Admin Only & Rate Limited)
+Route::prefix('super-admin')->name('super-admin.')->middleware([EnsureSuperAdminAccess::class, 'throttle:admin-panel'])->group(function () {
     Route::get('/', [SuperAdminController::class, 'dashboard'])->name('dashboard');
     Route::get('/institutions', [SuperAdminController::class, 'institutions'])->name('institutions');
     Route::post('/institutions', [SuperAdminController::class, 'storeInstitution'])->name('institutions.store');
     Route::get('/institutions/{institution}', [SuperAdminController::class, 'showInstitution'])->name('institutions.show');
     Route::post('/institutions/{institution}/status', [SuperAdminController::class, 'updateStatus'])->name('institutions.status');
     Route::post('/institutions/{institution}/plan', [SuperAdminController::class, 'updatePlan'])->name('institutions.plan');
+    Route::post('/institutions/{institution}/student-app', [SuperAdminController::class, 'updateStudentAppAccess'])->name('institutions.student-app');
+    Route::post('/institutions/{institution}/regenerate-access', [SuperAdminController::class, 'regeneratePortalAccess'])->name('institutions.regenerate-access');
     Route::get('/institutions/{institution}/impersonate', [SuperAdminController::class, 'impersonate'])->name('institutions.impersonate');
+    Route::get('/enter-institution-panel', [SuperAdminController::class, 'enterInstitutionPanel'])->name('enter-institution-panel');
+    Route::get('/portals', [SuperAdminController::class, 'portalInspector'])->name('portals');
+    Route::get('/teachers/{teacher}/inspect', [SuperAdminController::class, 'inspectTeacher'])->name('teachers.inspect');
+    Route::get('/students/{student}/inspect', [SuperAdminController::class, 'inspectStudent'])->name('students.inspect');
+    Route::post('/students/{student}/subscription', [SuperAdminController::class, 'updateStudentSubscription'])->name('students.subscription');
+    Route::post('/students/{student}/devices/reset', [SuperAdminController::class, 'resetStudentDevices'])->name('students.devices.reset');
     Route::get('/notices', [SuperAdminController::class, 'notices'])->name('notices');
     Route::post('/notices', [SuperAdminController::class, 'storeNotice'])->name('notices.store');
     Route::get('/subscriptions', [SuperAdminController::class, 'subscriptions'])->name('subscriptions');
 });
 
-// Institution Management Panel (School, College, University, Madrasah - Rate Limited)
-Route::prefix('institution')->name('institution.')->middleware('throttle:admin-panel')->group(function () {
+// Institution Management Panel (School, College, University, Madrasah - Protected & Rate Limited)
+Route::prefix('institution')->name('institution.')->middleware([EnsureInstitutionPortalAccess::class, 'throttle:admin-panel'])->group(function () {
     Route::get('/', [InstitutionController::class, 'dashboard'])->name('dashboard');
     Route::get('/switch/{id}', [InstitutionController::class, 'switchTenant'])->name('switch');
     Route::get('/classes', [InstitutionController::class, 'classes'])->name('classes');

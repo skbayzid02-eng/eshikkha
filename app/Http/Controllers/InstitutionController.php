@@ -57,10 +57,23 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class InstitutionController extends Controller
 {
     /**
-     * Resolve the current institution context.
+     * Resolve the current institution context with strict tenant isolation.
+     * Non-super-admin users are permanently locked to their own institution.
      */
     protected function getActiveInstitution(): Institution
     {
+        $user = Auth::user();
+
+        if ($user && $user->role !== 'super_admin') {
+            $institution = $user->institution_id ? Institution::find($user->institution_id) : null;
+            if (! $institution) {
+                abort(403, 'আপনার অ্যাকাউন্টের সাথে কোনো বৈধ শিক্ষা প্রতিষ্ঠান যুক্ত নেই।');
+            }
+            session(['active_institution_id' => $institution->id]);
+
+            return $institution;
+        }
+
         $sessionInstitutionId = session('active_institution_id');
 
         if ($sessionInstitutionId) {
@@ -70,16 +83,7 @@ class InstitutionController extends Controller
             }
         }
 
-        if (Auth::check() && Auth::user()->institution_id) {
-            $institution = Institution::find(Auth::user()->institution_id);
-            if ($institution) {
-                session(['active_institution_id' => $institution->id]);
-
-                return $institution;
-            }
-        }
-
-        // Fallback to first active institution (e.g. DRMC)
+        // Fallback for Super Admin inspection only
         $default = Institution::where('status', 'active')->first() ?? Institution::first();
         session(['active_institution_id' => $default->id]);
 
@@ -88,6 +92,10 @@ class InstitutionController extends Controller
 
     public function switchTenant(int $id): RedirectResponse
     {
+        if (! Auth::check() || Auth::user()->role !== 'super_admin') {
+            abort(403, 'অন্য শিক্ষা প্রতিষ্ঠানে যাওয়ার অনুমতি নেই।');
+        }
+
         $institution = Institution::findOrFail($id);
         session(['active_institution_id' => $institution->id]);
 

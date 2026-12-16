@@ -71,22 +71,10 @@
                     </div>
                 </div>
 
-                <!-- Fast Tenant Switcher Dropdown -->
-                <div class="mt-3" x-data="{ open: false }">
-                    <div class="relative">
-                        <button @click="open = !open" class="w-full text-left text-xs bg-white hover:bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-slate-700 font-medium transition">
-                            <span class="truncate"><i class="fa-solid fa-repeat text-emerald-600 mr-1.5"></i> প্রতিষ্ঠান পরিবর্তন করুন</span>
-                            <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
-                        </button>
-                        <div x-show="open" @click.away="open = false" class="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-30 max-h-56 overflow-y-auto" style="display: none;">
-                            @foreach($allInstitutions as $inst)
-                            <a href="{{ route('institution.switch', $inst->id) }}" class="block px-3 py-2 text-xs hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 {{ $inst->id === $institution->id ? 'bg-emerald-50 font-bold text-emerald-700' : '' }}">
-                                <div class="truncate">{{ $inst->name }}</div>
-                                <div class="text-[10px] text-slate-400 capitalize">{{ $inst->type }} • {{ $inst->district }}</div>
-                            </a>
-                            @endforeach
-                        </div>
-                    </div>
+                <!-- Locked Single-Institution Security Badge -->
+                <div class="mt-3 flex items-center justify-between text-[11px] bg-emerald-50/80 border border-emerald-200/80 rounded-lg px-2.5 py-1.5 text-emerald-800 font-semibold">
+                    <span class="truncate"><i class="fa-solid fa-shield-halved text-emerald-600 mr-1.5"></i>সুরক্ষিত প্রতিষ্ঠান প্যানেল</span>
+                    <span class="font-mono text-emerald-700 ml-2 flex-shrink-0">#{{ $institution->code }}</span>
                 </div>
             </div>
 
@@ -216,12 +204,6 @@
 
                 <div class="pt-4 border-t border-slate-200 mt-4">
                     <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-3 mb-2">অন্যান্য লিঙ্ক</div>
-
-                    <a href="{{ route('super-admin.dashboard') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
-                        <i class="fa-solid fa-shield-halved text-emerald-600 w-5"></i>
-                        <span>সুপার অ্যাডমিন প্যানেল</span>
-                        <i class="fa-solid fa-arrow-up-right-from-square text-xs ml-auto text-slate-400"></i>
-                    </a>
 
                     <a href="{{ route('home') }}" target="_blank" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium text-slate-600 hover:bg-slate-100 transition">
                         <i class="fa-solid fa-globe w-5"></i>

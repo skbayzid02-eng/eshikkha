@@ -3,7 +3,7 @@
 @section('title', 'সুপার অ্যাডমিন ন্যাশনাল কমান্ড সেন্টার')
 
 @section('content')
-<div class="space-y-8" x-data="{ addModal: false }">
+<div class="space-y-8" x-data="{ addModal: {{ $errors->any() ? 'true' : 'false' }} }">
     <!-- Top Welcome Banner -->
     <div class="bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950/60 p-6 md:p-8 rounded-3xl border border-slate-800 shadow-xl relative overflow-hidden">
         <div class="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-emerald-500/10 to-transparent pointer-events-none"></div>
@@ -74,17 +74,17 @@
             </div>
         </div>
 
-        <!-- Stat 4: Platform Monthly Revenue -->
+        <!-- Stat 4: Student App Subscription Revenue -->
         <div class="bg-slate-950 p-6 rounded-2xl border border-slate-800 shadow-lg">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">মাসিক প্ল্যাটফর্ম রাজস্ব</span>
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">স্টুডেন্ট অ্যাপ রাজস্ব</span>
                 <span class="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center text-lg">
                     <i class="fa-solid fa-bangladeshi-taka-sign"></i>
                 </span>
             </div>
             <div class="text-3xl font-extrabold text-white font-mono">৳ {{ number_format($monthlyRevenue) }}</div>
             <div class="flex items-center gap-2 mt-2 text-xs text-indigo-400">
-                <span>Enterprise & Standard SaaS</span>
+                <span>{{ $activeStudentDevices ?? 0 }} মোবাইল • ৳১০০/ডিভাইস (প্যানেল ও শিক্ষক ফ্রি)</span>
             </div>
         </div>
     </div>
@@ -202,7 +202,7 @@
                         <th class="px-6 py-3.5">প্রতিষ্ঠানের নাম ও কোড</th>
                         <th class="px-6 py-3.5">ধরন ও EIIN</th>
                         <th class="px-6 py-3.5">ঠিকানা ও জেলা</th>
-                        <th class="px-6 py-3.5">প্যাকেজ</th>
+                        <th class="px-6 py-3.5">স্টুডেন্ট অ্যাপ</th>
                         <th class="px-6 py-3.5">স্ট্যাটাস</th>
                         <th class="px-6 py-3.5 text-right">অ্যাকশন</th>
                     </tr>
@@ -230,9 +230,16 @@
                             <div class="text-[11px] text-slate-500">{{ $inst->division }} বিভাগ</div>
                         </td>
                         <td class="px-6 py-4">
-                            <span class="capitalize font-semibold text-slate-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
-                                {{ $inst->subscription_plan }}
-                            </span>
+                            @if($inst->student_app_enabled)
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                    <i class="fa-solid fa-mobile-screen-button"></i> চালু (৳{{ $inst->student_app_price_per_device ?? 100 }}/মোবাইল)
+                                </span>
+                            @else
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                                    <i class="fa-solid fa-lock"></i> অনুমোদন বাকি
+                                </span>
+                            @endif
+                            <div class="text-[10px] text-slate-500 mt-1">প্যানেল ও শিক্ষক অ্যাপ: ফ্রি</div>
                         </td>
                         <td class="px-6 py-4">
                             @if($inst->status === 'active')
@@ -280,71 +287,84 @@
                 <button @click="addModal = false" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
 
+            @if($errors->any())
+            <div class="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+                <i class="fa-solid fa-circle-exclamation mr-1.5"></i>{{ $errors->first() }}
+            </div>
+            @endif
+
             <form action="{{ route('super-admin.institutions.store') }}" method="POST" class="space-y-4">
                 @csrf
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">প্রতিষ্ঠানের পূর্ণ নাম *</label>
-                        <input type="text" name="name" required placeholder="যেমন: নটর ডেম কলেজ" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <input type="text" name="name" value="{{ old('name') }}" required placeholder="যেমন: নটর ডেম কলেজ" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
                     </div>
 
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">ধরন *</label>
                         <select name="type" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
-                            <option value="school">স্কুল (School)</option>
-                            <option value="college">কলেজ (College)</option>
-                            <option value="madrasah">মাদ্রাসা (Madrasah)</option>
-                            <option value="university">বিশ্ববিদ্যালয় (University)</option>
+                            <option value="school" {{ old('type') === 'school' ? 'selected' : '' }}>স্কুল (School)</option>
+                            <option value="college" {{ old('type') === 'college' ? 'selected' : '' }}>কলেজ (College)</option>
+                            <option value="madrasah" {{ old('type') === 'madrasah' ? 'selected' : '' }}>মাদ্রাসা (Madrasah)</option>
+                            <option value="university" {{ old('type') === 'university' ? 'selected' : '' }}>বিশ্ববিদ্যালয় (University)</option>
                         </select>
                     </div>
 
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">বিভাগ *</label>
                         <select name="division" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
-                            <option value="Dhaka">ঢাকা বিভাগ</option>
-                            <option value="Chittagong">চট্টগ্রাম বিভাগ</option>
-                            <option value="Rajshahi">রাজশাহী বিভাগ</option>
-                            <option value="Khulna">খুলনা বিভাগ</option>
-                            <option value="Barishal">বরিশাল বিভাগ</option>
-                            <option value="Sylhet">সিলেট বিভাগ</option>
-                            <option value="Rangpur">রংপুর বিভাগ</option>
-                            <option value="Mymensingh">ময়মনসিংহ বিভাগ</option>
+                            <option value="Dhaka" {{ old('division') === 'Dhaka' ? 'selected' : '' }}>ঢাকা বিভাগ</option>
+                            <option value="Chittagong" {{ old('division') === 'Chittagong' ? 'selected' : '' }}>চট্টগ্রাম বিভাগ</option>
+                            <option value="Rajshahi" {{ old('division') === 'Rajshahi' ? 'selected' : '' }}>রাজশাহী বিভাগ</option>
+                            <option value="Khulna" {{ old('division') === 'Khulna' ? 'selected' : '' }}>খুলনা বিভাগ</option>
+                            <option value="Barishal" {{ old('division') === 'Barishal' ? 'selected' : '' }}>বরিশাল বিভাগ</option>
+                            <option value="Sylhet" {{ old('division') === 'Sylhet' ? 'selected' : '' }}>সিলেট বিভাগ</option>
+                            <option value="Rangpur" {{ old('division') === 'Rangpur' ? 'selected' : '' }}>রংপুর বিভাগ</option>
+                            <option value="Mymensingh" {{ old('division') === 'Mymensingh' ? 'selected' : '' }}>ময়মনসিংহ বিভাগ</option>
                         </select>
                     </div>
 
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">জেলা *</label>
-                        <input type="text" name="district" required placeholder="ঢাকা / চট্টগ্রাম ইত্যাদি" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <input type="text" name="district" value="{{ old('district') }}" required placeholder="ঢাকা / চট্টগ্রাম ইত্যাদি" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
                     </div>
 
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">EIIN নম্বর</label>
-                        <input type="text" name="eiin" placeholder="108252" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <input type="text" name="eiin" value="{{ old('eiin') }}" placeholder="108252" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
                     </div>
 
                     <div>
-                        <label class="block text-slate-300 font-semibold uppercase mb-1">সাবস্ক্রিপশন প্যাকেজ *</label>
-                        <select name="subscription_plan" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
-                            <option value="standard">Standard (৫,০০০ ৳/মাস)</option>
-                            <option value="premium">Premium (১০,০০০ ৳/মাস)</option>
-                            <option value="enterprise">Enterprise (২৫,০০০ ৳/মাস)</option>
-                            <option value="starter">Starter (২,৫০০ ৳/মাস)</option>
+                        <label class="block text-slate-300 font-semibold uppercase mb-1">স্টুডেন্ট অ্যাপ অনুমোদন (৳১০০ / মোবাইল)</label>
+                        <select name="student_app_enabled" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                            <option value="0" {{ old('student_app_enabled', '0') === '0' ? 'selected' : '' }}>বন্ধ রাখুন (পরে অনুমোদন দেব)</option>
+                            <option value="1" {{ old('student_app_enabled') === '1' ? 'selected' : '' }}>অনুমোদন ও চালু করুন (৳১০০/মোবাইল)</option>
                         </select>
                     </div>
 
                     <div>
                         <label class="block text-slate-300 font-semibold uppercase mb-1">ফোন নম্বর *</label>
-                        <input type="text" name="phone" required placeholder="01711XXXXXX" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <input type="text" name="phone" value="{{ old('phone') }}" required placeholder="01711XXXXXX" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
                     </div>
 
                     <div>
-                        <label class="block text-slate-300 font-semibold uppercase mb-1">ইমেইল *</label>
-                        <input type="email" name="email" required placeholder="info@institution.edu.bd" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <label class="block text-slate-300 font-semibold uppercase mb-1">ইমেইল (ইউজারনেম) *</label>
+                        <input type="email" name="email" value="{{ old('email') }}" required placeholder="info@institution.edu.bd" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                    </div>
+
+                    <div class="sm:col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-[11px] text-emerald-300 flex items-center gap-2">
+                        <i class="fa-solid fa-circle-check text-emerald-400"></i>
+                        <span><strong>প্রতিষ্ঠান অ্যাডমিন প্যানেল ও শিক্ষক অ্যাপ সম্পূর্ণ ফ্রি (৳০)।</strong> শুধুমাত্র স্টুডেন্ট অ্যাপে প্রতি মোবাইল ডিভাইসের জন্য ১০০ টাকা সাবস্ক্রিপশন প্রযোজ্য।</span>
                     </div>
 
                     <div class="sm:col-span-2">
-                        <label class="block text-slate-300 font-semibold uppercase mb-1">সর্বোচ্চ ধারণক্ষমতা (শিক্ষার্থী সংখ্যা) *</label>
-                        <input type="number" name="student_capacity" value="2500" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <label class="block text-slate-300 font-semibold uppercase mb-1">অ্যাডমিন পাসওয়ার্ড (ঐচ্ছিক)</label>
+                        <input type="text" name="admin_password" value="{{ old('admin_password') }}" placeholder="খালি রাখলে স্বয়ংক্রিয়ভাবে ৮ অক্ষরের পাসওয়ার্ড তৈরি হবে" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-emerald-500">
+                        <p class="mt-1.5 text-[11px] text-emerald-400/90">
+                            <i class="fa-solid fa-shield-halved mr-1"></i>
+                            সংরক্ষণ করার সাথে সাথে শিক্ষা প্রতিষ্ঠান প্যানেলের অ্যাক্সেস লিংক, স্কুল কোড, ইউজারনেম ও পাসওয়ার্ড তৈরি হবে। এই লিংক ছাড়া প্রতিষ্ঠান প্যানেল চালু করা যাবে না।
+                        </p>
                     </div>
                 </div>
 
