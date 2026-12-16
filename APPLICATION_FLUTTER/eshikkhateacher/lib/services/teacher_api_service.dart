@@ -201,6 +201,12 @@ class TeacherApiService {
   }
 
   static const List<String> _fallbackOrigins = [
+    'http://192.168.0.7/eshikkha/public',
+    'http://192.168.42.113/eshikkha/public',
+    'http://192.168.0.7:8000',
+    'http://192.168.42.113:8000',
+    'http://10.0.2.2/eshikkha/public',
+    'http://10.0.2.2:8000',
     'http://eshikkha.test',
     'http://localhost/eshikkha/public',
     'http://localhost:8000',
@@ -208,21 +214,35 @@ class TeacherApiService {
   ];
 
   static Future<bool> _tryDiscoverReachableOrigin() async {
-    for (final candidate in _fallbackOrigins) {
-      if (candidate == _serverOrigin) continue;
-      try {
-        final res = await sendHttpRequest(
-          method: 'GET',
-          uri: Uri.parse('$candidate/api/health'),
-          headers: const {'Accept': 'application/json'},
-          timeout: const Duration(seconds: 3),
-        );
+    final candidates = _fallbackOrigins.where((c) => c != _serverOrigin).toList();
+    if (candidates.isEmpty) return false;
+
+    final completer = Completer<String?>();
+    var remaining = candidates.length;
+
+    for (final candidate in candidates) {
+      sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$candidate/api/health'),
+        headers: const {'Accept': 'application/json'},
+        timeout: const Duration(seconds: 3),
+      ).then((res) {
         final data = _decodeJson(res.body);
-        if (res.statusCode == 200 && data['status'] == 'online') {
-          setServerOrigin(candidate);
-          return true;
+        if (!completer.isCompleted && res.statusCode == 200 && data['status'] == 'online') {
+          completer.complete(candidate);
         }
-      } catch (_) {}
+      }).catchError((_) {}).whenComplete(() {
+        remaining--;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      });
+    }
+
+    final found = await completer.future;
+    if (found != null) {
+      setServerOrigin(found);
+      return true;
     }
     return false;
   }

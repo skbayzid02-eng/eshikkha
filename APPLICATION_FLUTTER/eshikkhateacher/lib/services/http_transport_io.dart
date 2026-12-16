@@ -35,7 +35,7 @@ Future<HttpResponseData> sendHttpRequest({
 
 String defaultServerOrigin() {
   if (Platform.isAndroid) {
-    return 'http://10.0.2.2:8000';
+    return 'http://192.168.0.7/eshikkha/public';
   }
   return 'http://eshikkha.test';
 }

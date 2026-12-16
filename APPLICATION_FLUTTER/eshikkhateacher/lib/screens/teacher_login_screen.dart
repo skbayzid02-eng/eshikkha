@@ -94,6 +94,8 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                   runSpacing: 6,
                   children: [
                     for (final preset in const [
+                      'http://192.168.0.7/eshikkha/public',
+                      'http://192.168.42.113/eshikkha/public',
                       'http://eshikkha.test',
                       'http://localhost/eshikkha/public',
                       'http://localhost:8000',

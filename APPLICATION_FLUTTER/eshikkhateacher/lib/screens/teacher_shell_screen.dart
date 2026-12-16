@@ -12,8 +12,8 @@ import 'teacher_academic_tab.dart';
 import 'teacher_attendance_tab.dart';
 import 'teacher_dashboard_tab.dart';
 import 'teacher_login_screen.dart';
-import 'teacher_marks_tab.dart';
 import 'teacher_more_tab.dart';
+import 'teacher_students_tab.dart';
 
 class TeacherShellScreen extends StatefulWidget {
   const TeacherShellScreen({super.key});
@@ -219,6 +219,9 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
             onNavigateTab: _switchTab,
             onLogout: _handleLogout,
           ),
+          TeacherStudentsTab(
+            classes: classes,
+          ),
           TeacherAttendanceTab(
             classes: classes,
             onAttendanceSaved: _loadDashboard,
@@ -226,9 +229,6 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
           TeacherAcademicTab(
             classes: classes,
             onDataChanged: _loadDashboard,
-          ),
-          TeacherMarksTab(
-            classes: classes,
           ),
           TeacherMoreTab(
             onLogout: _handleLogout,
@@ -242,37 +242,37 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
         indicatorColor: const Color(0xFFD1FAE5),
         destinations: [
           const NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard, color: Color(0xFF059669)),
-            label: 'ড্যাশবোর্ড',
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home, color: Color(0xFF059669)),
+            label: 'Home',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.people_outline),
+            selectedIcon: Icon(Icons.people, color: Color(0xFF059669)),
+            label: 'Student',
           ),
           const NavigationDestination(
             icon: Icon(Icons.how_to_reg_outlined),
             selectedIcon: Icon(Icons.how_to_reg, color: Color(0xFF059669)),
-            label: 'হাজিরা',
+            label: 'Attendance',
           ),
           const NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book, color: Color(0xFF059669)),
-            label: 'পাঠ ও কাজ',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.grade_outlined),
-            selectedIcon: Icon(Icons.grade, color: Color(0xFF059669)),
-            label: 'নম্বর এন্ট্রি',
+            icon: Icon(Icons.class_outlined),
+            selectedIcon: Icon(Icons.class_, color: Color(0xFF059669)),
+            label: 'Classes',
           ),
           NavigationDestination(
             icon: Badge(
               isLabelVisible: unreadBadge > 0,
               label: Text('$unreadBadge'),
-              child: const Icon(Icons.apps_outlined),
+              child: const Icon(Icons.person_outline),
             ),
             selectedIcon: Badge(
               isLabelVisible: unreadBadge > 0,
               label: Text('$unreadBadge'),
-              child: const Icon(Icons.apps, color: Color(0xFF059669)),
+              child: const Icon(Icons.person, color: Color(0xFF059669)),
             ),
-            label: 'আরও',
+            label: 'Profile',
           ),
         ],
       ),

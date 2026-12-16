@@ -7,6 +7,7 @@ import 'my_attendance_screen.dart';
 import 'my_class_attendance_screen.dart';
 import 'qr_attendance_screen.dart';
 import 'teacher_leave_screen.dart';
+import 'teacher_marks_tab.dart';
 
 class TeacherDashboardTab extends StatelessWidget {
   final DashboardData? dashboard;
@@ -338,26 +339,40 @@ class TeacherDashboardTab extends StatelessWidget {
                             runSpacing: 10,
                             children: [
                               _QuickActionChip(
-                                icon: Icons.how_to_reg,
-                                label: 'হাজিরা ও ১২ মাস',
-                                color: const Color(0xFF059669),
+                                icon: Icons.people_outline,
+                                label: 'শিক্ষার্থী তালিকা',
+                                color: const Color(0xFF0284C7),
                                 onTap: () => onNavigateTab(1),
                               ),
                               _QuickActionChip(
-                                icon: Icons.assignment_outlined,
-                                label: 'রিপোর্ট ও পরিকল্পনা',
-                                color: const Color(0xFF0284C7),
+                                icon: Icons.how_to_reg,
+                                label: 'হাজিরা ও ১২ মাস',
+                                color: const Color(0xFF059669),
                                 onTap: () => onNavigateTab(2),
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.class_outlined,
+                                label: 'ক্লাস ও রুটিন',
+                                color: const Color(0xFF4F46E5),
+                                onTap: () => onNavigateTab(3),
                               ),
                               _QuickActionChip(
                                 icon: Icons.grade_outlined,
                                 label: 'নম্বর এন্ট্রি',
                                 color: const Color(0xFFD97706),
-                                onTap: () => onNavigateTab(3),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => TeacherMarksTab(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                               _QuickActionChip(
-                                icon: Icons.notifications_active_outlined,
-                                label: 'নোটিশ ও ছুটি',
+                                icon: Icons.person_outline,
+                                label: 'প্রোফাইল ও নোটিশ',
                                 color: const Color(0xFF7C3AED),
                                 onTap: () => onNavigateTab(4),
                               ),
@@ -368,8 +383,8 @@ class TeacherDashboardTab extends StatelessWidget {
                             const SizedBox(height: 22),
                             _AiInsightsCard(
                               insights: aiInsights!,
-                              onOpenAttendance: () => onNavigateTab(1),
-                              onOpenPlanning: () => onNavigateTab(2),
+                              onOpenAttendance: () => onNavigateTab(2),
+                              onOpenPlanning: () => onNavigateTab(3),
                             ),
                           ],
                           const SizedBox(height: 22),
@@ -387,7 +402,7 @@ class TeacherDashboardTab extends StatelessWidget {
                                 ),
                               ),
                               TextButton(
-                                onPressed: () => onNavigateTab(2),
+                                onPressed: () => onNavigateTab(3),
                                 child: const Text('সম্পূর্ণ রুটিন'),
                               ),
                             ],
@@ -447,72 +462,6 @@ class TeacherDashboardTab extends StatelessWidget {
                                       fontWeight: FontWeight.w600,
                                       color: Color(0xFF334155),
                                     ),
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                          const SizedBox(height: 18),
-
-                          // Recent Notices
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'সাম্প্রতিক নোটিশ',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () => onNavigateTab(4),
-                                child: const Text('সব দেখুন'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          if ((dashboard?.recentNotices ?? const []).isEmpty)
-                            const Card(
-                              child: Padding(
-                                padding: EdgeInsets.all(16),
-                                child: Text(
-                                  'কোনো সাম্প্রতিক নোটিশ নেই।',
-                                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                                ),
-                              ),
-                            )
-                          else
-                            ...dashboard!.recentNotices.map(
-                              (notice) => Card(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: notice.isGlobal
-                                        ? const Color(0xFFFEF3C7)
-                                        : const Color(0xFFECFDF5),
-                                    child: Icon(
-                                      notice.isPinned ? Icons.push_pin : Icons.campaign_outlined,
-                                      size: 18,
-                                      color: notice.isGlobal
-                                          ? const Color(0xFFB45309)
-                                          : const Color(0xFF059669),
-                                    ),
-                                  ),
-                                  title: Text(
-                                    notice.title,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                  ),
-                                  subtitle: Text(
-                                    notice.content,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                                  ),
-                                  trailing: Text(
-                                    notice.publishedAt,
-                                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                                   ),
                                 ),
                               ),

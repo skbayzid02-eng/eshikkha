@@ -134,7 +134,7 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
     int selectedClassId = existing?.academicClassId ?? widget.classes.first.id;
     int? selectedSectionId = existing?.sectionId;
     int periodNumber = existing?.periodNumber ?? 1;
-    String planType = existing?.planType ?? 'completed'; // completed, planned, cancelled
+    String planType = existing?.planType == 'planned' ? 'planned' : 'completed'; // completed, planned
     DateTime reportDate = _parseDate(existing?.date, DateTime.now());
     DateTime? nextClassDate = existing?.nextClassDate != null
         ? DateTime.tryParse(existing!.nextClassDate!)
@@ -145,7 +145,6 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
     final topicsCtrl = TextEditingController(text: existing?.topicsCovered ?? '');
     final homeworkCtrl = TextEditingController(text: existing?.homeworkAssigned ?? '');
     final nextPlanCtrl = TextEditingController(text: existing?.nextClassPlan ?? '');
-    final reasonCtrl = TextEditingController(text: existing?.cancellationReason ?? '');
     final remarksCtrl = TextEditingController(text: existing?.remarks ?? '');
 
     showModalBottomSheet<void>(
@@ -191,7 +190,6 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
                     segments: const [
                       ButtonSegment(value: 'completed', label: Text('সম্পন্ন')),
                       ButtonSegment(value: 'planned', label: Text('ভবিষ্যৎ পরিকল্পনা')),
-                      ButtonSegment(value: 'cancelled', label: Text('বাতিল')),
                     ],
                     selected: {planType},
                     onSelectionChanged: (s) => setSheetState(() => planType = s.first),
@@ -289,65 +287,54 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  if (planType != 'cancelled') ...[
-                    TextField(
-                      controller: topicsCtrl,
-                      maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: planType == 'planned'
-                            ? 'আসন্ন ক্লাসে যা পড়ানো হবে (পরিকল্পনা)'
-                            : 'পাঠদানকৃত বিষয়সমূহ (অতীত/বর্তমান)',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                  TextField(
+                    controller: topicsCtrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: planType == 'planned'
+                          ? 'আসন্ন ক্লাসে যা পড়ানো হবে (পরিকল্পনা)'
+                          : 'পাঠদানকৃত বিষয়সমূহ (অতীত/বর্তমান)',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: homeworkCtrl,
-                      decoration: InputDecoration(
-                        labelText: 'দেওয়া / নির্ধারিত হোমওয়ার্ক',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: homeworkCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'দেওয়া / নির্ধারিত হোমওয়ার্ক',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: nextPlanCtrl,
-                      maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: 'পরবর্তী ক্লাসের পরিকল্পনা (Next Class Plan)',
-                        hintText: 'আগামী ক্লাসে কোন অধ্যায় বা অনুশীলনী করানো হবে...',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nextPlanCtrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: 'পরবর্তী ক্লাসের পরিকল্পনা (Next Class Plan)',
+                      hintText: 'আগামী ক্লাসে কোন অধ্যায় বা অনুশীলনী করানো হবে...',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: nextClassDate ?? reportDate.add(const Duration(days: 2)),
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2030),
-                        );
-                        if (picked != null) {
-                          setSheetState(() => nextClassDate = picked);
-                        }
-                      },
-                      icon: const Icon(Icons.event_repeat, size: 16),
-                      label: Text(
-                        nextClassDate != null
-                            ? 'পরবর্তী ক্লাসের তারিখ: ${_fmtDate(nextClassDate!)}'
-                            : 'পরবর্তী ক্লাসের তারিখ নির্বাচন (ঐচ্ছিক)',
-                      ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: nextClassDate ?? reportDate.add(const Duration(days: 2)),
+                        firstDate: DateTime(2024),
+                        lastDate: DateTime(2030),
+                      );
+                      if (picked != null) {
+                        setSheetState(() => nextClassDate = picked);
+                      }
+                    },
+                    icon: const Icon(Icons.event_repeat, size: 16),
+                    label: Text(
+                      nextClassDate != null
+                          ? 'পরবর্তী ক্লাসের তারিখ: ${_fmtDate(nextClassDate!)}'
+                          : 'পরবর্তী ক্লাসের তারিখ নির্বাচন (ঐচ্ছিক)',
                     ),
-                  ] else ...[
-                    TextField(
-                      controller: reasonCtrl,
-                      maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: 'ক্লাস বাতিলের সুনির্দিষ্ট কারণ *',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ],
+                  ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: remarksCtrl,
@@ -377,16 +364,6 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
                                 );
                                 return;
                               }
-                              if (planType == 'cancelled' && reasonCtrl.text.trim().isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('ক্লাস বাতিলের কারণ লিখুন।'),
-                                    backgroundColor: Colors.red,
-                                  ),
-                                );
-                                return;
-                              }
-
                               setSheetState(() => submitting = true);
                               final ApiResult<ClassReportModel> res;
                               if (existing != null) {
@@ -395,14 +372,13 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
                                   subjectName: subjectCtrl.text.trim(),
                                   date: _fmtDate(reportDate),
                                   periodNumber: periodNumber,
-                                  classConducted: planType != 'cancelled',
+                                  classConducted: true,
                                   planType: planType,
                                   topicsCovered: topicsCtrl.text.trim(),
                                   homeworkAssigned: homeworkCtrl.text.trim(),
                                   nextClassPlan: nextPlanCtrl.text.trim(),
                                   nextClassDate:
                                       nextClassDate != null ? _fmtDate(nextClassDate!) : null,
-                                  cancellationReason: reasonCtrl.text.trim(),
                                   remarks: remarksCtrl.text.trim(),
                                 );
                               } else {
@@ -412,14 +388,13 @@ class _TeacherAcademicTabState extends State<TeacherAcademicTab> {
                                   subjectName: subjectCtrl.text.trim(),
                                   date: _fmtDate(reportDate),
                                   periodNumber: periodNumber,
-                                  classConducted: planType != 'cancelled',
+                                  classConducted: true,
                                   planType: planType,
                                   topicsCovered: topicsCtrl.text.trim(),
                                   homeworkAssigned: homeworkCtrl.text.trim(),
                                   nextClassPlan: nextPlanCtrl.text.trim(),
                                   nextClassDate:
                                       nextClassDate != null ? _fmtDate(nextClassDate!) : null,
-                                  cancellationReason: reasonCtrl.text.trim(),
                                   remarks: remarksCtrl.text.trim(),
                                 );
                               }

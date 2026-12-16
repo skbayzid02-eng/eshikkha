@@ -19,7 +19,7 @@ class TeacherMoreTab extends StatefulWidget {
 }
 
 class _TeacherMoreTabState extends State<TeacherMoreTab> {
-  String _section = 'notices'; // notices, messages, leaves, profile
+  String _section = 'profile'; // profile, notices, messages, leaves
   bool _loading = true;
   String? _error;
 
@@ -220,7 +220,7 @@ class _TeacherMoreTabState extends State<TeacherMoreTab> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'নোটিশ, ছুটি ও প্রোফাইল',
+          'Profile',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
@@ -243,10 +243,10 @@ class _TeacherMoreTabState extends State<TeacherMoreTab> {
                   scrollDirection: Axis.horizontal,
                   child: SegmentedButton<String>(
                     segments: const [
+                      ButtonSegment(value: 'profile', label: Text('প্রোফাইল ও বেতন')),
                       ButtonSegment(value: 'notices', label: Text('নোটিশ')),
                       ButtonSegment(value: 'messages', label: Text('বার্তা')),
                       ButtonSegment(value: 'leaves', label: Text('ছুটির আবেদন')),
-                      ButtonSegment(value: 'profile', label: Text('প্রোফাইল ও বেতন')),
                     ],
                     selected: {_section},
                     onSelectionChanged: (set) {
