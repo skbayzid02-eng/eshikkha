@@ -9,6 +9,7 @@ use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\NationalCommunicationService;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -107,6 +108,8 @@ class PushMessagingApiController extends Controller
             'read_at' => now(),
         ]);
 
+        NationalCommunicationService::syncReadFromPushNotification($pushNotification);
+
         return response()->json([
             'success' => true,
             'message' => 'নোটিফিকেশন পঠিত হিসেবে চিহ্নিত হয়েছে।',
@@ -129,6 +132,8 @@ class PushMessagingApiController extends Controller
                 'is_read' => true,
                 'read_at' => now(),
             ]);
+
+        NationalCommunicationService::syncAllReadForUser($user->id);
 
         return response()->json([
             'success' => true,

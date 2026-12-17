@@ -16,7 +16,7 @@
     $expenseHeadsPayload = $expenseHeads->map(fn ($h) => ['id' => $h->id, 'name' => $h->name, 'code' => $h->code])->values();
 @endphp
 
-<div class="space-y-6" x-data="{
+<div class="space-y-6" @keydown.escape.window="bulkFeeModal = false; collectModal = false; txModal = false; headModal = false" x-data="{
     activeTab: @js($activeTab),
     searchQuery: '',
     bulkFeeModal: false,
@@ -63,6 +63,18 @@
         const q = this.searchQuery.trim().toLowerCase();
         if (!q) return true;
         return String(text || '').toLowerCase().includes(q);
+    },
+
+    normalizeAmountInput(event) {
+        const bnDigits = '০১২৩৪৫৬৭৮৯';
+        let val = String(event.target.value || '').replace(/[০-৯]/g, d => bnDigits.indexOf(d));
+        val = val.replace(/[^0-9.]/g, '');
+        const parts = val.split('.');
+        if (parts.length > 2) {
+            val = parts[0] + '.' + parts.slice(1).join('');
+        }
+        event.target.value = val;
+        return val;
     }
 }">
 
@@ -570,11 +582,11 @@
     <!-- ============================================================== -->
     <!-- MODAL 1: BULK CLASS FEE GENERATOR                              -->
     <!-- ============================================================== -->
-    <div x-show="bulkFeeModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div @click.away="bulkFeeModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+    <div x-show="bulkFeeModal" x-cloak @click.self="bulkFeeModal = false" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
             <div class="p-5 border-b border-slate-200 flex items-center justify-between">
                 <h3 class="text-base font-black text-slate-900">শ্রেণিভিত্তিক বাল্ক ফি ইনভয়েস তৈরি</h3>
-                <button type="button" @click="bulkFeeModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+                <button type="button" @click.stop="bulkFeeModal = false" aria-label="বন্ধ করুন" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <form method="POST" action="{{ route('institution.fees-accounts.bulk-fees') }}" class="p-5 space-y-3 text-xs">
                 @csrf
@@ -594,7 +606,7 @@
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">টাকার পরিমাণ (৳) *</label>
-                        <input type="number" name="amount" min="1" step="10" required placeholder="1500" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold">
+                        <input type="text" inputmode="decimal" name="amount" @input="normalizeAmountInput($event)" required placeholder="যেমন: 1500 বা ১৫০০" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold text-slate-900">
                     </div>
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">পরিশোধের শেষ তারিখ *</label>
@@ -602,8 +614,8 @@
                     </div>
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" @click="bulkFeeModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">বাতিল</button>
-                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">ইনভয়েস জেনারেট করুন</button>
+                    <button type="button" @click.stop="bulkFeeModal = false" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">বাতিল</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer">ইনভয়েস জেনারেট করুন</button>
                 </div>
             </form>
         </div>
@@ -612,20 +624,20 @@
     <!-- ============================================================== -->
     <!-- MODAL 2: COLLECT FEE PAYMENT + AUTO LEDGER                     -->
     <!-- ============================================================== -->
-    <div x-show="collectModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div @click.away="collectModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+    <div x-show="collectModal" x-cloak @click.self="collectModal = false" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
             <div class="p-5 border-b border-slate-200 flex items-center justify-between">
                 <div>
                     <h3 class="text-base font-black text-slate-900">ফি গ্রহণ ও লেজার পোস্টিং</h3>
                     <div class="text-xs text-emerald-700 font-bold" x-text="collectStudentName + ' — ' + collectInvoiceTitle"></div>
                 </div>
-                <button type="button" @click="collectModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+                <button type="button" @click.stop="collectModal = false" aria-label="বন্ধ করুন" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <form method="POST" :action="collectActionUrl" class="p-5 space-y-3 text-xs">
                 @csrf
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">গ্রহণের পরিমাণ (৳) *</label>
-                    <input type="number" name="received_amount" x-model="collectAmount" min="1" step="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black text-slate-900">
+                    <input type="text" inputmode="decimal" name="received_amount" x-model="collectAmount" @input="collectAmount = normalizeAmountInput($event)" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black text-slate-900">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">পেমেন্ট মাধ্যম *</label>
@@ -650,11 +662,11 @@
     <!-- ============================================================== -->
     <!-- MODAL 3: INCOME / EXPENSE VOUCHER ENTRY                        -->
     <!-- ============================================================== -->
-    <div x-show="txModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div @click.away="txModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+    <div x-show="txModal" x-cloak @click.self="txModal = false" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
             <div class="p-5 border-b border-slate-200 flex items-center justify-between">
                 <h3 class="text-base font-black" :class="txType === 'income' ? 'text-emerald-800' : 'text-rose-800'" x-text="txType === 'income' ? 'নতুন আয় ভাউচার (Credit Voucher)' : 'নতুন ব্যয় ভাউচার (Debit Voucher)'"></h3>
-                <button type="button" @click="txModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+                <button type="button" @click.stop="txModal = false" aria-label="বন্ধ করুন" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <form method="POST" action="{{ route('institution.fees-accounts.transactions.store') }}" class="p-5 space-y-3 text-xs">
                 @csrf
@@ -684,7 +696,7 @@
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">টাকার পরিমাণ (৳) *</label>
-                        <input type="number" name="amount" min="1" step="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black">
+                        <input type="text" inputmode="decimal" name="amount" @input="normalizeAmountInput($event)" required placeholder="যেমন: 1500 বা ১৫০০" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-black text-slate-900">
                     </div>
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">মাধ্যম *</label>
@@ -722,11 +734,11 @@
     <!-- ============================================================== -->
     <!-- MODAL 4: ADD ACCOUNT HEAD                                      -->
     <!-- ============================================================== -->
-    <div x-show="headModal" style="display: none;" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div @click.away="headModal = false" class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+    <div x-show="headModal" x-cloak @click.self="headModal = false" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
             <div class="p-5 border-b border-slate-200 flex items-center justify-between">
                 <h3 class="text-base font-black text-slate-900">নতুন হিসাবের খাত যুক্ত করুন</h3>
-                <button type="button" @click="headModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+                <button type="button" @click.stop="headModal = false" aria-label="বন্ধ করুন" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <form method="POST" action="{{ route('institution.fees-accounts.heads.store') }}" class="p-5 space-y-3 text-xs">
                 @csrf

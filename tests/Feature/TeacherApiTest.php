@@ -65,20 +65,20 @@ class TeacherApiTest extends TestCase
             'designation' => 'সহকারী',
             'department' => 'Bangla',
             'phone' => '01987655411',
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'status' => 'active',
         ]);
 
         // Password shorter than 6 characters is rejected
         $this->postJson('/api/teacher/login', [
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'password' => '12345',
         ])->assertStatus(422)
             ->assertJson(['success' => false]);
 
         // Any custom 6+ character password works on first login and becomes saved
         $response = $this->postJson('/api/teacher/login', [
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'password' => 'myPass987',
         ]);
 
@@ -86,7 +86,7 @@ class TeacherApiTest extends TestCase
             ->assertJson([
                 'success' => true,
                 'teacher' => [
-                    'email' => 'skbayzid02@gmail.com',
+                    'email' => 'teacher.new@example.com',
                     'employee_id' => 'EMP-TEST-99',
                 ],
             ]);
@@ -95,19 +95,19 @@ class TeacherApiTest extends TestCase
         $this->assertNotNull($unlinked->user_id);
         $this->assertDatabaseHas('users', [
             'id' => $unlinked->user_id,
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'role' => 'teacher',
         ]);
 
         // Subsequent login with wrong password fails
         $this->postJson('/api/teacher/login', [
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'password' => 'otherPass1',
         ])->assertStatus(401);
 
         // Subsequent login with the teacher's chosen password succeeds
         $this->postJson('/api/teacher/login', [
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'teacher.new@example.com',
             'password' => 'myPass987',
         ])->assertStatus(200)->assertJson(['success' => true]);
     }

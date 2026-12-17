@@ -18,6 +18,7 @@ use App\Models\StudentLeave;
 use App\Models\StudentMessage;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\NationalCommunicationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -847,6 +848,8 @@ class GuardianApiController extends Controller
             'is_read' => true,
             'read_at' => now(),
         ]);
+
+        NationalCommunicationService::syncReadFromPushNotification($notification);
 
         return response()->json([
             'success' => true,

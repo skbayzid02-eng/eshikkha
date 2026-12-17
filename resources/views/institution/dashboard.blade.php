@@ -25,9 +25,9 @@
                     <i class="fa-solid fa-calendar-days"></i>
                     <span>শিক্ষাবর্ষ ব্যবস্থাপনা</span>
                 </a>
-                <a href="{{ route('institution.exams') }}" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
+                <a href="{{ route('institution.result-engine') }}" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
                     <i class="fa-solid fa-chart-simple"></i>
-                    <span>পরীক্ষা ও ফলাফল</span>
+                    <span>রেজাল্ট ইঞ্জিন</span>
                 </a>
             </div>
         </div>
@@ -99,9 +99,9 @@
                     <i class="fa-solid fa-user-plus text-[10px]"></i>
                     <span>শিক্ষার্থী এনরোলমেন্ট</span>
                 </a>
-                <a href="{{ route('institution.exams') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1">
-                    <i class="fa-solid fa-file-pen text-[10px]"></i>
-                    <span>পরীক্ষা ও মার্কশিট তৈরি</span>
+                <a href="{{ route('institution.result-engine') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1">
+                    <i class="fa-solid fa-calculator text-[10px]"></i>
+                    <span>রেজাল্ট ইঞ্জিন</span>
                 </a>
             </div>
         </div>

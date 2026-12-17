@@ -4,12 +4,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class Institution extends Model
 {
     use HasFactory;
+
+    public const OWNERSHIP_TYPES = ['government', 'private'];
 
     protected $fillable = [
         'name',
@@ -19,6 +22,7 @@ class Institution extends Model
         'admin_initial_password',
         'eiin',
         'type',
+        'ownership_type',
         'division',
         'district',
         'address',
@@ -26,6 +30,16 @@ class Institution extends Model
         'email',
         'website',
         'logo',
+        'documents_path',
+        'documents_original_name',
+        'documents_verified',
+        'eiin_verified',
+        'code_verified',
+        'verification_notes',
+        'rejection_reason',
+        'reviewed_at',
+        'reviewed_by_user_id',
+        'activated_at',
         'status',
         'student_app_enabled',
         'student_app_price_per_device',
@@ -47,16 +61,54 @@ class Institution extends Model
             'admin_initial_password' => 'encrypted',
             'student_app_enabled' => 'boolean',
             'student_app_price_per_device' => 'integer',
+            'documents_verified' => 'boolean',
+            'eiin_verified' => 'boolean',
+            'code_verified' => 'boolean',
+            'reviewed_at' => 'datetime',
+            'activated_at' => 'datetime',
         ];
     }
 
     protected static function booted(): void
     {
         static::creating(function (Institution $institution): void {
-            if (($institution->status ?? 'active') === 'active' && ! $institution->portal_token) {
-                $institution->portal_token = Str::random(32);
+            if (($institution->status ?? 'active') === 'active') {
+                if (! $institution->portal_token) {
+                    $institution->portal_token = Str::random(32);
+                }
+                if (! $institution->activated_at) {
+                    $institution->activated_at = now();
+                }
             }
         });
+
+        static::updating(function (Institution $institution): void {
+            if ($institution->isDirty('status') && $institution->status === 'active' && ! $institution->activated_at) {
+                $institution->activated_at = now();
+            }
+        });
+    }
+
+    public function reviewedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by_user_id');
+    }
+
+    public function ownershipLabel(): string
+    {
+        return $this->ownership_type === 'government' ? 'সরকারি' : 'বেসরকারি';
+    }
+
+    public function ownershipBadgeClass(): string
+    {
+        return $this->ownership_type === 'government'
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+            : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
     }
 
     public function ensurePortalToken(): string
@@ -615,5 +667,90 @@ class Institution extends Model
     public function studentAppDevices(): HasMany
     {
         return $this->hasMany(StudentAppDevice::class);
+    }
+
+    public function platformTransactions(): HasMany
+    {
+        return $this->hasMany(PlatformTransaction::class);
+    }
+
+    public function admissionSessions(): HasMany
+    {
+        return $this->hasMany(AdmissionSession::class);
+    }
+
+    public function admissionApplications(): HasMany
+    {
+        return $this->hasMany(AdmissionApplication::class);
+    }
+
+    public function teacherLeaves(): HasMany
+    {
+        return $this->hasMany(TeacherLeave::class);
+    }
+
+    public function studentLeaves(): HasMany
+    {
+        return $this->hasMany(StudentLeave::class);
+    }
+
+    public function libraryCategories(): HasMany
+    {
+        return $this->hasMany(LibraryCategory::class);
+    }
+
+    public function libraryBooks(): HasMany
+    {
+        return $this->hasMany(LibraryBook::class);
+    }
+
+    public function libraryIssues(): HasMany
+    {
+        return $this->hasMany(LibraryIssue::class);
+    }
+
+    public function transportVehicles(): HasMany
+    {
+        return $this->hasMany(TransportVehicle::class);
+    }
+
+    public function transportRoutes(): HasMany
+    {
+        return $this->hasMany(TransportRoute::class);
+    }
+
+    public function transportStops(): HasMany
+    {
+        return $this->hasMany(TransportStop::class);
+    }
+
+    public function transportAllocations(): HasMany
+    {
+        return $this->hasMany(TransportAllocation::class);
+    }
+
+    public function inventoryItems(): HasMany
+    {
+        return $this->hasMany(InventoryItem::class);
+    }
+
+    public function inventoryMovements(): HasMany
+    {
+        return $this->hasMany(InventoryMovement::class);
+    }
+
+    public function calendarEvents(): HasMany
+    {
+        return $this->hasMany(SchoolCalendarEvent::class);
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(InstitutionDocument::class);
+    }
+
+    public function institutionRoles(): HasMany
+    {
+        return $this->hasMany(InstitutionRole::class);
     }
 }

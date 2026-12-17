@@ -20,24 +20,24 @@
     </div>
 
     <div class="mt-8 sm:mx-auto sm:w-full sm:max-w-lg z-10 px-4 sm:px-0">
-        <!-- Quick Demo Switcher Cards -->
+        <!-- Portal Shortcuts -->
         <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 mb-6 shadow-xl backdrop-blur">
             <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-2 flex items-center gap-1.5">
-                <i class="fa-solid fa-bolt"></i> এক ক্লিকে ডেমো টেস্ট লগইন:
+                <i class="fa-solid fa-shield-halved"></i> নির্ধারিত লগইন পোর্টাল:
             </div>
             <div class="grid grid-cols-2 gap-2 text-xs">
-                <a href="{{ route('quick-login', 'super_admin') }}" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-left transition flex items-center gap-2">
+                <a href="{{ route('super-admin.login') }}" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/30 text-left transition flex items-center gap-2">
                     <span class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0"><i class="fa-solid fa-shield-halved"></i></span>
                     <div class="truncate">
                         <div class="font-bold text-white">Super Admin</div>
-                        <div class="text-[10px] text-slate-400">সকল প্রতিষ্ঠান নিয়ন্ত্রণ</div>
+                        <div class="text-[10px] text-slate-400">নিরাপদ অ্যাডমিন লগইন</div>
                     </div>
                 </a>
-                <a href="{{ route('quick-login', ['role' => 'institution_admin']) }}" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-left transition flex items-center gap-2">
+                <a href="{{ route('manage.login') }}" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-left transition flex items-center gap-2">
                     <span class="w-7 h-7 rounded-lg bg-teal-500/20 text-teal-400 flex items-center justify-center flex-shrink-0"><i class="fa-solid fa-school"></i></span>
                     <div class="truncate">
                         <div class="font-bold text-white">প্রতিষ্ঠান অ্যাডমিন</div>
-                        <div class="text-[10px] text-slate-400">স্কুল/মাদ্রাসা প্যানেল</div>
+                        <div class="text-[10px] text-slate-400">স্কুল/মাদ্রাসা পোর্টাল</div>
                     </div>
                 </a>
             </div>
@@ -60,7 +60,7 @@
                         <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500 text-sm">
                             <i class="fa-regular fa-envelope"></i>
                         </div>
-                        <input id="email" name="email" type="email" value="{{ old('email', 'superadmin@eshikkha.com') }}" required autocomplete="email" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl pl-10 pr-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder-slate-500">
+                        <input id="email" name="email" type="email" value="{{ old('email') }}" required autocomplete="email" placeholder="name@institution.edu.bd" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl pl-10 pr-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder-slate-500">
                     </div>
                 </div>
 
@@ -72,9 +72,8 @@
                         <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500 text-sm">
                             <i class="fa-solid fa-lock"></i>
                         </div>
-                        <input id="password" name="password" type="password" value="password" required autocomplete="current-password" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl pl-10 pr-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder-slate-500">
+                        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" class="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-xl pl-10 pr-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 placeholder-slate-500">
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5">ডিফল্ট পাসওয়ার্ড: <span class="font-mono text-emerald-400">password</span></div>
                 </div>
 
                 <div class="flex items-center justify-between text-xs">

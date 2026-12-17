@@ -67,4 +67,9 @@ class Teacher extends Model
     {
         return $this->hasMany(TeacherPayroll::class);
     }
+
+    public function leaves(): HasMany
+    {
+        return $this->hasMany(TeacherLeave::class);
+    }
 }

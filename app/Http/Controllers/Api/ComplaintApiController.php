@@ -1,0 +1,217 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Complaint;
+use App\Models\Student;
+use App\Services\ActivityLogger;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+class ComplaintApiController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $expectedType = $this->resolveExpectedComplainantType($request);
+
+        if (! $user || $user->role !== $expectedType) {
+            return response()->json([
+                'message' => 'এই অভিযোগ তালিকা দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $complaints = Complaint::with([
+            'institution:id,name,code',
+            'student:id,name,roll_number',
+            'histories' => fn ($q) => $q->where('is_internal', false)->latest('id'),
+        ])
+            ->where('complainant_type', $expectedType)
+            ->where(function ($query) use ($user, $expectedType): void {
+                $query->where('complainant_user_id', $user->id);
+
+                if ($expectedType === 'teacher' && $user->teacher) {
+                    $query->orWhere('teacher_id', $user->teacher->id);
+                } elseif ($expectedType === 'student' && $user->student) {
+                    $query->orWhere('student_id', $user->student->id);
+                }
+            })
+            ->latest('id')
+            ->get()
+            ->map(fn (Complaint $complaint): array => $this->serializeComplaint($complaint))
+            ->values();
+
+        return response()->json([
+            'complaints' => $complaints,
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $expectedType = $this->resolveExpectedComplainantType($request);
+
+        if (! $user || $user->role !== $expectedType) {
+            return response()->json([
+                'message' => 'এই পোর্টাল থেকে অভিযোগ দাখিল করার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'category' => ['nullable', Rule::in(Complaint::CATEGORIES)],
+            'priority' => ['nullable', Rule::in(Complaint::PRIORITIES)],
+            'subject' => ['required', 'string', 'max:255'],
+            'description' => ['required', 'string', 'max:4000'],
+            'student_id' => ['nullable', 'integer', 'exists:students,id'],
+            'phone' => ['nullable', 'string', 'max:40'],
+        ]);
+
+        $institutionId = $user->institution_id;
+        $teacherId = null;
+        $studentId = null;
+
+        if ($expectedType === 'teacher') {
+            $teacher = $user->teacher;
+            $teacherId = $teacher?->id;
+            $institutionId = $teacher?->institution_id ?? $institutionId;
+        } elseif ($expectedType === 'student') {
+            $student = $user->student;
+            $studentId = $student?->id;
+            $institutionId = $student?->institution_id ?? $institutionId;
+        } elseif ($expectedType === 'guardian') {
+            $linkedChild = null;
+            if (! empty($validated['student_id'])) {
+                $linkedChild = $user->children()
+                    ->where('students.id', (int) $validated['student_id'])
+                    ->first();
+            }
+
+            if (! $linkedChild) {
+                $linkedChild = $user->children()->first();
+            }
+
+            if ($linkedChild instanceof Student) {
+                $studentId = $linkedChild->id;
+                $institutionId = $linkedChild->institution_id ?? $institutionId;
+            }
+        }
+
+        $complaint = DB::transaction(function () use ($user, $expectedType, $validated, $institutionId, $teacherId, $studentId): Complaint {
+            $complaint = Complaint::create([
+                'ticket_no' => Complaint::generateTicketNumber(),
+                'complainant_type' => $expectedType,
+                'institution_id' => $institutionId,
+                'teacher_id' => $teacherId,
+                'student_id' => $studentId,
+                'complainant_user_id' => $user->id,
+                'complainant_name' => $user->name,
+                'complainant_phone' => filled($validated['phone'] ?? null) ? trim((string) $validated['phone']) : $user->phone,
+                'complainant_email' => $user->email,
+                'category' => $validated['category'] ?? 'general',
+                'priority' => $validated['priority'] ?? 'medium',
+                'status' => 'open',
+                'subject' => trim($validated['subject']),
+                'description' => trim($validated['description']),
+                'created_by_user_id' => $user->id,
+            ]);
+
+            $complaint->recordHistory(
+                action: 'submitted',
+                note: 'মোবাইল অ্যাপ থেকে নতুন অভিযোগ দাখিল করা হয়েছে।',
+                fromStatus: null,
+                toStatus: 'open',
+                actor: $user,
+                isInternal: false
+            );
+
+            return $complaint;
+        });
+
+        ActivityLogger::record(
+            'support',
+            'complaint.submitted_via_app',
+            "{$complaint->complainantTypeLabel()} অভিযোগ {$complaint->ticket_no} ({$complaint->subject}) অ্যাপ থেকে দাখিল হয়েছে।",
+            $complaint,
+            $complaint->institution_id,
+            [
+                'ticket_no' => $complaint->ticket_no,
+                'complainant_type' => $complaint->complainant_type,
+                'priority' => $complaint->priority,
+                'status' => $complaint->status,
+            ],
+            'info',
+            $user
+        );
+
+        $complaint->load([
+            'institution:id,name,code',
+            'student:id,name,roll_number',
+            'histories' => fn ($q) => $q->where('is_internal', false)->latest('id'),
+        ]);
+
+        return response()->json([
+            'message' => "আপনার অভিযোগ ({$complaint->ticket_no}) সফলভাবে গৃহীত হয়েছে।",
+            'complaint' => $this->serializeComplaint($complaint),
+        ], 201);
+    }
+
+    private function resolveExpectedComplainantType(Request $request): string
+    {
+        if ($request->is('api/teacher/*')) {
+            return 'teacher';
+        }
+
+        if ($request->is('api/student/*')) {
+            return 'student';
+        }
+
+        return 'guardian';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeComplaint(Complaint $complaint): array
+    {
+        return [
+            'id' => $complaint->id,
+            'ticket_no' => $complaint->ticket_no,
+            'complainant_type' => $complaint->complainant_type,
+            'complainant_type_label' => $complaint->complainantTypeLabel(),
+            'category' => $complaint->category,
+            'category_label' => $complaint->categoryLabel(),
+            'priority' => $complaint->priority,
+            'priority_label' => $complaint->priorityLabel(),
+            'status' => $complaint->status,
+            'status_label' => $complaint->statusLabel(),
+            'subject' => $complaint->subject,
+            'description' => $complaint->description,
+            'resolution_summary' => $complaint->resolution_summary,
+            'institution' => $complaint->institution ? [
+                'id' => $complaint->institution->id,
+                'name' => $complaint->institution->name,
+                'code' => $complaint->institution->code,
+            ] : null,
+            'student' => $complaint->student ? [
+                'id' => $complaint->student->id,
+                'name' => $complaint->student->name,
+                'roll_number' => $complaint->student->roll_number,
+            ] : null,
+            'resolved_at' => $complaint->resolved_at?->toIso8601String(),
+            'created_at' => $complaint->created_at?->toIso8601String(),
+            'histories' => $complaint->histories->map(fn ($history): array => [
+                'id' => $history->id,
+                'action' => $history->action,
+                'action_label' => $history->actionLabel(),
+                'actor_name' => $history->actor_name,
+                'from_status' => $history->from_status,
+                'to_status' => $history->to_status,
+                'note' => $history->note,
+                'created_at' => $history->created_at?->toIso8601String(),
+            ])->values()->all(),
+        ];
+    }
+}

@@ -23,6 +23,9 @@ class InstitutionPortalProvisioningTest extends TestCase
 
     public function test_super_admin_modal_does_not_show_student_capacity_and_creates_portal_access_link(): void
     {
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin);
+
         // Modal does not display the removed 2500 student_capacity field
         $this->get(route('super-admin.dashboard'))
             ->assertStatus(200)
@@ -37,10 +40,10 @@ class InstitutionPortalProvisioningTest extends TestCase
             'eiin' => '114567',
             'subscription_plan' => 'standard',
             'phone' => '01711000099',
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'bhuyakandar.admin@example.com',
         ]);
 
-        $institution = Institution::where('email', 'skbayzid02@gmail.com')->firstOrFail();
+        $institution = Institution::where('email', 'bhuyakandar.admin@example.com')->firstOrFail();
 
         $response->assertRedirect(route('super-admin.institutions.show', $institution->id));
         $this->assertMatchesRegularExpression('/^\d{4}$/', $institution->code);
@@ -52,7 +55,7 @@ class InstitutionPortalProvisioningTest extends TestCase
         // Institution admin user is provisioned automatically
         $this->assertDatabaseHas('users', [
             'institution_id' => $institution->id,
-            'email' => 'skbayzid02@gmail.com',
+            'email' => 'bhuyakandar.admin@example.com',
             'role' => 'institution_admin',
             'status' => 'active',
         ]);
@@ -63,7 +66,7 @@ class InstitutionPortalProvisioningTest extends TestCase
             ->assertSee('শিক্ষা প্রতিষ্ঠান প্যানেল')
             ->assertSee(route('manage.login'))
             ->assertSee($institution->code)
-            ->assertSee('skbayzid02@gmail.com')
+            ->assertSee('bhuyakandar.admin@example.com')
             ->assertSee($institution->admin_initial_password);
     }
 
@@ -74,7 +77,8 @@ class InstitutionPortalProvisioningTest extends TestCase
             ->assertRedirect(route('manage.login'));
 
         // 2. Super Admin provisions a new institution
-        $this->post(route('super-admin.institutions.store'), [
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.store'), [
             'name' => 'Bhuya Kandar High School',
             'type' => 'school',
             'division' => 'Dhaka',
@@ -84,6 +88,8 @@ class InstitutionPortalProvisioningTest extends TestCase
             'email' => 'portal-admin@bhuyakandar.edu.bd',
             'admin_password' => 'ThBncCPK',
         ])->assertRedirect();
+
+        auth()->logout();
 
         $institution = Institution::where('email', 'portal-admin@bhuyakandar.edu.bd')->firstOrFail();
 
@@ -117,7 +123,8 @@ class InstitutionPortalProvisioningTest extends TestCase
 
     public function test_suspended_institution_and_regenerated_link_block_old_access(): void
     {
-        $this->post(route('super-admin.institutions.store'), [
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.store'), [
             'name' => 'Locked Academy',
             'type' => 'school',
             'division' => 'Dhaka',
@@ -138,9 +145,11 @@ class InstitutionPortalProvisioningTest extends TestCase
             ->assertRedirect(route('manage.login'));
 
         // Regenerating portal access invalidates the old password and reactivates
-        $this->post(route('super-admin.institutions.regenerate-access', $institution->id), [
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.regenerate-access', $institution->id), [
             'admin_password' => 'NewPass99',
         ])->assertRedirect();
+
+        auth()->logout();
 
         $institution->refresh();
         $this->assertSame('active', $institution->status);
@@ -162,7 +171,8 @@ class InstitutionPortalProvisioningTest extends TestCase
 
     public function test_institution_admin_cannot_switch_to_or_view_other_institutions(): void
     {
-        $this->post(route('super-admin.institutions.store'), [
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.store'), [
             'name' => 'Rampal College',
             'type' => 'college',
             'division' => 'Khulna',
@@ -202,6 +212,9 @@ class InstitutionPortalProvisioningTest extends TestCase
 
     public function test_super_admin_can_enter_any_institution_teacher_and_student_portal_without_password(): void
     {
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin);
+
         $institution = Institution::firstOrFail();
         $teacher = Teacher::firstOrFail();
         $student = Student::firstOrFail();

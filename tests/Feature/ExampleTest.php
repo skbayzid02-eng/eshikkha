@@ -27,8 +27,9 @@ class ExampleTest extends TestCase
     public function test_super_admin_dashboard_loads(): void
     {
         $this->seed(DatabaseSeeder::class);
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
 
-        $response = $this->get(route('super-admin.dashboard'));
+        $response = $this->actingAs($superAdmin)->get(route('super-admin.dashboard'));
 
         $response->assertStatus(200);
         $response->assertSee('বাংলাদেশ শিক্ষা প্ল্যাটফর্ম ড্যাশবোর্ড');

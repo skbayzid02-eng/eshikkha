@@ -114,7 +114,9 @@ class SecurityHardeningTest extends TestCase
         ])->assertStatus(429);
 
         // 3. Admin panels (Super Admin & Institution Admin) enforce admin-panel rate limit
-        $this->get('/super-admin')
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $this->actingAs($superAdmin)
+            ->get('/super-admin')
             ->assertStatus(200)
             ->assertHeader('X-RateLimit-Limit', '120');
 
@@ -123,6 +125,146 @@ class SecurityHardeningTest extends TestCase
             ->get('/institution')
             ->assertStatus(200)
             ->assertHeader('X-RateLimit-Limit', '120');
+    }
+
+    public function test_guest_users_are_blocked_from_all_super_admin_routes_and_quick_login_is_disabled(): void
+    {
+        $protectedRoutes = [
+            route('super-admin.dashboard'),
+            route('super-admin.institutions'),
+            route('super-admin.approvals'),
+            route('super-admin.finance'),
+            route('super-admin.notices'),
+            route('super-admin.complaints'),
+            route('super-admin.reports'),
+            route('super-admin.monitoring'),
+            route('super-admin.admins'),
+        ];
+
+        foreach ($protectedRoutes as $url) {
+            $this->get($url)->assertRedirect(route('super-admin.login'));
+        }
+
+        // JSON/AJAX guest request receives 401 Unauthorized
+        $this->getJson(route('super-admin.search.suggest', ['q' => 'DRMC']))
+            ->assertStatus(401);
+
+        // Quick-login escalation to super_admin is strictly blocked (403)
+        $this->get(route('quick-login', 'super_admin'))->assertStatus(403);
+        $this->assertGuest();
+
+        // Guest block events are recorded in security audit logs
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.guest_access_blocked',
+        ]);
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.quick_login_blocked',
+        ]);
+    }
+
+    public function test_super_admin_dedicated_login_enforces_credentials_role_active_status_and_logout(): void
+    {
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $institutionAdmin = User::where('role', 'institution_admin')->firstOrFail();
+
+        // Login page renders securely without exposing hardcoded default credentials
+        $this->get(route('super-admin.login'))
+            ->assertOk()
+            ->assertDontSee('value="superadmin@eshikkha.com"', false)
+            ->assertDontSee('value="password"', false);
+
+        // Non-platform-admin cannot log in through Super Admin login
+        $this->post(route('super-admin.login.post'), [
+            'email' => $institutionAdmin->email,
+            'password' => 'password',
+        ])->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        // Wrong password is rejected and logged
+        $this->post(route('super-admin.login.post'), [
+            'email' => $superAdmin->email,
+            'password' => 'wrong-secret',
+        ])->assertSessionHasErrors('email');
+        $this->assertGuest();
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.super_admin_login_failed',
+        ]);
+
+        // Disabled platform admin is blocked at login
+        $disabledAdmin = User::create([
+            'name' => 'Disabled Platform Admin',
+            'email' => 'disabled.admin@eshikkha.com',
+            'password' => bcrypt('SecretPass123!'),
+            'role' => 'platform_admin',
+            'admin_permissions' => ['view_dashboard'],
+            'status' => 'inactive',
+        ]);
+
+        $this->post(route('super-admin.login.post'), [
+            'email' => $disabledAdmin->email,
+            'password' => 'SecretPass123!',
+        ])->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        // Valid Super Admin credentials succeed, log security event, and allow dashboard access
+        $this->post(route('super-admin.login.post'), [
+            'email' => $superAdmin->email,
+            'password' => '22528622',
+        ])->assertRedirect(route('super-admin.dashboard'));
+
+        $this->assertAuthenticatedAs($superAdmin);
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.super_admin_login_success',
+        ]);
+
+        // CSRF-protected POST logout clears session and redirects to Super Admin login
+        $this->post(route('super-admin.logout'))
+            ->assertRedirect(route('super-admin.login'));
+        $this->assertGuest();
+    }
+
+    public function test_unauthorized_roles_and_missing_permissions_are_strictly_blocked_with_audit_logs(): void
+    {
+        $nonPlatformRoles = ['institution_admin', 'teacher', 'student', 'guardian'];
+
+        foreach ($nonPlatformRoles as $role) {
+            $user = User::where('role', $role)->first();
+            if ($user) {
+                $this->actingAs($user)
+                    ->get(route('super-admin.dashboard'))
+                    ->assertStatus(403);
+            }
+        }
+
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.unauthorized_role_blocked',
+        ]);
+
+        // Staff with only 'view_dashboard' cannot access finance, complaints, reports, or admins
+        $limitedStaff = User::create([
+            'name' => 'Dashboard Viewer',
+            'email' => 'viewer.only@eshikkha.com',
+            'password' => bcrypt('password'),
+            'role' => 'super_admin_staff',
+            'admin_permissions' => ['view_dashboard'],
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($limitedStaff)->get(route('super-admin.dashboard'))->assertOk();
+        $this->actingAs($limitedStaff)->get(route('super-admin.finance'))->assertStatus(403);
+        $this->actingAs($limitedStaff)->get(route('super-admin.complaints'))->assertStatus(403);
+        $this->actingAs($limitedStaff)->get(route('super-admin.reports'))->assertStatus(403);
+        $this->actingAs($limitedStaff)->get(route('super-admin.admins'))->assertStatus(403);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.permission_denied',
+        ]);
     }
 
     public function test_app_debug_is_false_and_parameterized_queries_block_sql_injection(): void

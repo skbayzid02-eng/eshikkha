@@ -25,8 +25,10 @@ class StudentAppSubscriptionTest extends TestCase
 
     public function test_institution_panel_and_teacher_app_are_free_while_student_app_requires_super_admin_approval(): void
     {
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+
         // Super Admin creates a new institution without any institution subscription fee
-        $this->post(route('super-admin.institutions.store'), [
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.store'), [
             'name' => 'Free Panel School',
             'type' => 'school',
             'division' => 'Dhaka',
@@ -120,7 +122,7 @@ class StudentAppSubscriptionTest extends TestCase
             ]);
 
         // Super Admin enables Student App for this institution
-        $this->post(route('super-admin.institutions.student-app', $institution->id), [
+        $this->actingAs($superAdmin)->post(route('super-admin.institutions.student-app', $institution->id), [
             'student_app_enabled' => 1,
             'student_app_price_per_device' => 100,
         ])->assertRedirect();
@@ -141,7 +143,7 @@ class StudentAppSubscriptionTest extends TestCase
             ]);
 
         // Super Admin approves student for 1 mobile device = ৳100
-        $this->post(route('super-admin.students.subscription', $student->id), [
+        $this->actingAs($superAdmin)->post(route('super-admin.students.subscription', $student->id), [
             'status' => 'active',
             'allowed_devices' => 1,
             'payment_method' => 'bKash',
@@ -185,7 +187,7 @@ class StudentAppSubscriptionTest extends TestCase
             ]);
 
         // Super Admin upgrades student to 2 mobile devices = ৳200
-        $this->post(route('super-admin.students.subscription', $student->id), [
+        $this->actingAs($superAdmin)->post(route('super-admin.students.subscription', $student->id), [
             'status' => 'active',
             'allowed_devices' => 2,
             'payment_method' => 'bKash',
@@ -220,7 +222,7 @@ class StudentAppSubscriptionTest extends TestCase
             ->assertJsonPath('next_total_amount', 300);
 
         // Super Admin subscriptions page renders free panels & live ৳100/mobile pricing
-        $this->get(route('super-admin.subscriptions'))
+        $this->actingAs($superAdmin)->get(route('super-admin.subscriptions'))
             ->assertStatus(200)
             ->assertSee('সম্পূর্ণ ফ্রি')
             ->assertSee('৳ ১০০')
@@ -237,7 +239,6 @@ class StudentAppSubscriptionTest extends TestCase
             ->assertJsonPath('subscription.total_amount', 200);
 
         // Resetting devices as Super Admin clears registered phones so student can bind a new phone
-        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
         $this->actingAs($superAdmin)
             ->post(route('super-admin.students.devices.reset', $student->id))
             ->assertRedirect();

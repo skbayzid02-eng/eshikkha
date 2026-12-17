@@ -37,11 +37,13 @@
                     <i class="fa-solid fa-building-columns"></i>
                 </span>
             </div>
-            <div class="text-3xl font-extrabold text-white font-mono">{{ $totalInstitutions }}</div>
-            <div class="flex items-center gap-2 mt-2 text-xs">
+            <div class="text-3xl font-extrabold text-white font-mono">{{ number_format($totalInstitutions) }}</div>
+            <div class="flex flex-wrap items-center gap-2 mt-2 text-xs">
                 <span class="text-emerald-400 font-semibold">{{ $activeInstitutions }} সক্রিয়</span>
                 <span class="text-slate-600">•</span>
-                <span class="text-amber-400 font-semibold">{{ $pendingInstitutions }} আবেদন অপেক্ষমান</span>
+                <span class="text-amber-400 font-semibold">{{ $pendingInstitutions }} অপেক্ষমান</span>
+                <span class="text-slate-600">•</span>
+                <span class="text-cyan-400">সরকারি {{ $governmentInstitutions }} / বেসরকারি {{ $privateInstitutions }}</span>
             </div>
         </div>
 
@@ -55,7 +57,7 @@
             </div>
             <div class="text-3xl font-extrabold text-white font-mono">{{ number_format($totalStudents) }}</div>
             <div class="flex items-center gap-2 mt-2 text-xs text-slate-400">
-                <span>৬৪ জেলার নিবন্ধিত শিক্ষার্থী</span>
+                <span>{{ $coveredDistricts }}টি জেলার প্রকৃত নিবন্ধিত শিক্ষার্থী • অভিভাবক {{ number_format($totalGuardians) }}</span>
             </div>
         </div>
 
@@ -70,7 +72,7 @@
             <div class="text-3xl font-extrabold text-white font-mono">{{ number_format($totalTeachers) }}</div>
             <div class="flex items-center gap-2 mt-2 text-xs text-emerald-400">
                 <i class="fa-solid fa-circle-check text-[10px]"></i>
-                <span>শিক্ষক অ্যাপ ব্যবহারকারী</span>
+                <span>প্রকৃত নিবন্ধিত শিক্ষক ও স্টাফ</span>
             </div>
         </div>
 

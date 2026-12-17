@@ -41,6 +41,8 @@ use App\Models\TeacherPayroll;
 use App\Models\TeacherSalaryStructure;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\ActivityLogger;
+use App\Services\NationalCommunicationService;
 use App\Services\NotificationService;
 use App\Services\ResultEngineService;
 use Carbon\Carbon;
@@ -750,6 +752,19 @@ class InstitutionController extends Controller
             );
         }
 
+        ActivityLogger::record(
+            'student',
+            'student.added',
+            "'{$institution->name}' প্রতিষ্ঠানে নতুন শিক্ষার্থী '{$student->name}' (রোল: {$student->roll_number}) যুক্ত হয়েছে।",
+            $student,
+            $institution->id,
+            [
+                'admission_number' => $student->admission_number,
+                'roll_number' => $student->roll_number,
+            ],
+            'success'
+        );
+
         return back()->with('success', 'নতুন শিক্ষার্থী সফলভাবে ভর্তি করা হয়েছে!');
     }
 
@@ -793,12 +808,26 @@ class InstitutionController extends Controller
 
         $existingUser = User::where('email', $validated['email'])->where('role', 'teacher')->first();
 
-        Teacher::create(array_merge($validated, [
+        $teacher = Teacher::create(array_merge($validated, [
             'institution_id' => $institution->id,
             'user_id' => $existingUser?->id,
             'employee_id' => $empId,
             'status' => 'active',
         ]));
+
+        ActivityLogger::record(
+            'teacher',
+            'teacher.added',
+            "'{$institution->name}' প্রতিষ্ঠানে নতুন শিক্ষক '{$teacher->name}' ({$teacher->designation}) যুক্ত হয়েছেন।",
+            $teacher,
+            $institution->id,
+            [
+                'employee_id' => $teacher->employee_id,
+                'department' => $teacher->department,
+                'designation' => $teacher->designation,
+            ],
+            'success'
+        );
 
         return back()->with('success', 'নতুন শিক্ষক সফলভাবে যুক্ত করা হয়েছে!');
     }
@@ -4197,6 +4226,9 @@ class InstitutionController extends Controller
     public function notices(): View
     {
         $institution = $this->getActiveInstitution();
+        if (Auth::check()) {
+            NationalCommunicationService::syncAllReadForUser((int) Auth::id());
+        }
         $allInstitutions = Institution::all();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
@@ -4330,7 +4362,7 @@ class InstitutionController extends Controller
                 : " (প্রাপক: {$teacher->name})";
         }
 
-        Notice::create([
+        $notice = Notice::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
             'title' => $validated['title'],
@@ -4344,6 +4376,20 @@ class InstitutionController extends Controller
             'is_pinned' => true,
             'sent_via_sms' => $sendSms,
         ]);
+
+        ActivityLogger::record(
+            'notice',
+            'institution.notice_sent',
+            "{$senderName} প্রতিষ্ঠান '{$institution->name}' থেকে নোটিশ '{$notice->title}' পাঠিয়েছেন।",
+            $notice,
+            $institution->id,
+            [
+                'audience' => $validated['audience'],
+                'send_sms' => $sendSms,
+                'recipient' => $recipientName,
+            ],
+            'info'
+        );
 
         return back()->with('success', 'বিজ্ঞপ্তি সফলভাবে প্রকাশিত হয়েছে'.$smsStatus);
     }

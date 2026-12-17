@@ -1,16 +1,56 @@
 <?php
 
+use App\Http\Controllers\Api\ComplaintApiController;
 use App\Http\Controllers\Api\GuardianApiController;
 use App\Http\Controllers\Api\PushMessagingApiController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\TeacherApiController;
+use App\Models\AppVersion;
+use App\Models\PlatformSetting;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', function () {
+    $setting = PlatformSetting::currentIfReady();
+
     return response()->json([
-        'status' => 'online',
-        'app' => 'eShikkha Smart Education Platform',
+        'status' => ($setting && $setting->maintenance_mode) ? 'maintenance' : 'online',
+        'maintenance_mode' => (bool) ($setting?->maintenance_mode ?? false),
+        'app' => $setting?->platform_name ?? 'eShikkha Smart Education Platform',
         'timestamp' => now()->toIso8601String(),
+    ]);
+})->middleware('throttle:api-public');
+
+Route::get('/app-config/{appKey}', function (string $appKey) {
+    if (! in_array($appKey, AppVersion::APP_KEYS, true)) {
+        return response()->json(['message' => 'Unknown app key.'], 404);
+    }
+
+    AppVersion::ensureDefaults();
+    $app = AppVersion::where('app_key', $appKey)->firstOrFail();
+    $setting = PlatformSetting::current();
+
+    return response()->json([
+        'app_key' => $app->app_key,
+        'app_name' => $app->app_name,
+        'latest_version' => $app->latest_version,
+        'min_supported_version' => $app->min_supported_version,
+        'build_number' => $app->build_number,
+        'force_update' => $app->force_update,
+        'is_active' => $app->is_active,
+        'android_download_url' => $app->android_download_url,
+        'ios_download_url' => $app->ios_download_url,
+        'release_notes' => $app->release_notes,
+        'maintenance_mode' => $setting->maintenance_mode,
+        'maintenance_title' => $setting->maintenance_title,
+        'maintenance_message' => $setting->maintenance_message,
+        'maintenance_ends_at' => $setting->maintenance_ends_at?->toIso8601String(),
+        'support' => [
+            'platform_name' => $setting->platform_name,
+            'platform_name_bn' => $setting->platform_name_bn,
+            'email' => $setting->support_email,
+            'phone' => $setting->support_phone,
+            'helpline_hours' => $setting->helpline_hours,
+        ],
     ]);
 })->middleware('throttle:api-public');
 
@@ -63,6 +103,10 @@ Route::prefix('teacher')->group(function () {
         Route::get('/chat/threads', [PushMessagingApiController::class, 'chatThreads']);
         Route::get('/chat/messages/{peerUserId}', [PushMessagingApiController::class, 'chatMessages']);
         Route::post('/chat/messages', [PushMessagingApiController::class, 'sendChatMessage']);
+
+        // Complaint & Support Center
+        Route::get('/complaints', [ComplaintApiController::class, 'index']);
+        Route::post('/complaints', [ComplaintApiController::class, 'store']);
     });
 });
 
@@ -121,6 +165,10 @@ Route::prefix('student')->group(function () {
         Route::get('/chat/threads', [PushMessagingApiController::class, 'chatThreads']);
         Route::get('/chat/messages/{peerUserId}', [PushMessagingApiController::class, 'chatMessages']);
         Route::post('/chat/messages', [PushMessagingApiController::class, 'sendChatMessage']);
+
+        // Complaint & Support Center
+        Route::get('/complaints', [ComplaintApiController::class, 'index']);
+        Route::post('/complaints', [ComplaintApiController::class, 'store']);
     });
 });
 
@@ -149,5 +197,9 @@ Route::prefix('guardian')->group(function () {
         Route::post('/device-token', [GuardianApiController::class, 'storeDeviceToken']);
         Route::get('/notifications', [GuardianApiController::class, 'notifications']);
         Route::post('/notifications/{id}/read', [GuardianApiController::class, 'markNotificationRead']);
+
+        // Complaint & Support Center
+        Route::get('/complaints', [ComplaintApiController::class, 'index']);
+        Route::post('/complaints', [ComplaintApiController::class, 'store']);
     });
 });

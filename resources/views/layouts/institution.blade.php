@@ -31,6 +31,9 @@
             }
         }
     </script>
+    <style>
+        [x-cloak] { display: none !important; }
+    </style>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 antialiased font-sans">
@@ -114,6 +117,16 @@
                     </span>
                 </a>
 
+                <a href="{{ route('institution.admissions') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.admissions*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-user-plus w-5"></i>
+                    <span>ভর্তি ব্যবস্থাপনা (Admission)</span>
+                </a>
+
+                <a href="{{ route('institution.student-leaves') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.student-leaves*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-file-pen w-5"></i>
+                    <span>শিক্ষার্থী ছুটি (Student Leave)</span>
+                </a>
+
                 <a href="{{ route('institution.teachers') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.teachers*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-chalkboard-user w-5"></i>
                     <span>শিক্ষক ও স্টাফ</span>
@@ -125,6 +138,11 @@
                 <a href="{{ route('institution.payroll') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.payroll*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-money-check-dollar w-5"></i>
                     <span>শিক্ষক পে-রোল (Payroll)</span>
+                </a>
+
+                <a href="{{ route('institution.teacher-leaves') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.teacher-leaves*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-calendar-xmark w-5"></i>
+                    <span>শিক্ষক ও স্টাফ ছুটি (Leave)</span>
                 </a>
 
                 <a href="{{ route('institution.attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.attendance') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
@@ -150,11 +168,6 @@
                 <a href="{{ route('institution.fees-accounts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees-accounts*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-scale-balanced w-5"></i>
                     <span>ফি ও অ্যাকাউন্টস (Accounts)</span>
-                </a>
-
-                <a href="{{ route('institution.exams') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.exams*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
-                    <i class="fa-solid fa-file-lines w-5"></i>
-                    <span>পরীক্ষা ও মার্কশিট</span>
                 </a>
 
                 <a href="{{ route('institution.result-engine') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.result-engine*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
@@ -185,6 +198,41 @@
                 <a href="{{ route('institution.hostel') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.hostel*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bed w-5"></i>
                     <span>আবাসিক ব্যবস্থাপনা</span>
+                </a>
+
+                <a href="{{ route('institution.library') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.library*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-book-bookmark w-5"></i>
+                    <span>গ্রন্থাগার (Library)</span>
+                </a>
+
+                <a href="{{ route('institution.transport') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.transport*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-bus w-5"></i>
+                    <span>পরিবহন (Transport)</span>
+                </a>
+
+                <a href="{{ route('institution.inventory') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.inventory*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-boxes-stacked w-5"></i>
+                    <span>ইনভেন্টরি ও স্টোর (Inventory)</span>
+                </a>
+
+                <a href="{{ route('institution.calendar') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.calendar*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-calendar-days w-5"></i>
+                    <span>শিক্ষাপঞ্জি ও ছুটি (Calendar)</span>
+                </a>
+
+                <a href="{{ route('institution.documents') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.documents*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-folder-closed w-5"></i>
+                    <span>ডকুমেন্ট ভল্ট (Documents)</span>
+                </a>
+
+                <a href="{{ route('institution.reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.reports*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-chart-pie w-5"></i>
+                    <span>উন্নত রিপোর্ট (Reports)</span>
+                </a>
+
+                <a href="{{ route('institution.roles') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.roles*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
+                    <i class="fa-solid fa-user-shield w-5"></i>
+                    <span>রোল ও পারমিশন (RBAC)</span>
                 </a>
 
                 <a href="{{ route('institution.testimonials') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.testimonials*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">

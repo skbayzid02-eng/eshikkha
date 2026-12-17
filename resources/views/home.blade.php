@@ -400,7 +400,7 @@
                 <p class="text-slate-600 text-sm mt-2">আবেদন করার পর সুপার অ্যাডমিন যাচাই করে আপনার ক্যাম্পাসের জন্য প্যানেল প্রস্তুত করে দেবে।</p>
             </div>
 
-            <form action="{{ route('register-institution') }}" method="POST" class="space-y-6">
+            <form action="{{ route('register-institution') }}" method="POST" enctype="multipart/form-data" class="space-y-6">
                 @csrf
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
                     <div>
@@ -456,6 +456,11 @@
                     <div>
                         <label class="block text-xs font-bold text-slate-700 uppercase mb-2">ঠিকানা</label>
                         <input type="text" name="address" placeholder="রোড, থানা, পোস্ট কোড" class="w-full text-sm px-4 py-3 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-none">
+                    </div>
+
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold text-slate-700 uppercase mb-2">প্রতিষ্ঠানের অনুমোদন/নিবন্ধন কাগজপত্র (PDF, JPG, PNG — সর্বোচ্চ 5MB)</label>
+                        <input type="file" name="registration_document" accept=".pdf,.jpg,.jpeg,.png,.webp" class="w-full text-sm px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:border-emerald-500 outline-none">
                     </div>
                 </div>
 

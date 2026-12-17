@@ -20,15 +20,15 @@
             <div class="text-xs font-mono uppercase tracking-widest text-rose-400 font-bold mb-1">HTTP 403 • Forbidden</div>
             <h1 class="text-xl font-extrabold text-white">প্রবেশাধিকার সংরক্ষিত</h1>
             <p class="text-sm text-slate-300 mt-2 leading-relaxed">
-                আপনার এই পেজে প্রবেশ করার অনুমতি নেই।
+                {{ (isset($exception) && trim($exception->getMessage()) !== '') ? $exception->getMessage() : 'আপনার এই পেজে প্রবেশ করার অনুমতি নেই।' }}
             </p>
         </div>
 
         <div class="flex flex-col gap-2.5 pt-2">
-            @if(auth()->check() && in_array(auth()->user()->role, ['institution_admin', 'teacher'], true))
+            @if(auth()->check() && (auth()->user()->isPlatformAdmin() || in_array(auth()->user()->role, ['institution_admin', 'teacher'], true)))
             <a href="{{ route('institution.dashboard') }}" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition">
                 <i class="fa-solid fa-school"></i>
-                <span>নিজ শিক্ষা প্রতিষ্ঠান প্যানেলে ফিরে যান</span>
+                <span>প্রতিষ্ঠান প্যানেলে ফিরে যান</span>
             </a>
             @else
             <a href="{{ route('home') }}" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition">

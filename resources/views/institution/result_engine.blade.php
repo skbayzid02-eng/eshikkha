@@ -202,10 +202,6 @@
                     <span>{{ $isPublished ? 'আনপাবলিশ করুন' : 'ফলাফল প্রকাশ করুন' }}</span>
                 </button>
             @endif
-            <a href="{{ route('institution.exams') }}" class="px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 flex items-center gap-1.5 transition">
-                <i class="fa-solid fa-file-lines text-slate-500 text-xs"></i>
-                <span>পরীক্ষা তালিকা</span>
-            </a>
         </div>
     </div>
 
@@ -238,12 +234,8 @@
         </div>
         <div>
             <h3 class="text-lg font-bold text-slate-900">এই শিক্ষাবর্ষে এখনো কোনো পরীক্ষা যুক্ত করা হয়নি</h3>
-            <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">রেজাল্ট ইঞ্জিন ব্যবহার করার জন্য প্রথমে "পরীক্ষা ও মার্কশিট" পাতা থেকে একটি নতুন পরীক্ষা তৈরি করুন।</p>
+            <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">এই শিক্ষাবর্ষের কোনো পরীক্ষা এখনো সিস্টেমে পাওয়া যায়নি।</p>
         </div>
-        <a href="{{ route('institution.exams') }}" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">
-            <i class="fa-solid fa-plus"></i>
-            <span>নতুন পরীক্ষা তৈরি করতে যান</span>
-        </a>
     </div>
     @else
 

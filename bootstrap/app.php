@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\CheckPlatformMaintenance;
 use App\Http\Middleware\EnforceHttps;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -20,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append([
             EnforceHttps::class,
             SecurityHeaders::class,
+            CheckPlatformMaintenance::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
