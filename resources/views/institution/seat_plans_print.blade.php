@@ -208,16 +208,16 @@
             font-weight: 700;
         }
 
-        /* Slips Mode */
+        /* Slips Mode (Photo Seat Cards) */
         .slips-grid {
             display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 12px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
         }
         .desk-slip {
-            border: 1.5px dashed #64748b;
-            border-radius: 10px;
-            padding: 10px 12px;
+            border: 1.5px dashed #059669;
+            border-radius: 12px;
+            padding: 12px 14px;
             background: #fff;
             break-inside: avoid;
             page-break-inside: avoid;
@@ -226,46 +226,87 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 1px solid #e2e8f0;
+            border-bottom: 1.5px solid #e2e8f0;
             padding-bottom: 6px;
-            margin-bottom: 6px;
+            margin-bottom: 10px;
         }
         .slip-seat {
             background: #059669;
             color: #fff;
-            padding: 2px 8px;
+            padding: 2px 9px;
             border-radius: 6px;
             font-family: monospace;
             font-size: 12px;
             font-weight: 800;
         }
         .slip-room {
-            font-size: 10px;
+            font-size: 10.5px;
             font-weight: 800;
             color: #334155;
         }
+        .slip-body {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .slip-photo {
+            width: 64px;
+            height: 76px;
+            border-radius: 8px;
+            border: 1.5px solid #cbd5e1;
+            overflow: hidden;
+            flex-shrink: 0;
+            background: #f1f5f9;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: 800;
+            color: #059669;
+        }
+        .slip-photo img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .slip-info {
+            flex: 1;
+            min-width: 0;
+        }
         .slip-inst {
-            font-size: 9px;
+            font-size: 9.5px;
             color: #64748b;
             font-weight: 700;
         }
         .slip-exam {
-            font-size: 10px;
+            font-size: 10.5px;
             color: #0f766e;
-            font-weight: 700;
+            font-weight: 800;
             margin-bottom: 4px;
         }
         .slip-name {
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 800;
             color: #0f172a;
+            line-height: 1.25;
         }
         .slip-details {
-            font-size: 10.5px;
+            font-size: 11px;
             color: #334155;
-            margin-top: 3px;
+            margin-top: 5px;
             display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
             justify-content: space-between;
+        }
+        .slip-roll-badge {
+            background: #0f172a;
+            color: #fff;
+            padding: 2px 9px;
+            border-radius: 6px;
+            font-size: 11.5px;
+            font-weight: 800;
         }
 
         @media print {
@@ -298,7 +339,54 @@
         </div>
     </div>
 
-    @if($plans->isEmpty())
+    @if(isset($selectedClass) && $selectedClass)
+        <div class="page-sheet">
+            <div class="inst-header">
+                <div class="inst-name">{{ $institution->name }}</div>
+                <div class="inst-sub">
+                    {{ $institution->district }}, {{ $institution->division }} • EIIN: {{ $institution->eiin ?? 'N/A' }}
+                </div>
+                <div class="exam-banner">
+                    {{ $customExamTitle !== '' ? $customExamTitle : 'পরীক্ষার সিট প্ল্যান' }} — {{ $selectedClass->name }} (মোট {{ $classStudents->count() }} জন শিক্ষার্থী)
+                </div>
+            </div>
+
+            @if($classStudents->isEmpty())
+                <div style="text-align:center; padding: 48px 20px; color: #475569; font-weight: 700;">
+                    এই শ্রেণিকক্ষে কোনো শিক্ষার্থী পাওয়া যায়নি।
+                </div>
+            @else
+                <div class="slips-grid">
+                    @foreach($classStudents as $idx => $stu)
+                    <div class="desk-slip">
+                        <div class="slip-top">
+                            <span class="slip-seat">সিট #{{ str_pad((string) ($idx + 1), 2, '0', STR_PAD_LEFT) }}</span>
+                            <span class="slip-room">{{ $selectedClass->name }}</span>
+                        </div>
+                        <div class="slip-body">
+                            <div class="slip-photo">
+                                @if($stu->user?->avatar)
+                                    <img src="{{ asset('storage/' . $stu->user->avatar) }}" alt="{{ $stu->name }}">
+                                @else
+                                    <span>{{ mb_substr($stu->name, 0, 1) }}</span>
+                                @endif
+                            </div>
+                            <div class="slip-info">
+                                <div class="slip-inst">{{ $institution->name }}</div>
+                                <div class="slip-exam">{{ $customExamTitle !== '' ? $customExamTitle : 'পরীক্ষার সিট প্ল্যান' }}</div>
+                                <div class="slip-name">{{ $stu->name }}</div>
+                                <div class="slip-details">
+                                    <span>শ্রেণি: <strong>{{ $stu->academicClass?->name ?? $selectedClass->name }}</strong> @if($stu->section) ({{ $stu->section->name }}) @endif</span>
+                                    <span class="slip-roll-badge">রোল: {{ $stu->roll_number ?? 'N/A' }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+    @elseif($plans->isEmpty())
         <div style="text-align:center; padding: 64px 20px; color: #475569;">
             <div style="font-size: 18px; font-weight: 800;">প্রিন্ট করার জন্য কোনো সিট প্ল্যান পাওয়া যায়নি।</div>
         </div>
@@ -437,12 +525,23 @@
                         <span class="slip-seat">{{ $alloc->seat_code }}</span>
                         <span class="slip-room">{{ $plan->room_name }}</span>
                     </div>
-                    <div class="slip-inst">{{ $institution->name }}</div>
-                    <div class="slip-exam">{{ $plan->exam_title }}</div>
-                    <div class="slip-name">{{ $alloc->student->name }}</div>
-                    <div class="slip-details">
-                        <span>{{ $alloc->academicClass?->name ?? '' }} @if($alloc->section) ({{ $alloc->section->name }}) @endif</span>
-                        <strong>রোল: {{ $alloc->student->roll_number ?? 'N/A' }}</strong>
+                    <div class="slip-body">
+                        <div class="slip-photo">
+                            @if($alloc->student->user?->avatar)
+                                <img src="{{ asset('storage/' . $alloc->student->user->avatar) }}" alt="{{ $alloc->student->name }}">
+                            @else
+                                <span>{{ mb_substr($alloc->student->name, 0, 1) }}</span>
+                            @endif
+                        </div>
+                        <div class="slip-info">
+                            <div class="slip-inst">{{ $institution->name }}</div>
+                            <div class="slip-exam">{{ $plan->exam_title }}</div>
+                            <div class="slip-name">{{ $alloc->student->name }}</div>
+                            <div class="slip-details">
+                                <span>শ্রেণি: <strong>{{ $alloc->academicClass?->name ?? '' }}</strong> @if($alloc->section) ({{ $alloc->section->name }}) @endif</span>
+                                <span class="slip-roll-badge">রোল: {{ $alloc->student->roll_number ?? 'N/A' }}</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 @endif

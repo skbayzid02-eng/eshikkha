@@ -5200,13 +5200,28 @@ class InstitutionController extends Controller
             ? $request->input('mode')
             : 'chart';
 
+        $classId = $request->input('class_id');
+        $selectedClass = null;
+        $classStudents = collect();
+
+        if ($classId) {
+            $selectedClass = $institution->academicClasses()->findOrFail((int) $classId);
+            $classStudents = $this->buildSeatPlanStudentQuery($institution, $activeYear)
+                ->with(['user', 'academicClass', 'section'])
+                ->where('students.academic_class_id', $selectedClass->id)
+                ->orderBy('students.roll_number')
+                ->orderBy('students.id')
+                ->get();
+            $mode = 'slips';
+        }
+
         $planId = $request->input('plan_id');
         $query = $institution->seatPlans()
             ->with([
                 'exam',
                 'examRoom',
                 'invigilator',
-                'allocations.student',
+                'allocations.student.user',
                 'allocations.academicClass',
                 'allocations.section',
             ]);
@@ -5216,9 +5231,18 @@ class InstitutionController extends Controller
             $query->where('id', (int) $planId);
         }
 
-        $plans = $query->orderBy('room_name')->get();
+        $plans = $classId ? collect() : $query->orderBy('room_name')->get();
+        $customExamTitle = trim((string) $request->input('exam_title', ''));
 
-        return view('institution.seat_plans_print', compact('institution', 'activeYear', 'plans', 'mode'));
+        return view('institution.seat_plans_print', compact(
+            'institution',
+            'activeYear',
+            'plans',
+            'mode',
+            'selectedClass',
+            'classStudents',
+            'customExamTitle'
+        ));
     }
 
     private function buildSeatPlanStudentQuery(Institution $institution, ?AcademicYear $activeYear): object

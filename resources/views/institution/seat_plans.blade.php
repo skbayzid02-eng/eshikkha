@@ -166,6 +166,33 @@
             </div>
         </div>
 
+        <!-- Quick Class-wise Photo Seat Plan Print Bar -->
+        <form method="GET" action="{{ route('institution.seat-plans.print') }}" target="_blank" class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <input type="hidden" name="mode" value="slips">
+            <div class="flex items-center gap-2.5 text-emerald-950">
+                <span class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-id-card-clip"></i>
+                </span>
+                <div>
+                    <div class="font-extrabold">শ্রেণিকক্ষের সকল শিক্ষার্থীর ছবিসহ সিট প্ল্যান প্রিন্ট</div>
+                    <div class="text-[11px] text-emerald-800/80">যেকোনো শ্রেণি বাছাই করলে ওই শ্রেণির যতজন শিক্ষার্থী আছে সবার নাম, রোল, শ্রেণি ও ছবিসহ সিট প্ল্যান প্রিন্ট হবে</div>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <select name="class_id" required class="rounded-xl border border-emerald-300 bg-white px-3 py-2 font-bold text-slate-800">
+                    <option value="">শ্রেণি নির্বাচন করুন</option>
+                    @foreach($classes as $cls)
+                        <option value="{{ $cls->id }}">{{ $cls->name }}</option>
+                    @endforeach
+                </select>
+                <input type="text" name="exam_title" placeholder="পরীক্ষার নাম (ঐচ্ছিক)" class="rounded-xl border border-emerald-300 bg-white px-3 py-2 w-44">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs flex items-center gap-1.5 cursor-pointer">
+                    <i class="fa-solid fa-print"></i>
+                    <span>ছবিসহ সিট প্ল্যান প্রিন্ট</span>
+                </button>
+            </div>
+        </form>
+
         <!-- Quick Stats -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
             <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between">

@@ -180,7 +180,7 @@
     <div class="sheet">
         <div class="inst-header">
             <div class="inst-name">{{ $institution->name }}</div>
-            <div class="inst-sub">EIIN: {{ $institution->eiin ?? 'N/A' }} &bull; {{ $institution->address ?? $institution->district }}</div>
+            <div class="inst-sub">{{ $institution->address ?? $institution->district }}@if($institution->email) &bull; {{ $institution->email }}@endif</div>
             <div class="doc-pill">ট্যাবুলেশন শিট (Tabulation Sheet)</div>
         </div>
 
@@ -252,7 +252,7 @@
     <div class="sheet">
         <div class="inst-header">
             <div class="inst-name">{{ $institution->name }}</div>
-            <div class="inst-sub">EIIN: {{ $institution->eiin ?? 'N/A' }} &bull; {{ $institution->address ?? $institution->district }}</div>
+            <div class="inst-sub">{{ $institution->address ?? $institution->district }}@if($institution->email) &bull; {{ $institution->email }}@endif</div>
             <div class="doc-pill">চূড়ান্ত মেধাতালিকা (Merit List)</div>
         </div>
 
@@ -318,7 +318,7 @@
     <div class="sheet {{ $index + 1 < count($report['rows']) ? 'page-break' : '' }}">
         <div class="inst-header">
             <div class="inst-name">{{ $institution->name }}</div>
-            <div class="inst-sub">EIIN: {{ $institution->eiin ?? 'N/A' }} &bull; {{ $institution->address ?? $institution->district }}</div>
+            <div class="inst-sub">{{ $institution->address ?? $institution->district }}@if($institution->email) &bull; {{ $institution->email }}@endif</div>
             <div class="doc-pill">একাডেমিক ট্রান্সক্রিপ্ট / মার্কশিট</div>
             <div style="margin-top:6px; font-weight:700; color:#334155;">{{ $exam->title }} ({{ $exam->session_year ?? date('Y') }})</div>
         </div>
@@ -334,7 +334,6 @@
             </div>
             <div style="text-align:right;">
                 <div><strong>শ্রেণি মেধাক্রম:</strong> #{{ $row['class_merit_rank'] }}</div>
-                <div><strong>শাখা মেধাক্রম:</strong> #{{ $row['section_merit_rank'] }}</div>
             </div>
         </div>
 

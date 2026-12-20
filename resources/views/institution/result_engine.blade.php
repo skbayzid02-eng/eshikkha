@@ -43,6 +43,7 @@
     bulkSubjectName: @js($selectedSubjectName),
     bulkTotalMarks: 100,
     bulkRows: [],
+    importReport: null,
 
     init() {
         this.syncBulkSubjectDefaults();
@@ -95,6 +96,116 @@
             const total = Math.min(parseFloat(this.bulkTotalMarks) || 100, Math.max(0, t + p + i));
             row.obtained_marks = Math.round(total * 100) / 100;
         }
+    },
+
+    csvCell(value) {
+        const text = String(value ?? '');
+        return /[,;\t\n\r\x22]/.test(text) ? '\x22' + text.replace(/\x22/g, '\x22\x22') + '\x22' : text;
+    },
+
+    downloadMarksTemplate() {
+        const header = ['student_id', 'রোল', 'নাম', 'শাখা', 'তত্ত্বীয় (CQ)', 'ব্যবহারিক', 'অভ্যন্তরীণ/MCQ', 'মোট প্রাপ্ত নম্বর'];
+        const lines = [header.map(h => this.csvCell(h)).join(',')];
+        this.bulkRows.forEach(row => {
+            lines.push([
+                row.student_id, row.roll_number, row.name, row.section_name,
+                row.theory_marks, row.practical_marks, row.internal_marks, row.obtained_marks,
+            ].map(v => this.csvCell(v)).join(','));
+        });
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        const safeName = (this.bulkSubjectName || 'marks').replace(/[\\/:*?<>|\x22]/g, '_');
+        link.href = URL.createObjectURL(blob);
+        link.download = safeName + ' - নম্বর টেমপ্লেট.csv';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(link.href);
+    },
+
+    parseCsv(text) {
+        const firstLine = text.split(/\r?\n/)[0] || '';
+        const counts = { '\t': firstLine.split('\t').length, ';': firstLine.split(';').length, ',': firstLine.split(',').length };
+        const delimiter = Object.keys(counts).reduce((a, b) => counts[b] > counts[a] ? b : a, ',');
+        const rows = [];
+        let row = [];
+        let cell = '';
+        let inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (inQuotes) {
+                if (ch === '\x22' && text[i + 1] === '\x22') { cell += ch; i++; }
+                else if (ch === '\x22') { inQuotes = false; }
+                else { cell += ch; }
+            } else if (ch === '\x22') {
+                inQuotes = true;
+            } else if (ch === delimiter) {
+                row.push(cell); cell = '';
+            } else if (ch === '\n' || ch === '\r') {
+                if (ch === '\r' && text[i + 1] === '\n') { i++; }
+                row.push(cell); rows.push(row); row = []; cell = '';
+            } else {
+                cell += ch;
+            }
+        }
+        if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+        return rows;
+    },
+
+    normalizeMark(value) {
+        const text = String(value ?? '').trim().replace(/[০-৯]/g, d => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+        if (text === '') { return ''; }
+        const num = Number(text);
+        return Number.isFinite(num) ? num : null;
+    },
+
+    importMarksFile(event) {
+        const file = event.target.files[0];
+        if (!file) { return; }
+        const reader = new FileReader();
+        reader.onload = e => {
+            this.applyImportedMarks(String(e.target.result || ''), file.name);
+            event.target.value = '';
+        };
+        reader.readAsText(file, 'UTF-8');
+    },
+
+    applyImportedMarks(text, fileName) {
+        const rows = this.parseCsv(text.replace(/^\uFEFF/, ''));
+        const report = { fileName, matched: 0, unmatched: [], invalid: [], error: '' };
+        if (rows.length < 2) {
+            report.error = 'ফাইলে কোনো শিক্ষার্থীর সারি পাওয়া যায়নি।';
+            this.importReport = report;
+            return;
+        }
+        const byId = {};
+        const byRoll = {};
+        this.bulkRows.forEach(r => {
+            byId[String(r.student_id)] = r;
+            byRoll[String(r.roll_number)] = r;
+        });
+        const total = parseFloat(this.bulkTotalMarks) || 100;
+        rows.slice(1).forEach((cells, index) => {
+            const lineNo = index + 2;
+            if (cells.every(c => String(c).trim() === '')) { return; }
+            const id = String(this.normalizeMark(cells[0]) ?? '');
+            const roll = String(this.normalizeMark(cells[1]) ?? '');
+            const target = byId[id] || byRoll[roll];
+            if (!target) { report.unmatched.push(lineNo); return; }
+            const [theory, practical, internal, obtained] = [4, 5, 6, 7].map(k => this.normalizeMark(cells[k]));
+            const values = [theory, practical, internal, obtained];
+            if (values.every(v => v === '')) { return; }
+            if (values.some(v => v === null || (v !== '' && (v < 0 || v > total)))) { report.invalid.push(lineNo); return; }
+            const componentSum = [theory, practical, internal].reduce((sum, v) => sum + (v === '' ? 0 : v), 0);
+            if (componentSum > total) { report.invalid.push(lineNo); return; }
+            target.theory_marks = theory;
+            target.practical_marks = practical;
+            target.internal_marks = internal;
+            target.obtained_marks = obtained;
+            this.recalcRowTotal(target);
+            report.matched++;
+        });
+        this.importReport = report;
     },
 
     previewGrade(obtained) {
@@ -719,6 +830,39 @@
                                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500">
                     </div>
                 </div>
+
+                @if($classStudents->isNotEmpty())
+                <div class="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div class="text-[11px] text-indigo-900">
+                        <div class="font-bold flex items-center gap-1.5"><i class="fa-solid fa-file-excel text-emerald-600"></i> Excel থেকে নম্বর আপলোড</div>
+                        <div class="text-indigo-800/80">১) টেমপ্লেট ডাউনলোড করুন → ২) Excel-এ নম্বর বসিয়ে <strong>CSV UTF-8</strong> হিসেবে সেভ করুন → ৩) আপলোড করুন → ৪) টেবিল যাচাই করে নিচের সেভ বাটনে চাপুন।</div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <button type="button" @click="downloadMarksTemplate()"
+                                class="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-indigo-700 hover:bg-indigo-100 font-bold text-xs flex items-center gap-1.5 transition">
+                            <i class="fa-solid fa-download"></i> টেমপ্লেট ডাউনলোড
+                        </button>
+                        <label class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition">
+                            <i class="fa-solid fa-upload"></i> ফাইল আপলোড (CSV)
+                            <input type="file" accept=".csv,.txt,text/csv" class="hidden" @change="importMarksFile($event)">
+                        </label>
+                    </div>
+                </div>
+
+                <template x-if="importReport">
+                    <div class="rounded-xl border p-3 text-[11px] space-y-1"
+                         :class="importReport.error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="font-bold" x-text="importReport.error ? importReport.error : (importReport.matched + ' জন শিক্ষার্থীর নম্বর টেবিলে বসানো হয়েছে (' + importReport.fileName + ')। যাচাই করে নিচের সেভ বাটনে চাপুন — সেভ না করা পর্যন্ত কিছু সংরক্ষিত হয়নি।')"></div>
+                            <button type="button" @click="importReport = null" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div x-show="importReport.unmatched.length" class="text-amber-700"
+                             x-text="'শিক্ষার্থী মেলেনি (ফাইলের সারি নং): ' + importReport.unmatched.join(', ')"></div>
+                        <div x-show="importReport.invalid.length" class="text-rose-700"
+                             x-text="'ভুল বা পূর্ণমানের বেশি নম্বর, বাদ দেওয়া হয়েছে (সারি নং): ' + importReport.invalid.join(', ')"></div>
+                    </div>
+                </template>
+                @endif
             </div>
 
             @if($classStudents->isEmpty())
