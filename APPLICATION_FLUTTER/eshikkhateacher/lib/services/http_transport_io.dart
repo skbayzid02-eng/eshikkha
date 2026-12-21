@@ -5,6 +5,42 @@ import 'dart:io';
 import 'http_transport_types.dart';
 
 final Map<String, String> _memoryStorage = {};
+bool _diskLoaded = false;
+
+File _storageFile() {
+  final dir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}eshikkha_teacher_offline');
+  if (!dir.existsSync()) {
+    dir.createSync(recursive: true);
+  }
+  return File('${dir.path}${Platform.pathSeparator}store.json');
+}
+
+void _ensureLoaded() {
+  if (_diskLoaded) return;
+  _diskLoaded = true;
+  try {
+    final file = _storageFile();
+    if (file.existsSync()) {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (k is String && v is String) {
+            _memoryStorage[k] = v;
+          }
+        });
+      }
+    }
+  } catch (_) {}
+}
+
+void _persistDisk() {
+  try {
+    final file = _storageFile();
+    final tmp = File('${file.path}.tmp');
+    tmp.writeAsStringSync(jsonEncode(_memoryStorage), flush: true);
+    tmp.renameSync(file.path);
+  } catch (_) {}
+}
 
 Future<HttpResponseData> sendHttpRequest({
   required String method,
@@ -40,12 +76,19 @@ String defaultServerOrigin() {
   return 'http://eshikkha.test';
 }
 
-String? readLocalValue(String key) => _memoryStorage[key];
+String? readLocalValue(String key) {
+  _ensureLoaded();
+  return _memoryStorage[key];
+}
 
 void writeLocalValue(String key, String value) {
+  _ensureLoaded();
   _memoryStorage[key] = value;
+  _persistDisk();
 }
 
 void removeLocalValue(String key) {
+  _ensureLoaded();
   _memoryStorage.remove(key);
+  _persistDisk();
 }

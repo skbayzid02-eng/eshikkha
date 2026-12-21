@@ -4,6 +4,7 @@ import '../models/academic_model.dart';
 import '../models/attendance_model.dart';
 import '../models/child_model.dart';
 import '../models/textbook_model.dart';
+import 'student_offline_sync_manager.dart';
 
 class ApiService {
   static const String guardianBaseUrl = 'http://localhost:8000/api/guardian';
@@ -250,9 +251,10 @@ class ApiService {
   // STUDENT API METHODS (11 Core Features)
   // ==========================================
 
-  /// Get Complete Student Portal Data (all 11 items bundled)
+  /// Get Complete Student Portal Data (all 11 items bundled) — Offline-First with local persistence
   static Future<Map<String, dynamic>> getStudentPortalData({int? studentId}) async {
     final sid = studentId ?? currentStudentId;
+    final cacheKey = 'portal_data_$sid';
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
       final request = await client.getUrl(Uri.parse('$studentBaseUrl/portal-data?student_id=$sid'));
@@ -263,17 +265,26 @@ class ApiService {
       if (response.statusCode == 200) {
         final body = await response.transform(utf8.decoder).join();
         final data = jsonDecode(body);
-        if (data['success'] == true) {
+        if (data is Map<String, dynamic> && data['success'] == true) {
+          StudentOfflineSyncManager.markOnline();
+          StudentOfflineSyncManager.cacheJson(cacheKey, data);
           return data;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      StudentOfflineSyncManager.markOffline();
+    }
+
+    final cached = StudentOfflineSyncManager.readCachedJson(cacheKey);
+    if (cached != null) {
+      return cached;
+    }
 
     // Resilient Local Mock Bundle matching user's image & scenario
     return _buildLocalStudentPortalData();
   }
 
-  /// Submit homework
+  /// Submit homework — queues locally when offline and auto-syncs with idempotency when online
   static Future<bool> submitHomework(int homeworkId) async {
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
@@ -282,9 +293,17 @@ class ApiService {
         request.headers.set('Authorization', 'Bearer $currentAuthToken');
       }
       final response = await request.close();
-      return response.statusCode == 200;
+      if (response.statusCode == 200) {
+        StudentOfflineSyncManager.markOnline();
+        return true;
+      }
+      return false;
     } catch (_) {
-      return true; // Mock success
+      StudentOfflineSyncManager.enqueueMutation(
+        entityType: 'homework_submission',
+        payload: {'homework_id': homeworkId, 'student_id': currentStudentId},
+      );
+      return true;
     }
   }
 
@@ -298,8 +317,13 @@ class ApiService {
         request.headers.set('Authorization', 'Bearer $currentAuthToken');
       }
       final response = await request.close();
-      return response.statusCode == 200;
+      if (response.statusCode == 200) {
+        StudentOfflineSyncManager.markOnline();
+        return true;
+      }
+      return false;
     } catch (_) {
+      StudentOfflineSyncManager.markOffline();
       return true;
     }
   }
@@ -351,8 +375,23 @@ class ApiService {
         'reason': reason ?? '',
       })));
       final response = await request.close();
-      return response.statusCode == 200;
+      if (response.statusCode == 200) {
+        StudentOfflineSyncManager.markOnline();
+        return true;
+      }
+      return false;
     } catch (_) {
+      StudentOfflineSyncManager.enqueueMutation(
+        entityType: 'student_leave',
+        payload: {
+          'student_id': sid,
+          'leave_type': leaveType,
+          'title': title,
+          'start_date': startDate,
+          'end_date': endDate,
+          'reason': reason ?? '',
+        },
+      );
       return true;
     }
   }

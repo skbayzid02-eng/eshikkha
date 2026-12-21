@@ -1,6 +1,6 @@
 @extends('layouts.institution')
 
-@section('page_title', 'ক্যাম্পাস অ্যাডমিন ড্যাশবোর্ড')
+@section('page_title', __('institution.dashboard.page_title'))
 
 @section('content')
 <div class="space-y-6">
@@ -10,24 +10,24 @@
             <div>
                 <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur text-xs font-semibold mb-3 border border-white/20">
                     <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    <span>সক্রিয় ই-শিক্ষা স্মার্ট ক্যাম্পাস</span>
+                    <span>{{ __('institution.dashboard.active_smart_campus') }}</span>
                 </div>
                 <h1 class="text-2xl sm:text-3xl font-extrabold">{{ $institution->name }}</h1>
                 <p class="text-emerald-100/80 text-xs sm:text-sm mt-1 max-w-2xl">
-                    কোড: <span class="font-mono font-bold">{{ $institution->code }}</span> • 
-                    EIIN: <span class="font-mono font-bold">{{ $institution->eiin ?? 'N/A' }}</span> • 
-                    ক্যাম্পাস লোকেশন: {{ $institution->district }}, {{ $institution->division }} বিভাগ
+                    {{ __('institution.dashboard.code') }}: <span class="font-mono font-bold">{{ $institution->code }}</span> •
+                    {{ __('institution.eiin_label') }}: <span class="font-mono font-bold">{{ $institution->eiin ?? __('institution.not_available') }}</span> •
+                    {{ __('institution.dashboard.campus_location') }}: {{ $institution->district }}, {{ $institution->division }} {{ __('institution.dashboard.division') }}
                 </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
                 <a href="{{ route('institution.academic-years') }}" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs backdrop-blur border border-white/20 transition flex items-center gap-2">
                     <i class="fa-solid fa-calendar-days"></i>
-                    <span>শিক্ষাবর্ষ ব্যবস্থাপনা</span>
+                    <span>{{ __('institution.dashboard.manage_academic_years') }}</span>
                 </a>
                 <a href="{{ route('institution.result-engine') }}" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
                     <i class="fa-solid fa-chart-simple"></i>
-                    <span>রেজাল্ট ইঞ্জিন</span>
+                    <span>{{ __('institution.dashboard.result_engine') }}</span>
                 </a>
             </div>
         </div>
@@ -44,18 +44,18 @@
                 </div>
                 <div>
                     <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-xs font-semibold text-slate-500">চলতি ড্যাশবোর্ড শিক্ষাবর্ষ:</span>
+                        <span class="text-xs font-semibold text-slate-500">{{ __('institution.dashboard.current_dashboard_year') }}:</span>
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-black font-mono bg-indigo-100 text-indigo-800">
-                            {{ $activeYear?->name ?? '২০২৬' }}
+                            {{ $activeYear?->name ?? (app()->getLocale() === 'en' ? '2026' : '২০২৬') }}
                         </span>
                         @if($activeYear?->is_current)
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                            অ্যাক্টিভ শিক্ষাবর্ষ
+                            {{ __('institution.dashboard.active_academic_year') }}
                         </span>
                         @endif
                     </div>
                     <p class="text-xs text-slate-500 mt-0.5">
-                        যেকোনো শিক্ষাবর্ষের বাটনে ক্লিক করলে শুধুমাত্র ওই বছরের শিক্ষার্থী, হাজিরা, ফি ও মার্কশিট ফিল্টার হবে।
+                        {{ __('institution.dashboard.year_filter_hint') }}
                     </p>
                 </div>
             </div>
@@ -67,7 +67,7 @@
                 <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
                    class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs {{ ($activeYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-indigo-500/20' : 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}">
                     <i class="fa-solid fa-calendar-days text-[11px]"></i>
-                    <span>শিক্ষাবর্ষ {{ $ay->name }}</span>
+                    <span>{{ __('institution.dashboard.academic_year_prefix') }} {{ $ay->name }}</span>
                     @if($activeYear?->id === $ay->id)
                     <i class="fa-solid fa-check text-xs ml-0.5"></i>
                     @endif
@@ -86,10 +86,10 @@
                 </div>
                 <div>
                     <div class="font-bold text-amber-900">
-                        শিক্ষাবর্ষ {{ $activeYear?->name ?? 'নতুন' }}-এ এখনো কোনো শিক্ষার্থী বা কার্যক্রম শুরু হয়নি!
+                        {{ __('institution.dashboard.empty_year_title', ['year' => $activeYear?->name ?? __('institution.dashboard.new')]) }}
                     </div>
                     <div class="text-amber-700 mt-0.5">
-                        পূর্ববর্তী শিক্ষাবর্ষের সকল ডেটাবেস রেকর্ড অক্ষুণ্ণ রয়েছে। নতুন বছরের ডেটা যুক্ত করতে নিচের অপশন ব্যবহার করুন:
+                        {{ __('institution.dashboard.empty_year_subtitle') }}
                     </div>
                 </div>
             </div>
@@ -97,11 +97,11 @@
             <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <a href="{{ route('institution.academic-years') }}" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1">
                     <i class="fa-solid fa-user-plus text-[10px]"></i>
-                    <span>শিক্ষার্থী এনরোলমেন্ট</span>
+                    <span>{{ __('institution.dashboard.student_enrollment') }}</span>
                 </a>
                 <a href="{{ route('institution.result-engine') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1">
                     <i class="fa-solid fa-calculator text-[10px]"></i>
-                    <span>রেজাল্ট ইঞ্জিন</span>
+                    <span>{{ __('institution.dashboard.result_engine') }}</span>
                 </a>
             </div>
         </div>
@@ -113,7 +113,7 @@
         <!-- Metric 1: Total Students -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">মোট শিক্ষার্থী</span>
+                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">{{ __('institution.dashboard.total_students') }}</span>
                 <span class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg">
                     <i class="fa-solid fa-user-graduate"></i>
                 </span>
@@ -121,52 +121,52 @@
             <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $totalStudents }}</div>
             <div class="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
                 <i class="fa-solid fa-layer-group text-slate-400"></i>
-                <span>{{ $totalClasses }} টি সক্রিয় শ্রেণি</span>
+                <span>{{ __('institution.dashboard.active_classes_count', ['count' => $totalClasses]) }}</span>
             </div>
         </div>
 
         <!-- Metric 2: Today's Attendance -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">আজকের উপস্থিতি হার</span>
+                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">{{ __('institution.dashboard.today_attendance_rate') }}</span>
                 <span class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg">
                     <i class="fa-solid fa-clock"></i>
                 </span>
             </div>
             <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $attendanceRate }}%</div>
             <div class="text-xs mt-2 flex items-center gap-2">
-                <span class="text-emerald-600 font-semibold">{{ $presentToday }} উপস্থিত</span>
+                <span class="text-emerald-600 font-semibold">{{ $presentToday }} {{ __('institution.dashboard.present') }}</span>
                 <span class="text-slate-300">•</span>
-                <span class="text-rose-600 font-semibold">{{ $absentToday }} অনুপস্থিত</span>
+                <span class="text-rose-600 font-semibold">{{ $absentToday }} {{ __('institution.dashboard.absent') }}</span>
             </div>
         </div>
 
         <!-- Metric 3: Fees Collected -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">আদায়কৃত ফি</span>
+                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">{{ __('institution.dashboard.collected_fees') }}</span>
                 <span class="w-10 h-10 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center text-lg">
                     <i class="fa-solid fa-bangladeshi-taka-sign"></i>
                 </span>
             </div>
             <div class="text-3xl font-extrabold text-slate-900 font-mono">৳ {{ number_format($totalFeeCollected) }}</div>
             <div class="text-xs text-slate-500 mt-2">
-                <span>bKash ও ব্যাংক কালেকশন</span>
+                <span>{{ __('institution.dashboard.fee_collection_sources') }}</span>
             </div>
         </div>
 
         <!-- Metric 4: Faculty & Staff -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">শিক্ষক ও স্টাফ</span>
+                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">{{ __('institution.dashboard.teachers_and_staff') }}</span>
                 <span class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg">
                     <i class="fa-solid fa-chalkboard-user"></i>
                 </span>
             </div>
-            <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $totalTeachers }} জন</div>
+            <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $totalTeachers }}@if(__('institution.dashboard.person_unit') !== '') {{ __('institution.dashboard.person_unit') }}@endif</div>
             <div class="text-xs text-emerald-600 font-semibold mt-2 flex items-center gap-1">
                 <i class="fa-solid fa-mobile-screen"></i>
-                <span>শিক্ষক অ্যাপ অ্যাক্টিভ</span>
+                <span>{{ __('institution.dashboard.teacher_app_active') }}</span>
             </div>
         </div>
     </div>
@@ -177,46 +177,46 @@
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs lg:col-span-1">
             <h3 class="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
                 <i class="fa-solid fa-bolt text-emerald-600"></i>
-                <span>দ্রুত সেবা (Quick Actions)</span>
+                <span>{{ __('institution.dashboard.quick_actions') }}</span>
             </h3>
 
             <div class="grid grid-cols-2 gap-3 text-xs">
                 <a href="{{ route('institution.attendance') }}" class="p-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-clipboard-check text-xl mb-1.5"></i>
-                    <span class="font-bold">হাজিরা গ্রহণ</span>
+                    <span class="font-bold">{{ __('institution.dashboard.take_attendance') }}</span>
                 </a>
 
                 <a href="{{ route('institution.students') }}" class="p-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-user-plus text-xl mb-1.5"></i>
-                    <span class="font-bold">ভর্তি কার্যক্রম</span>
+                    <span class="font-bold">{{ __('institution.dashboard.admission_process') }}</span>
                 </a>
 
                 <a href="{{ route('institution.fees') }}" class="p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-receipt text-xl mb-1.5"></i>
-                    <span class="font-bold">ফি রসিদ ও ইনভয়েস</span>
+                    <span class="font-bold">{{ __('institution.dashboard.fee_receipt_invoice') }}</span>
                 </a>
 
                 <a href="{{ route('institution.notices') }}" class="p-3.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-comment-sms text-xl mb-1.5"></i>
-                    <span class="font-bold">SMS অ্যালার্ট</span>
+                    <span class="font-bold">{{ __('institution.dashboard.sms_alert') }}</span>
                 </a>
 
                 <a href="{{ route('institution.homework-diary') }}" class="p-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-book-open-reader text-xl mb-1.5"></i>
-                    <span class="font-bold">হোমওয়ার্ক ও ডায়েরি</span>
+                    <span class="font-bold">{{ __('institution.dashboard.homework_diary') }}</span>
                 </a>
 
                 <a href="{{ route('institution.routines') }}" class="p-3.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-calendar-days text-xl mb-1.5"></i>
-                    <span class="font-bold">ক্লাস রুটিন</span>
+                    <span class="font-bold">{{ __('institution.dashboard.class_routine') }}</span>
                 </a>
             </div>
 
             <!-- Campus Support Info -->
             <div class="mt-6 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                <div class="font-semibold text-slate-900 mb-1">ই-শিক্ষা সাপোর্ট হেল্পডেস্ক</div>
-                <div>ই-শিক্ষা সাপোর্ট হটলাইন: ০৯৬৩৮-৭৭৭০০০</div>
-                <div class="text-[11px] text-emerald-600 font-semibold mt-1">প্রতিষ্ঠান অ্যাডমিন প্যানেল ও শিক্ষক অ্যাপ সম্পূর্ণ ফ্রি (৳০)</div>
+                <div class="font-semibold text-slate-900 mb-1">{{ __('institution.dashboard.helpdesk_title') }}</div>
+                <div>{{ __('institution.dashboard.helpdesk_hotline') }}</div>
+                <div class="text-[11px] text-emerald-600 font-semibold mt-1">{{ __('institution.dashboard.helpdesk_free_note') }}</div>
             </div>
         </div>
 
@@ -225,9 +225,9 @@
             <div class="flex items-center justify-between mb-4">
                 <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
                     <i class="fa-solid fa-users text-emerald-600"></i>
-                    <span>ভর্তি হওয়া সর্বশেষ শিক্ষার্থী</span>
+                    <span>{{ __('institution.dashboard.recent_students') }}</span>
                 </h3>
-                <a href="{{ route('institution.students') }}" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700">সকল শিক্ষার্থী <i class="fa-solid fa-arrow-right text-[10px]"></i></a>
+                <a href="{{ route('institution.students') }}" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700">{{ __('institution.dashboard.all_students') }} <i class="fa-solid fa-arrow-right text-[10px]"></i></a>
             </div>
 
             <div class="divide-y divide-slate-100">
@@ -246,16 +246,16 @@
                     </div>
                     <div class="text-right">
                         <div class="font-mono text-slate-600">{{ $student->admission_number }}</div>
-                        <div class="text-[11px] text-slate-400">অভিভাবক: {{ $student->guardian_phone }}</div>
+                        <div class="text-[11px] text-slate-400">{{ __('institution.dashboard.guardian') }}: {{ $student->guardian_phone }}</div>
                     </div>
                 </div>
                 @empty
                 <div class="text-center py-8 text-xs text-slate-400 space-y-2">
-                    <div>শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
+                    <div>{{ __('institution.dashboard.no_students_in_year', ['year' => $activeYear?->name ?? '']) }}</div>
                     <div>
                         <a href="{{ route('institution.academic-years') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100 transition border border-emerald-200">
                             <i class="fa-solid fa-user-plus text-[10px]"></i>
-                            <span>শিক্ষার্থী এনরোল করুন</span>
+                            <span>{{ __('institution.dashboard.enroll_students') }}</span>
                         </a>
                     </div>
                 </div>

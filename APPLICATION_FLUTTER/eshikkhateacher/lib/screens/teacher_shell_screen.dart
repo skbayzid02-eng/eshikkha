@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import '../models/academic_models.dart';
 import '../models/activity_models.dart';
 import '../models/ai_insight_model.dart';
+import '../services/offline_sync_manager.dart';
 import '../services/teacher_api_service.dart';
+import '../widgets/offline_sync_banner.dart';
 import 'notification_messaging_screen.dart';
 import 'teacher_academic_tab.dart';
 import 'teacher_attendance_tab.dart';
@@ -37,6 +39,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
   @override
   void initState() {
     super.initState();
+    OfflineSyncManager.init();
     _loadDashboard();
     _initRealtimePush();
   }
@@ -44,6 +47,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
   @override
   void dispose() {
     _pushPollTimer?.cancel();
+    OfflineSyncManager.stopAutoSync();
     super.dispose();
   }
 
@@ -204,35 +208,42 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
         (_dashboard?.stats.unreadMessagesCount ?? 0) + (_dashboard?.stats.pendingLeavesCount ?? 0);
 
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
+      body: Column(
         children: [
-          TeacherDashboardTab(
-            dashboard: _dashboard,
-            aiInsights: _aiInsights,
-            unreadPushCount: _unreadPushCount + _unreadChatCount,
-            onOpenNotifications: () => _openNotificationHub(initialTab: 0),
-            onOpenChat: () => _openNotificationHub(initialTab: 1),
-            isLoading: _loadingDashboard,
-            errorMessage: _dashboardError,
-            onRefresh: _loadDashboard,
-            onNavigateTab: _switchTab,
-            onLogout: _handleLogout,
-          ),
-          TeacherStudentsTab(
-            classes: classes,
-          ),
-          TeacherAttendanceTab(
-            classes: classes,
-            onAttendanceSaved: _loadDashboard,
-          ),
-          TeacherAcademicTab(
-            classes: classes,
-            onDataChanged: _loadDashboard,
-          ),
-          TeacherMoreTab(
-            onLogout: _handleLogout,
-            onDataChanged: _loadDashboard,
+          const OfflineSyncBanner(),
+          Expanded(
+            child: IndexedStack(
+              index: _currentIndex,
+              children: [
+                TeacherDashboardTab(
+                  dashboard: _dashboard,
+                  aiInsights: _aiInsights,
+                  unreadPushCount: _unreadPushCount + _unreadChatCount,
+                  onOpenNotifications: () => _openNotificationHub(initialTab: 0),
+                  onOpenChat: () => _openNotificationHub(initialTab: 1),
+                  isLoading: _loadingDashboard,
+                  errorMessage: _dashboardError,
+                  onRefresh: _loadDashboard,
+                  onNavigateTab: _switchTab,
+                  onLogout: _handleLogout,
+                ),
+                TeacherStudentsTab(
+                  classes: classes,
+                ),
+                TeacherAttendanceTab(
+                  classes: classes,
+                  onAttendanceSaved: _loadDashboard,
+                ),
+                TeacherAcademicTab(
+                  classes: classes,
+                  onDataChanged: _loadDashboard,
+                ),
+                TeacherMoreTab(
+                  onLogout: _handleLogout,
+                  onDataChanged: _loadDashboard,
+                ),
+              ],
+            ),
           ),
         ],
       ),

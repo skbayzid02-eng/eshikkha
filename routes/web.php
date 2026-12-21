@@ -5,6 +5,8 @@ use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\DocumentVaultController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InstitutionController;
+use App\Http\Controllers\InstitutionLocaleController;
+use App\Http\Controllers\InstitutionOfflineSyncController;
 use App\Http\Controllers\InstitutionReportController;
 use App\Http\Controllers\InstitutionRoleController;
 use App\Http\Controllers\InventoryController;
@@ -16,6 +18,7 @@ use App\Http\Controllers\TeacherLeaveController;
 use App\Http\Controllers\TransportController;
 use App\Http\Middleware\EnsureInstitutionPortalAccess;
 use App\Http\Middleware\EnsureSuperAdminAccess;
+use App\Http\Middleware\SetInstitutionLocale;
 use Illuminate\Support\Facades\Route;
 
 // Public Landing Page & Authentication (CSRF + HTTPS + Rate Limiting)
@@ -24,10 +27,14 @@ Route::get('/login', [HomeController::class, 'login'])->name('login');
 Route::post('/login', [HomeController::class, 'authenticate'])
     ->middleware('throttle:auth-login')
     ->name('login.post');
+Route::get('/manage/locale/{locale}', [InstitutionLocaleController::class, 'switch'])
+    ->whereIn('locale', InstitutionLocaleController::SUPPORTED_LOCALES)
+    ->name('manage.locale.switch');
 Route::get('/manage/login/{token?}', [HomeController::class, 'institutionPortalLogin'])
+    ->middleware(SetInstitutionLocale::class)
     ->name('manage.login');
 Route::post('/manage/login/{token?}', [HomeController::class, 'authenticateInstitutionPortal'])
-    ->middleware('throttle:auth-login')
+    ->middleware([SetInstitutionLocale::class, 'throttle:auth-login'])
     ->name('manage.login.post');
 Route::get('/logout', [HomeController::class, 'logout'])->name('logout');
 Route::post('/logout', [HomeController::class, 'logout'])->name('logout.post');
@@ -172,7 +179,10 @@ Route::prefix('super-admin')->name('super-admin.')->middleware([EnsureSuperAdmin
 });
 
 // Institution Management Panel (School, College, University, Madrasah - Protected & Rate Limited)
-Route::prefix('institution')->name('institution.')->middleware([EnsureInstitutionPortalAccess::class, 'throttle:admin-panel'])->group(function () {
+Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLocale::class, EnsureInstitutionPortalAccess::class, 'throttle:admin-panel'])->group(function () {
+    Route::get('/locale/{locale}', [InstitutionLocaleController::class, 'switch'])
+        ->whereIn('locale', InstitutionLocaleController::SUPPORTED_LOCALES)
+        ->name('locale.switch');
     Route::get('/', [InstitutionController::class, 'dashboard'])->name('dashboard');
     Route::get('/switch/{id}', [InstitutionController::class, 'switchTenant'])->name('switch');
     Route::get('/classes', [InstitutionController::class, 'classes'])->name('classes');
@@ -401,4 +411,10 @@ Route::prefix('institution')->name('institution.')->middleware([EnsureInstitutio
     Route::delete('/roles/{institutionRole}', [InstitutionRoleController::class, 'destroyRole'])->name('roles.destroy');
     Route::post('/roles/users', [InstitutionRoleController::class, 'storeStaffUser'])->name('roles.users.store');
     Route::post('/roles/users/{user}/assign', [InstitutionRoleController::class, 'assignUserRole'])->name('roles.users.assign');
+
+    // অফলাইন-ফার্স্ট সিঙ্ক ও কনফ্লিক্ট রেজোলিউশন (Offline-First Sync & Zero-Data-Loss Conflicts)
+    Route::get('/offline-sync/bundle', [InstitutionOfflineSyncController::class, 'bundle'])->name('offline-sync.bundle');
+    Route::post('/offline-sync/push', [InstitutionOfflineSyncController::class, 'push'])->name('offline-sync.push');
+    Route::get('/offline-sync/conflicts', [InstitutionOfflineSyncController::class, 'conflicts'])->name('offline-sync.conflicts');
+    Route::post('/offline-sync/conflicts/{conflict}/resolve', [InstitutionOfflineSyncController::class, 'resolveConflict'])->name('offline-sync.conflicts.resolve');
 });

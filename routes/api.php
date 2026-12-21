@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\ComplaintApiController;
 use App\Http\Controllers\Api\GuardianApiController;
+use App\Http\Controllers\Api\OfflineSyncApiController;
 use App\Http\Controllers\Api\PushMessagingApiController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\TeacherApiController;
@@ -107,6 +108,10 @@ Route::prefix('teacher')->group(function () {
         // Complaint & Support Center
         Route::get('/complaints', [ComplaintApiController::class, 'index']);
         Route::post('/complaints', [ComplaintApiController::class, 'store']);
+
+        // Offline-First Sync Engine (Teacher App)
+        Route::get('/sync/pull', [OfflineSyncApiController::class, 'teacherPull']);
+        Route::post('/sync/push', [OfflineSyncApiController::class, 'teacherPush']);
     });
 });
 
@@ -169,6 +174,10 @@ Route::prefix('student')->group(function () {
         // Complaint & Support Center
         Route::get('/complaints', [ComplaintApiController::class, 'index']);
         Route::post('/complaints', [ComplaintApiController::class, 'store']);
+
+        // Offline-First Sync Engine (Student App)
+        Route::get('/sync/pull', [OfflineSyncApiController::class, 'studentPull']);
+        Route::post('/sync/push', [OfflineSyncApiController::class, 'studentPush']);
     });
 });
 

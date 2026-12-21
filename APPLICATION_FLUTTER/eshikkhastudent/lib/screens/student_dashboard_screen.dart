@@ -4,6 +4,8 @@ import '../localization/app_localizations.dart';
 import '../models/student_model.dart';
 import '../models/textbook_model.dart';
 import '../services/api_service.dart';
+import '../services/student_offline_sync_manager.dart';
+import '../widgets/offline_sync_banner.dart';
 import 'guardian_home_screen.dart';
 import 'academic_details_screen.dart';
 import 'student_notification_chat_screen.dart';
@@ -49,6 +51,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    StudentOfflineSyncManager.init(
+      tokenProvider: () => ApiService.currentAuthToken,
+      baseUrlProvider: () => ApiService.studentBaseUrl,
+    );
     _loadData();
     _initRealtimePush();
   }
@@ -56,6 +62,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   @override
   void dispose() {
     _pushPollTimer?.cancel();
+    StudentOfflineSyncManager.stopAutoSync();
     super.dispose();
   }
 
@@ -512,59 +519,66 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
           body: _isLoading
               ? const Center(child: CircularProgressIndicator())
               : SafeArea(
-                  child: IndexedStack(
-                    index: _currentIndex,
+                  child: Column(
                     children: [
-                      StudentHomeTab(
-                        profile: _profile,
-                        isClass1: _isClass1,
-                        textbooks: _textbooks,
-                        homeworks: _homeworks,
-                        messages: _messages,
-                        todayAttendanceStatus: _todayAttendanceStatus,
-                        todayAttendanceRemarks: _todayAttendanceRemarks,
-                        attendancePercentage: _attendancePercentage,
-                        onRefresh: _loadData,
-                        onOpenDrawer: _openDrawerMenu,
-                        onOpenMessages: _openNotificationAndChat,
-                        onOpenQrCode: _openQrCodeScreen,
-                        onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
-                      ),
-                      StudentStudyTab(
-                        profile: _profile,
-                        studySubjects: _studySubjects,
-                        homeworks: _homeworks,
-                        practicals: _practicals,
-                        routines: _routines,
-                        examSchedules: _examSchedules,
-                        textbooks: _textbooks,
-                      ),
-                      StudentAttendanceTab(
-                        studentId: _profile?.id ?? widget.studentId,
-                        studentName: _profile?.name ?? 'Tanvir Ahmed',
-                      ),
-                      StudentResultsTab(
-                        profile: _profile,
-                        studentId: _profile?.id ?? widget.studentId,
-                        overallPercentage: _overallPercentage,
-                        examTerms: _examTerms,
-                        examSchedules: _examSchedules,
-                      ),
-                      StudentProfileTab(
-                        profile: _profile,
-                        profileHub: _profileHub,
-                        studentId: _profile?.id ?? widget.studentId,
-                        isClass1: _isClass1,
-                        notices: _notices,
-                        messages: _messages,
-                        dueFeesAmount: _dueFeesAmount,
-                        recentFees: _profileRecentFees,
-                        onFeePaid: (due, history) {
-                          setState(() {
-                            _dueFeesAmount = due;
-                            _profileRecentFees.insert(0, history);
-                          });
-                        },
+                      const StudentOfflineSyncBanner(),
+                      Expanded(
+                        child: IndexedStack(
+                          index: _currentIndex,
+                          children: [
+                            StudentHomeTab(
+                              profile: _profile,
+                              isClass1: _isClass1,
+                              textbooks: _textbooks,
+                              homeworks: _homeworks,
+                              messages: _messages,
+                              todayAttendanceStatus: _todayAttendanceStatus,
+                              todayAttendanceRemarks: _todayAttendanceRemarks,
+                              attendancePercentage: _attendancePercentage,
+                              onRefresh: _loadData,
+                              onOpenDrawer: _openDrawerMenu,
+                              onOpenMessages: _openNotificationAndChat,
+                              onOpenQrCode: _openQrCodeScreen,
+                              onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
+                            ),
+                            StudentStudyTab(
+                              profile: _profile,
+                              studySubjects: _studySubjects,
+                              homeworks: _homeworks,
+                              practicals: _practicals,
+                              routines: _routines,
+                              examSchedules: _examSchedules,
+                              textbooks: _textbooks,
+                            ),
+                            StudentAttendanceTab(
+                              studentId: _profile?.id ?? widget.studentId,
+                              studentName: _profile?.name ?? 'Tanvir Ahmed',
+                            ),
+                            StudentResultsTab(
+                              profile: _profile,
+                              studentId: _profile?.id ?? widget.studentId,
+                              overallPercentage: _overallPercentage,
+                              examTerms: _examTerms,
+                              examSchedules: _examSchedules,
+                            ),
+                            StudentProfileTab(
+                              profile: _profile,
+                              profileHub: _profileHub,
+                              studentId: _profile?.id ?? widget.studentId,
+                              isClass1: _isClass1,
+                              notices: _notices,
+                              messages: _messages,
+                              dueFeesAmount: _dueFeesAmount,
+                              recentFees: _profileRecentFees,
+                              onFeePaid: (due, history) {
+                                setState(() {
+                                  _dueFeesAmount = due;
+                                  _profileRecentFees.insert(0, history);
+                                });
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

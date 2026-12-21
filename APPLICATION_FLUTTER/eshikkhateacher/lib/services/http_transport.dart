@@ -4,6 +4,7 @@ import 'http_transport_stub.dart'
     if (dart.library.io) 'http_transport_io.dart'
     if (dart.library.js_interop) 'http_transport_web.dart' as impl;
 import 'http_transport_types.dart';
+import 'offline_sync_manager.dart';
 
 Future<HttpResponseData> sendHttpRequest({
   required String method,
@@ -12,7 +13,7 @@ Future<HttpResponseData> sendHttpRequest({
   String? body,
   Duration timeout = const Duration(seconds: 12),
 }) {
-  return impl.sendHttpRequest(
+  return OfflineSyncManager.handleOfflineAwareRequest(
     method: method,
     uri: uri,
     headers: headers,
