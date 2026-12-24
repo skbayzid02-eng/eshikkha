@@ -9,6 +9,7 @@ class SettingsScreen extends StatelessWidget {
     return ValueListenableBuilder<String>(
       valueListenable: AppLanguage.current,
       builder: (context, currentLang, _) {
+        final isBn = currentLang == 'bn';
         return Scaffold(
           appBar: AppBar(
             title: Text(
@@ -28,7 +29,7 @@ class SettingsScreen extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.language, color: Color(0xFF2563EB)),
+                          const Icon(Icons.language, color: Color(0xFF5B4DF6)),
                           const SizedBox(width: 10),
                           Text(
                             AppStrings.tr('language'),
@@ -46,13 +47,21 @@ class SettingsScreen extends StatelessWidget {
                       // English Option
                       RadioListTile<String>(
                         title: const Text('English (International)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                        subtitle: const Text('Default app language across all screens', style: TextStyle(fontSize: 11)),
+                        subtitle: const Text('Switch the entire app to English', style: TextStyle(fontSize: 11)),
                         value: 'en',
                         groupValue: currentLang,
-                        activeColor: const Color(0xFF2563EB),
+                        activeColor: const Color(0xFF5B4DF6),
                         contentPadding: EdgeInsets.zero,
                         onChanged: (val) {
-                          if (val != null) AppLanguage.changeLanguage(val);
+                          if (val != null) {
+                            AppLanguage.changeLanguage(val);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text('Language switched to English'),
+                              ),
+                            );
+                          }
                         },
                       ),
 
@@ -62,10 +71,18 @@ class SettingsScreen extends StatelessWidget {
                         subtitle: const Text('সম্পূর্ণ অ্যাপ্লিকেশন বাংলা ভাষায় পরিবর্তিত হবে', style: TextStyle(fontSize: 11)),
                         value: 'bn',
                         groupValue: currentLang,
-                        activeColor: const Color(0xFF2563EB),
+                        activeColor: const Color(0xFF5B4DF6),
                         contentPadding: EdgeInsets.zero,
                         onChanged: (val) {
-                          if (val != null) AppLanguage.changeLanguage(val);
+                          if (val != null) {
+                            AppLanguage.changeLanguage(val);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text('অ্যাপের ভাষা বাংলায় পরিবর্তন করা হয়েছে'),
+                              ),
+                            );
+                          }
                         },
                       ),
                     ],
@@ -74,26 +91,45 @@ class SettingsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
-              // Guardian Account Info Card
+              // Account Info Card
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(
+                      Row(
                         children: [
-                          Icon(Icons.person_outline, color: Color(0xFF0F172A)),
-                          SizedBox(width: 10),
-                          Text('Guardian Account', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                          const Icon(Icons.person_outline, color: Color(0xFF0F172A)),
+                          const SizedBox(width: 10),
+                          Text(
+                            isBn ? 'অ্যাকাউন্টের তথ্য' : 'Account Information',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      const Text('Name: Md. Rafiqul Islam Chowdhury', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      const Text('Phone: 01711000000', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                      const Text('Email: guardian@eshikkha.com', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                      Text(
+                        isBn
+                            ? 'নাম: মোঃ রফিকুল ইসলাম চৌধুরী'
+                            : 'Name: Md. Rafiqul Islam Chowdhury',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        isBn ? 'ফোন: 01711000000' : 'Phone: 01711000000',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                      Text(
+                        isBn ? 'ইমেইল: guardian@eshikkha.com' : 'Email: guardian@eshikkha.com',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
                       const Divider(height: 24),
-                      const Text('Total Linked Children: 4 (School, College, Madrasah, University)', style: TextStyle(fontSize: 12, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+                      Text(
+                        isBn
+                            ? 'বর্তমান ভাষা: বাংলা (সম্পূর্ণ অ্যাপ বাংলায় সক্রিয়)'
+                            : 'Active Language: English (Entire app in English)',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF059669), fontWeight: FontWeight.bold),
+                      ),
                     ],
                   ),
                 ),

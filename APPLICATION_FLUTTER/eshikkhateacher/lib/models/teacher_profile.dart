@@ -84,6 +84,7 @@ class InstitutionInfo {
   final String? type;
   final String? address;
   final String? phone;
+  final bool hasHostel;
 
   const InstitutionInfo({
     this.id,
@@ -93,6 +94,7 @@ class InstitutionInfo {
     this.type,
     this.address,
     this.phone,
+    this.hasHostel = false,
   });
 
   factory InstitutionInfo.fromJson(Map<String, dynamic> json) {
@@ -104,6 +106,7 @@ class InstitutionInfo {
       type: json['type']?.toString(),
       address: json['address']?.toString(),
       phone: json['phone']?.toString(),
+      hasHostel: json['has_hostel'] == true || json['has_hostel'] == 1 || json['has_hostel'] == 'true',
     );
   }
 
@@ -115,6 +118,7 @@ class InstitutionInfo {
         'type': type,
         'address': address,
         'phone': phone,
+        'has_hostel': hasHostel,
       };
 }
 

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'qr_camera_view_stub.dart'
-    if (dart.library.js_interop) 'qr_camera_view_web.dart' as impl;
+    if (dart.library.js_interop) 'qr_camera_view_web.dart'
+    if (dart.library.io) 'qr_camera_view_io.dart' as impl;
 
 class QrCameraView extends StatelessWidget {
   final bool active;

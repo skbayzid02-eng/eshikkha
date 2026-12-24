@@ -10,6 +10,7 @@ use App\Models\Attendance;
 use App\Models\BellSchedule;
 use App\Models\ClassReport;
 use App\Models\ClassRoutine;
+use App\Models\Complaint;
 use App\Models\Exam;
 use App\Models\ExamResult;
 use App\Models\ExamRoom;
@@ -32,6 +33,7 @@ use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\StudentExamSummary;
+use App\Models\StudentFeePayment;
 use App\Models\StudentMessage;
 use App\Models\StudentTestimonial;
 use App\Models\Subject;
@@ -45,6 +47,7 @@ use App\Services\ActivityLogger;
 use App\Services\NationalCommunicationService;
 use App\Services\NotificationService;
 use App\Services\ResultEngineService;
+use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -52,6 +55,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -312,7 +316,7 @@ class InstitutionController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
-        $classesQuery = $institution->academicClasses()->with(['sections']);
+        $classesQuery = $institution->academicClasses()->with(['sections', 'subjects']);
 
         if ($activeYear) {
             $classesQuery->where(function ($q) use ($activeYear) {
@@ -326,6 +330,7 @@ class InstitutionController extends Controller
         $classes = $classesQuery
             ->withCount([
                 'sections',
+                'subjects',
                 'enrollments as students_count' => function ($q) use ($activeYear) {
                     if ($activeYear) {
                         $q->where('academic_year_id', $activeYear->id);
@@ -369,27 +374,28 @@ class InstitutionController extends Controller
         ]);
 
         $level = $validated['numeric_level'] ?? $this->detectNumericLevel($validated['name']);
+        $resolvedGroup = $level >= 9
+            ? ($validated['group'] ?? 'general')
+            : 'general';
 
         $class = AcademicClass::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
             'name' => trim($validated['name']),
             'numeric_level' => $level,
-            'group' => $validated['group'] ?? (($level >= 9 && $level <= 12) ? 'science' : 'general'),
+            'group' => $resolvedGroup,
             'medium' => $validated['medium'],
         ]);
 
-        $sectionName = trim($validated['initial_section_name'] ?? 'শাখা - ক (Section A)');
-        if ($sectionName !== '') {
-            Section::create([
-                'institution_id' => $institution->id,
-                'academic_class_id' => $class->id,
-                'academic_year_id' => $activeYear?->id,
-                'name' => $sectionName,
-                'shift' => $validated['shift'] ?? 'morning',
-                'room_number' => $validated['room_number'] ?? 'Room '.($level > 0 ? (100 + $level) : 101),
-            ]);
-        }
+        // Ensure a silent default section exists for DB foreign-key compatibility (never shown as a section for Class 1-8)
+        Section::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $class->id,
+            'academic_year_id' => $activeYear?->id,
+            'name' => 'সাধারণ',
+            'shift' => $validated['shift'] ?? 'morning',
+            'room_number' => $validated['room_number'] ?? 'Room '.($level > 0 ? (100 + $level) : 101),
+        ]);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -406,6 +412,11 @@ class InstitutionController extends Controller
     {
         $institution = $this->getActiveInstitution();
         $class = $institution->academicClasses()->findOrFail($classId);
+
+        if (! $class->supportsGroups()) {
+            return back()->with('error', '১ম থেকে ৮ম শ্রেণিতে কোনো শাখা বা বিভাগ যুক্ত করা যাবে না। নবম ও দশম শ্রেণিতে বিজ্ঞান, মানবিক ও ব্যবসায় শিক্ষা বিভাগ রয়েছে।');
+        }
+
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
@@ -532,6 +543,7 @@ class InstitutionController extends Controller
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
         $query = $institution->students()->with([
+            'user',
             'academicClass',
             'section',
             'messages' => function ($mq) {
@@ -576,6 +588,206 @@ class InstitutionController extends Controller
         return view('institution.students', compact('institution', 'allInstitutions', 'students', 'classes', 'activeYear', 'allAcademicYears'));
     }
 
+    public function toggleHostel(Request $request): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $enabled = $request->boolean('has_hostel');
+        $institution->update(['has_hostel' => $enabled]);
+
+        return back()->with(
+            'success',
+            $enabled
+                ? 'আবাসিক ব্যবস্থাপনা (Hostel) চালু করা হয়েছে — এখন প্যানেল, টিচার অ্যাপ ও স্টুডেন্ট অ্যাপে দেখাবে।'
+                : 'আবাসিক ব্যবস্থাপনা (Hostel) বন্ধ করা হয়েছে — এখন প্যানেল, টিচার অ্যাপ ও স্টুডেন্ট অ্যাপ থেকে লুকানো থাকবে।'
+        );
+    }
+
+    public function showStudent(Student $student): View
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষার্থীর ফাইল দেখার অনুমতি নেই।');
+        }
+
+        $student->load(['academicClass', 'section', 'institution', 'user']);
+        $classes = $institution->academicClasses()->orderBy('numeric_level')->get();
+
+        return view('institution.student_file', compact('institution', 'student', 'classes'));
+    }
+
+    public function updateStudent(Request $request, Student $student): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষার্থীর তথ্য সম্পাদনা করার অনুমতি নেই।');
+        }
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => ['nullable', 'email', 'max:255'],
+            'password' => 'nullable|string|min:6|max:100',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:4096',
+            'academic_class_id' => 'required|exists:academic_classes,id',
+            'group' => 'nullable|in:science,humanities,business',
+            'roll_number' => 'required|integer|min:1',
+            'gender' => 'required|in:male,female,other',
+            'dob' => 'nullable|date',
+            'blood_group' => 'nullable|string|max:10',
+            'status' => 'required|in:active,inactive,graduated,transferred',
+            'father_name' => 'nullable|string|max:255',
+            'mother_name' => 'nullable|string|max:255',
+            'guardian_name' => 'nullable|string|max:255',
+            'guardian_phone' => 'required|string|max:20',
+            'guardian_relation' => 'nullable|string|max:100',
+            'present_village' => 'nullable|string|max:255',
+            'present_post_office' => 'nullable|string|max:255',
+            'present_upazila' => 'nullable|string|max:255',
+            'present_district' => 'nullable|string|max:255',
+            'address' => 'nullable|string|max:500',
+            'permanent_village' => 'nullable|string|max:255',
+            'permanent_post_office' => 'nullable|string|max:255',
+            'permanent_upazila' => 'nullable|string|max:255',
+            'permanent_district' => 'nullable|string|max:255',
+            'permanent_address' => 'nullable|string|max:500',
+        ]);
+
+        $academicClass = AcademicClass::where('institution_id', $institution->id)
+            ->findOrFail($validated['academic_class_id']);
+
+        $studentGroup = $academicClass->supportsGroups()
+            ? ($validated['group'] ?? $student->group ?? 'science')
+            : null;
+
+        $presentParts = array_filter([
+            $validated['present_village'] ?? null,
+            $validated['present_post_office'] ?? null,
+            $validated['present_upazila'] ?? null,
+            $validated['present_district'] ?? null,
+        ]);
+        $presentAddress = ! empty($presentParts)
+            ? implode(', ', $presentParts)
+            : ($validated['address'] ?? $student->address);
+
+        $permanentParts = array_filter([
+            $validated['permanent_village'] ?? null,
+            $validated['permanent_post_office'] ?? null,
+            $validated['permanent_upazila'] ?? null,
+            $validated['permanent_district'] ?? null,
+        ]);
+        $permanentAddress = ! empty($permanentParts)
+            ? implode(', ', $permanentParts)
+            : ($validated['permanent_address'] ?? $student->permanent_address ?? $presentAddress);
+
+        $guardianName = trim((string) ($validated['guardian_name'] ?? '')) !== ''
+            ? $validated['guardian_name']
+            : ($validated['father_name'] ?? $validated['mother_name'] ?? $student->guardian_name ?? $validated['name']);
+
+        $updateData = [
+            'name' => $validated['name'],
+            'academic_class_id' => $academicClass->id,
+            'group' => $studentGroup,
+            'roll_number' => $validated['roll_number'],
+            'gender' => $validated['gender'],
+            'dob' => $validated['dob'] ?? null,
+            'blood_group' => $validated['blood_group'] ?? null,
+            'status' => $validated['status'],
+            'father_name' => $validated['father_name'] ?? null,
+            'mother_name' => $validated['mother_name'] ?? null,
+            'guardian_name' => $guardianName,
+            'guardian_phone' => $validated['guardian_phone'],
+            'guardian_relation' => $validated['guardian_relation'] ?? null,
+            'present_village' => $validated['present_village'] ?? null,
+            'present_post_office' => $validated['present_post_office'] ?? null,
+            'present_upazila' => $validated['present_upazila'] ?? null,
+            'present_district' => $validated['present_district'] ?? null,
+            'address' => $presentAddress,
+            'permanent_village' => $validated['permanent_village'] ?? null,
+            'permanent_post_office' => $validated['permanent_post_office'] ?? null,
+            'permanent_upazila' => $validated['permanent_upazila'] ?? null,
+            'permanent_district' => $validated['permanent_district'] ?? null,
+            'permanent_address' => $permanentAddress,
+        ];
+
+        if ($request->hasFile('photo')) {
+            $updateData['photo'] = $request->file('photo')->store('photos/students', 'public');
+        }
+
+        $cleanEmail = isset($validated['email']) && trim((string) $validated['email']) !== ''
+            ? strtolower(trim((string) $validated['email']))
+            : null;
+
+        if ($cleanEmail !== null) {
+            $existingUser = User::where('email', $cleanEmail)
+                ->when($student->user_id, fn ($q) => $q->where('id', '!=', $student->user_id))
+                ->first();
+
+            if ($existingUser) {
+                $linkedOtherStudent = Student::where('user_id', $existingUser->id)
+                    ->where('id', '!=', $student->id)
+                    ->exists();
+
+                if ($existingUser->role !== 'student' || $linkedOtherStudent) {
+                    $roleLabel = match ($existingUser->role) {
+                        'super_admin' => 'সুপার অ্যাডমিন (Super Admin)',
+                        'institution_admin', 'admin' => 'প্রতিষ্ঠান অ্যাডমিন',
+                        'teacher' => 'শিক্ষক (Teacher)',
+                        default => 'অন্য একজন শিক্ষার্থী',
+                    };
+
+                    return back()
+                        ->withInput()
+                        ->withErrors([
+                            'email' => "এই ইমেইলটি ({$cleanEmail}) ইতিমধ্যে {$roleLabel} অ্যাকাউন্টে ব্যবহৃত হচ্ছে। শিক্ষার্থীর জন্য একটি আলাদা Gmail ব্যবহার করুন।",
+                        ]);
+                }
+
+                // Reuse unlinked student user account
+                $userUpdates = [
+                    'name' => $validated['name'],
+                    'phone' => $validated['guardian_phone'],
+                    'institution_id' => $institution->id,
+                ];
+                if (! empty($validated['password'])) {
+                    $userUpdates['password'] = Hash::make($validated['password']);
+                }
+                $existingUser->update($userUpdates);
+                $updateData['user_id'] = $existingUser->id;
+            } elseif ($student->user) {
+                $userUpdates = [
+                    'name' => $validated['name'],
+                    'email' => $cleanEmail,
+                    'phone' => $validated['guardian_phone'],
+                    'institution_id' => $institution->id,
+                ];
+                if (! empty($validated['password'])) {
+                    $userUpdates['password'] = Hash::make($validated['password']);
+                }
+                $student->user->update($userUpdates);
+            } else {
+                $newUser = User::create([
+                    'institution_id' => $institution->id,
+                    'name' => $validated['name'],
+                    'email' => $cleanEmail,
+                    'phone' => $validated['guardian_phone'],
+                    'password' => Hash::make(! empty($validated['password']) ? $validated['password'] : '123456'),
+                    'role' => 'student',
+                    'is_active' => true,
+                ]);
+                $updateData['user_id'] = $newUser->id;
+            }
+        } elseif ($student->user && ! empty($validated['password'])) {
+            $student->user->update([
+                'password' => Hash::make($validated['password']),
+            ]);
+        }
+
+        $student->update($updateData);
+
+        return redirect()
+            ->route('institution.students.show', $student)
+            ->with('success', 'শিক্ষার্থীর ফাইলের সকল তথ্য সফলভাবে আপডেট করা হয়েছে!');
+    }
+
     public function storeStudent(Request $request): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
@@ -583,10 +795,14 @@ class InstitutionController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => 'nullable|string|min:6|max:100',
+            'photo' => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
             'academic_class_id' => 'nullable|exists:academic_classes,id',
             'section_id' => 'nullable|exists:sections,id',
             'class_name' => 'required_without:academic_class_id|nullable|string|max:100',
             'section_name' => 'nullable|string|max:100',
+            'group' => 'nullable|in:science,humanities,business',
             'roll_number' => 'required|integer|min:1',
             'gender' => 'required|in:male,female,other',
             'guardian_name' => 'nullable|string|max:255',
@@ -646,9 +862,16 @@ class InstitutionController extends Controller
             $classId = $academicClass->id;
         }
 
-        // Resolve Section
+        $resolvedAcademicClass = AcademicClass::find($classId);
+        $studentGroup = ($resolvedAcademicClass && $resolvedAcademicClass->supportsGroups())
+            ? ($validated['group'] ?? 'science')
+            : null;
+
+        // Resolve internal Section (for DB foreign-key integrity; Class 1-8 never creates custom sections)
         $sectionId = $validated['section_id'] ?? null;
-        $secName = trim($validated['section_name'] ?? '');
+        $secName = ($resolvedAcademicClass && $resolvedAcademicClass->supportsGroups())
+            ? trim($validated['section_name'] ?? '')
+            : '';
         if (! $sectionId && $secName !== '') {
             $section = Section::where('institution_id', $institution->id)
                 ->where('academic_class_id', $classId)
@@ -683,7 +906,10 @@ class InstitutionController extends Controller
             $sectionId = $section->id;
         }
 
-        $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad($institution->students()->count() + 1, 3, '0', STR_PAD_LEFT);
+        $studentSequence = $institution->students()->count() + 1;
+        $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
+        $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
+        $photoPath = $request->file('photo')->store('photos/students', 'public');
 
         $guardianName = $validated['guardian_name']
             ?? $validated['father_name']
@@ -706,13 +932,31 @@ class InstitutionController extends Controller
         ]);
         $permanentAddress = ! empty($permanentParts) ? implode(', ', $permanentParts) : ($validated['permanent_address'] ?? $presentAddress);
 
+        $cleanEmail = strtolower(trim($validated['email']));
+        $plainPassword = ! empty($validated['password']) ? $validated['password'] : '123456';
+
+        $studentUser = User::create([
+            'institution_id' => $institution->id,
+            'name' => $validated['name'],
+            'email' => $cleanEmail,
+            'phone' => $validated['guardian_phone'],
+            'password' => Hash::make($plainPassword),
+            'role' => 'student',
+            'is_active' => true,
+        ]);
+
         $student = Student::create([
             'institution_id' => $institution->id,
+            'user_id' => $studentUser->id,
             'academic_class_id' => $classId,
             'section_id' => $sectionId,
+            'group' => $studentGroup,
             'admission_number' => $admissionNo,
+            'id_card_number' => $idCardNo,
+            'id_card_generated_at' => now(),
             'roll_number' => $validated['roll_number'],
             'name' => $validated['name'],
+            'photo' => $photoPath,
             'gender' => $validated['gender'],
             'blood_group' => $validated['blood_group'] ?? null,
             'guardian_name' => $guardianName,
@@ -765,7 +1009,19 @@ class InstitutionController extends Controller
             'success'
         );
 
-        return back()->with('success', 'নতুন শিক্ষার্থী সফলভাবে ভর্তি করা হয়েছে!');
+        return back()
+            ->with('success', 'নতুন শিক্ষার্থী সফলভাবে ভর্তি করা হয়েছে এবং তার স্টুডেন্ট আইডি কার্ড অটোমেটিক তৈরি হয়েছে!')
+            ->with('generated_id_card', [
+                'type' => 'student',
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'card_number' => $student->id_card_number,
+                'photo_url' => $student->photo_url,
+                'id_cards_url' => route('institution.id-cards', ['tab' => 'student', 'search' => $student->admission_number]),
+                'print_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id]]),
+                'download_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id], 'download' => 1]),
+            ]);
     }
 
     public function teachers(Request $request): View
@@ -773,7 +1029,7 @@ class InstitutionController extends Controller
         $institution = $this->getActiveInstitution();
         $allInstitutions = Institution::all();
 
-        $query = $institution->teachers()->with(['messages' => fn ($q) => $q->latest()]);
+        $query = $institution->teachers()->with(['user', 'messages' => fn ($q) => $q->latest()]);
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -796,6 +1052,9 @@ class InstitutionController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => 'nullable|string|min:6|max:100',
+            'photo' => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
             'designation' => 'required|string|max:255',
             'department' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
@@ -804,14 +1063,25 @@ class InstitutionController extends Controller
             'joining_date' => 'nullable|date',
         ]);
 
-        $empId = 'EMP-'.$institution->code.'-'.str_pad($institution->teachers()->count() + 1, 2, '0', STR_PAD_LEFT);
+        $teacherSequence = $institution->teachers()->count() + 1;
+        $empId = 'EMP-'.$institution->code.'-'.str_pad((string) $teacherSequence, 2, '0', STR_PAD_LEFT);
+        $idCardNo = 'TIDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $teacherSequence, 4, '0', STR_PAD_LEFT);
+        $photoPath = $request->file('photo')->store('photos/teachers', 'public');
 
         $existingUser = User::where('email', $validated['email'])->where('role', 'teacher')->first();
+        if ($existingUser) {
+            $existingUser->update(['avatar' => $photoPath]);
+        }
 
-        $teacher = Teacher::create(array_merge($validated, [
+        $teacherData = collect($validated)->except('photo')->all();
+
+        $teacher = Teacher::create(array_merge($teacherData, [
             'institution_id' => $institution->id,
             'user_id' => $existingUser?->id,
             'employee_id' => $empId,
+            'id_card_number' => $idCardNo,
+            'id_card_generated_at' => now(),
+            'photo' => $photoPath,
             'status' => 'active',
         ]));
 
@@ -829,7 +1099,18 @@ class InstitutionController extends Controller
             'success'
         );
 
-        return back()->with('success', 'নতুন শিক্ষক সফলভাবে যুক্ত করা হয়েছে!');
+        return back()
+            ->with('success', 'নতুন শিক্ষক সফলভাবে যুক্ত করা হয়েছে এবং তার আইডি কার্ড অটোমেটিক তৈরি হয়েছে!')
+            ->with('generated_id_card', [
+                'type' => 'teacher',
+                'id' => $teacher->id,
+                'name' => $teacher->name,
+                'card_number' => $teacher->id_card_number,
+                'photo_url' => $teacher->photo_url,
+                'id_cards_url' => route('institution.id-cards', ['tab' => 'teacher', 'search' => $teacher->employee_id]),
+                'print_url' => route('institution.id-cards.print', ['type' => 'teacher', 'ids' => [$teacher->id]]),
+                'download_url' => route('institution.id-cards.print', ['type' => 'teacher', 'ids' => [$teacher->id], 'download' => 1]),
+            ]);
     }
 
     public function attendance(Request $request): View
@@ -880,18 +1161,42 @@ class InstitutionController extends Controller
 
     public function markFeePaid(Request $request, Fee $fee): RedirectResponse
     {
+        $institution = $this->getActiveInstitution();
+        if ($fee->institution_id !== $institution->id) {
+            abort(404);
+        }
+
         $validated = $request->validate([
             'payment_method' => 'required|in:bKash,Nagad,Rocket,Cash,Bank',
             'transaction_id' => 'nullable|string|max:100',
         ]);
 
-        $fee->update([
-            'status' => 'paid',
-            'paid_amount' => $fee->amount,
-            'payment_method' => $validated['payment_method'],
-            'transaction_id' => $validated['transaction_id'] ?? 'TRX'.strtoupper(Str::random(8)),
-            'paid_at' => Carbon::now(),
-        ]);
+        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
+        $amountToCollect = $remaining > 0 ? $remaining : (float) $fee->amount;
+
+        if ($fee->student) {
+            app(StudentFeeLedgerService::class)->collectPayment(
+                $institution,
+                $fee->student,
+                [
+                    'fee_id' => $fee->id,
+                    'received_amount' => $amountToCollect,
+                    'payment_method' => $validated['payment_method'],
+                    'transaction_id' => $validated['transaction_id'] ?? null,
+                    'academic_year_id' => $fee->academic_year_id,
+                ],
+                Auth::user(),
+                StudentFeePayment::SOURCE_INSTITUTION_PANEL,
+            );
+        } else {
+            $fee->update([
+                'status' => 'paid',
+                'paid_amount' => $fee->amount,
+                'payment_method' => $validated['payment_method'],
+                'transaction_id' => $validated['transaction_id'] ?? 'TRX'.strtoupper(Str::random(8)),
+                'paid_at' => Carbon::now(),
+            ]);
+        }
 
         return back()->with('success', "ইনভয়েস #{$fee->invoice_no} এর ফি সফলভাবে গ্রহণ করা হয়েছে!");
     }
@@ -904,19 +1209,22 @@ class InstitutionController extends Controller
         $validated = $request->validate([
             'student_id' => 'required|exists:students,id',
             'title' => 'required|string|max:255',
+            'category' => 'nullable|string|max:80',
             'amount' => 'required|numeric|min:1',
             'due_date' => 'required|date',
+            'notes' => 'nullable|string|max:255',
         ]);
 
-        $invoiceNo = 'INV-'.$institution->code.'-'.date('Y').'-'.rand(1000, 9999);
+        $student = $institution->students()->findOrFail($validated['student_id']);
 
-        Fee::create(array_merge($validated, [
-            'institution_id' => $institution->id,
+        app(StudentFeeLedgerService::class)->createFeeCharge($institution, $student, [
+            'title' => $validated['title'],
+            'category' => $validated['category'] ?? null,
+            'amount' => $validated['amount'],
+            'due_date' => $validated['due_date'],
+            'notes' => $validated['notes'] ?? null,
             'academic_year_id' => $activeYear?->id,
-            'invoice_no' => $invoiceNo,
-            'status' => 'unpaid',
-            'paid_amount' => 0,
-        ]));
+        ]);
 
         return back()->with('success', 'নতুন ফি ইনভয়েস তৈরি করা হয়েছে!');
     }
@@ -1488,7 +1796,7 @@ class InstitutionController extends Controller
     }
 
     /**
-     * Store a new subject for the institution.
+     * Store a new subject/book for the institution and specific class/group.
      */
     public function storeSubject(Request $request): RedirectResponse
     {
@@ -1496,22 +1804,47 @@ class InstitutionController extends Controller
 
         $validated = $request->validate([
             'academic_class_id' => 'nullable|exists:academic_classes,id',
+            'group' => 'nullable|in:common,science,humanities,business',
             'name' => 'required|string|max:255',
             'code' => 'nullable|string|max:50',
             'full_marks' => 'nullable|numeric|min:1',
             'pass_marks' => 'nullable|numeric|min:0',
         ]);
 
+        $academicClass = ! empty($validated['academic_class_id'])
+            ? $institution->academicClasses()->find($validated['academic_class_id'])
+            : null;
+
+        $subjectGroup = ($academicClass && $academicClass->supportsGroups())
+            ? ($validated['group'] ?? 'common')
+            : 'common';
+
         Subject::create([
             'institution_id' => $institution->id,
-            'academic_class_id' => $validated['academic_class_id'] ?? null,
-            'name' => $validated['name'],
-            'code' => $validated['code'] ?? null,
+            'academic_class_id' => $academicClass?->id,
+            'group' => $subjectGroup,
+            'name' => trim($validated['name']),
+            'code' => filled($validated['code'] ?? null) ? trim((string) $validated['code']) : null,
             'full_marks' => $validated['full_marks'] ?? 100,
             'pass_marks' => $validated['pass_marks'] ?? 33,
         ]);
 
-        return back()->with('success', 'নতুন বিষয় সফলভাবে তৈরি করা হয়েছে!');
+        return back()->with('success', 'নতুন বই / বিষয় সফলভাবে যুক্ত করা হয়েছে!');
+    }
+
+    /**
+     * Delete a subject/book from the institution.
+     */
+    public function destroySubject(Subject $subject): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ($subject->institution_id !== $institution->id) {
+            abort(404);
+        }
+
+        $subject->delete();
+
+        return back()->with('success', 'বই / বিষয়টি সফলভাবে মুছে ফেলা হয়েছে!');
     }
 
     /**
@@ -1938,7 +2271,7 @@ class InstitutionController extends Controller
                     'start_time' => '09:00 AM',
                     'end_time' => '09:45 AM',
                     'class_name' => 'দশম শ্রেণি (Class 10)',
-                    'section' => 'শাখা - ক (Section A)',
+                    'section' => 'সাধারণ',
                     'subject' => 'বাংলা ১ম পত্র',
                     'teacher_name' => 'মুহাম্মদ রফিকুল ইসলাম',
                     'room_number' => 'Room 201',
@@ -1950,7 +2283,7 @@ class InstitutionController extends Controller
                     'start_time' => '09:45 AM',
                     'end_time' => '10:30 AM',
                     'class_name' => 'দশম শ্রেণি (Class 10)',
-                    'section' => 'শাখা - ক (Section A)',
+                    'section' => 'সাধারণ',
                     'subject' => 'English for Today',
                     'teacher_name' => 'মিসেস ফারহানা আক্তার',
                     'room_number' => 'Room 201',
@@ -2380,7 +2713,7 @@ class InstitutionController extends Controller
                 if ($dayRoutines->isNotEmpty()) {
                     $sections = $dayRoutines->pluck('display_section_name')->unique()->values();
                     if ($sections->isEmpty()) {
-                        $sections = collect([' শাখা - ক (Section A)']);
+                        $sections = collect(['সারি - ১']);
                     }
 
                     foreach ($sections as $secName) {
@@ -2418,8 +2751,9 @@ class InstitutionController extends Controller
                             }
                         }
 
+                        $cleanRowTitle = $secName ? str_replace('শাখা', 'সারি', (string) $secName) : 'সারি - ১';
                         $rows[] = [
-                            'row_title' => $secName ?: 'শাখা - ক (Section A)',
+                            'row_title' => $cleanRowTitle,
                             'periods' => $cells,
                         ];
                     }
@@ -2437,7 +2771,7 @@ class InstitutionController extends Controller
                         ];
                     }
                     $rows[] = [
-                        'row_title' => 'শাখা - ক (Section A)',
+                        'row_title' => 'সারি - ১',
                         'periods' => $cells,
                     ];
                 }
@@ -2549,7 +2883,7 @@ class InstitutionController extends Controller
                     'id' => $student->id,
                     'name' => $student->name,
                     'roll_number' => $student->roll_number,
-                    'section_name' => $student->section?->name ?? 'সাধারণ শাখা',
+                    'section_name' => $student->section?->name ?? 'সাধারণ',
                     'gender' => $student->gender,
                     'total_obtained' => $totalObtained,
                     'total_possible' => $totalPossible,
@@ -2590,7 +2924,7 @@ class InstitutionController extends Controller
                             'id' => $st->id,
                             'name' => $st->name,
                             'roll_number' => $st->roll_number,
-                            'section_name' => $st->section?->name ?? 'সাধারণ শাখা',
+                            'section_name' => $st->section?->name ?? 'সাধারণ',
                             'gender' => $st->gender,
                             'total_obtained' => (float) $er->obtained_marks,
                             'total_possible' => (float) $er->total_marks,
@@ -2629,7 +2963,7 @@ class InstitutionController extends Controller
                     'id' => $student->id,
                     'name' => $student->name,
                     'roll_number' => $student->roll_number,
-                    'section_name' => $student->section?->name ?? 'সাধারণ শাখা',
+                    'section_name' => $student->section?->name ?? 'সাধারণ',
                     'gender' => $student->gender,
                     'total_obtained' => null,
                     'total_possible' => null,
@@ -2773,7 +3107,7 @@ class InstitutionController extends Controller
                     'student_id' => $st['id'],
                     'roll_number' => $st['roll_number'],
                     'student_name' => $st['name'],
-                    'section' => $st['section_name'] ?? 'সাধারণ শাখা',
+                    'section' => $st['section_name'] ?? 'সাধারণ',
                     'total_obtained' => $st['total_obtained'],
                     'total_possible' => $st['total_possible'],
                     'gpa' => $st['gpa_raw'],
@@ -2786,7 +3120,7 @@ class InstitutionController extends Controller
                 $studentsPayload[] = [
                     'roll_number' => 1,
                     'student_name' => 'নমুনা শিক্ষার্থী',
-                    'section' => 'শাখা - ক (Section A)',
+                    'section' => 'সাধারণ',
                     'subjects' => [
                         ['subject_name' => 'বাংলা ১ম পত্র', 'total_marks' => 100, 'obtained_marks' => 85],
                         ['subject_name' => 'ইংরেজি ১ম পত্র', 'total_marks' => 100, 'obtained_marks' => 78],
@@ -2811,7 +3145,7 @@ class InstitutionController extends Controller
                     [
                         'roll_number' => 1,
                         'student_name' => 'নমুনা শিক্ষার্থী',
-                        'section' => 'শাখা - ক (Section A)',
+                        'section' => 'সাধারণ',
                         'subjects' => [
                             ['subject_name' => 'বাংলা ১ম পত্র', 'total_marks' => 100, 'obtained_marks' => 85],
                             ['subject_name' => 'ইংরেজি ১ম পত্র', 'total_marks' => 100, 'obtained_marks' => 78],
@@ -4004,7 +4338,7 @@ class InstitutionController extends Controller
     }
 
     /**
-     * শিক্ষার্থী ও শিক্ষক আইডি কার্ড জেনারেশন এবং প্রিভিউ পেজ।
+     * শিক্ষার্থী ও শিক্ষক আইডি কার্ড জেনারেশন এবং কাস্টমাইজেশন পেজ।
      */
     public function idCards(Request $request): View
     {
@@ -4012,6 +4346,7 @@ class InstitutionController extends Controller
         $allInstitutions = Institution::all();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+        $cardSettings = $institution->resolvedIdCardSettings($activeYear);
 
         $tab = in_array($request->input('tab'), ['student', 'teacher'], true)
             ? $request->input('tab')
@@ -4020,12 +4355,12 @@ class InstitutionController extends Controller
         $selectedClassId = $request->input('class_id');
         $selectedSectionId = $request->input('section_id');
         $search = trim((string) $request->input('search', ''));
-        $template = $this->resolveIdCardTemplate($request->input('template'));
-        $orientation = in_array($request->input('orientation'), ['portrait', 'landscape'], true)
-            ? $request->input('orientation')
+        $template = $this->resolveIdCardTemplate($request->input('template', $cardSettings['template'] ?? null));
+        $orientation = in_array($request->input('orientation', $cardSettings['orientation'] ?? 'portrait'), ['portrait', 'landscape'], true)
+            ? (string) $request->input('orientation', $cardSettings['orientation'] ?? 'portrait')
             : 'portrait';
-        $validUntil = trim((string) $request->input('valid_until', '৩১ ডিসেম্বর, '.($activeYear?->name ?? date('Y'))));
-        $principalLabel = trim((string) $request->input('principal_label', 'অধ্যক্ষ / প্রধান শিক্ষক'));
+        $validUntil = trim((string) $request->input('valid_until', $cardSettings['valid_until'] ?? ('৩১ ডিসেম্বর, '.($activeYear?->name ?? date('Y')))));
+        $principalLabel = trim((string) $request->input('principal_label', $cardSettings['principal_label'] ?? 'অধ্যক্ষ / প্রধান শিক্ষক'));
 
         $classesQuery = $institution->academicClasses()->with('sections');
         $this->scopeToAcademicYear($classesQuery, $activeYear);
@@ -4063,8 +4398,102 @@ class InstitutionController extends Controller
             'template',
             'orientation',
             'validUntil',
-            'principalLabel'
+            'principalLabel',
+            'cardSettings'
         ));
+    }
+
+    /**
+     * প্রতিষ্ঠানের নিজস্ব কাস্টম আইডি কার্ড ডিজাইন সংরক্ষণ।
+     */
+    public function saveIdCardSettings(Request $request): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $current = $institution->resolvedIdCardSettings($activeYear);
+
+        $validated = $request->validate([
+            'design_style' => 'required|in:classic,wave,ribbon,minimal,badge_gold',
+            'template' => 'nullable|string|max:50',
+            'primary_color' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'secondary_color' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'card_bg_color' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'orientation' => 'required|in:portrait,landscape',
+            'photo_shape' => 'required|in:rounded,circle,square',
+            'bg_pattern' => 'required|in:none,dots,grid,watermark',
+            'student_card_title' => 'required|string|max:80',
+            'teacher_card_title' => 'required|string|max:80',
+            'valid_until' => 'required|string|max:80',
+            'principal_label' => 'required|string|max:80',
+            'back_note' => 'nullable|string|max:400',
+            'footer_text' => 'nullable|string|max:120',
+            'logo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+            'signature' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+            'remove_logo' => 'nullable|boolean',
+            'remove_signature' => 'nullable|boolean',
+        ]);
+
+        $logoPath = $current['logo_path'] ?? $institution->logo;
+        if ($request->boolean('remove_logo')) {
+            $logoPath = null;
+        }
+        if ($request->hasFile('logo')) {
+            $logoPath = $request->file('logo')->store('branding/id-cards/logos', 'public');
+        }
+
+        $signaturePath = $current['signature_path'] ?? null;
+        if ($request->boolean('remove_signature')) {
+            $signaturePath = null;
+        }
+        if ($request->hasFile('signature')) {
+            $signaturePath = $request->file('signature')->store('branding/id-cards/signatures', 'public');
+        }
+
+        $settings = [
+            'design_style' => $validated['design_style'],
+            'template' => $validated['template'] ?? 'custom',
+            'primary_color' => $validated['primary_color'],
+            'secondary_color' => $validated['secondary_color'],
+            'card_bg_color' => $validated['card_bg_color'],
+            'orientation' => $validated['orientation'],
+            'photo_shape' => $validated['photo_shape'],
+            'bg_pattern' => $validated['bg_pattern'],
+            'student_card_title' => trim($validated['student_card_title']),
+            'teacher_card_title' => trim($validated['teacher_card_title']),
+            'valid_until' => trim($validated['valid_until']),
+            'principal_label' => trim($validated['principal_label']),
+            'back_note' => filled($validated['back_note'] ?? null) ? trim((string) $validated['back_note']) : null,
+            'footer_text' => filled($validated['footer_text'] ?? null) ? trim((string) $validated['footer_text']) : null,
+            'show_back' => $request->boolean('show_back'),
+            'show_qr' => $request->boolean('show_qr'),
+            'show_blood_group' => $request->boolean('show_blood_group'),
+            'show_phone' => $request->boolean('show_phone'),
+            'show_eiin' => $request->boolean('show_eiin'),
+            'show_logo' => $request->boolean('show_logo'),
+            'show_signature' => $request->boolean('show_signature'),
+            'logo_path' => $logoPath,
+            'signature_path' => $signaturePath,
+        ];
+
+        $updatePayload = ['id_card_settings' => $settings];
+        if ($request->hasFile('logo')) {
+            $updatePayload['logo'] = $logoPath;
+        }
+
+        $institution->update($updatePayload);
+
+        return back()->with('success', 'প্রতিষ্ঠানের কাস্টম আইডি কার্ড ডিজাইন সফলভাবে সংরক্ষণ করা হয়েছে!');
+    }
+
+    /**
+     * প্রতিষ্ঠানের আইডি কার্ড ডিজাইন ডিফল্ট অবস্থায় রিসেট।
+     */
+    public function resetIdCardSettings(): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $institution->update(['id_card_settings' => null]);
+
+        return back()->with('success', 'আইডি কার্ডের ডিজাইন ডিফল্ট অবস্থায় রিসেট করা হয়েছে।');
     }
 
     /**
@@ -4074,17 +4503,58 @@ class InstitutionController extends Controller
     {
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
+        $cardSettings = $institution->resolvedIdCardSettings($activeYear);
 
         $type = in_array($request->input('type'), ['student', 'teacher'], true)
             ? $request->input('type')
             : 'student';
-        $template = $this->resolveIdCardTemplate($request->input('template'));
-        $orientation = in_array($request->input('orientation'), ['portrait', 'landscape'], true)
-            ? $request->input('orientation')
+
+        $template = $this->resolveIdCardTemplate($request->input('template', $cardSettings['template'] ?? null));
+
+        $designStyle = in_array($request->input('design_style', $cardSettings['design_style'] ?? 'classic'), ['classic', 'wave', 'ribbon', 'minimal', 'badge_gold'], true)
+            ? (string) $request->input('design_style', $cardSettings['design_style'] ?? 'classic')
+            : 'classic';
+
+        $orientation = in_array($request->input('orientation', $cardSettings['orientation'] ?? 'portrait'), ['portrait', 'landscape'], true)
+            ? (string) $request->input('orientation', $cardSettings['orientation'] ?? 'portrait')
             : 'portrait';
-        $showBack = $request->boolean('show_back', true);
-        $validUntil = trim((string) $request->input('valid_until', '৩১ ডিসেম্বর, '.($activeYear?->name ?? date('Y'))));
-        $principalLabel = trim((string) $request->input('principal_label', 'অধ্যক্ষ / প্রধান শিক্ষক'));
+
+        $photoShape = in_array($request->input('photo_shape', $cardSettings['photo_shape'] ?? 'rounded'), ['rounded', 'circle', 'square'], true)
+            ? (string) $request->input('photo_shape', $cardSettings['photo_shape'] ?? 'rounded')
+            : 'rounded';
+
+        $bgPattern = in_array($request->input('bg_pattern', $cardSettings['bg_pattern'] ?? 'none'), ['none', 'dots', 'grid', 'watermark'], true)
+            ? (string) $request->input('bg_pattern', $cardSettings['bg_pattern'] ?? 'none')
+            : 'none';
+
+        $sanitizeHex = static function (mixed $value, string $fallback): string {
+            return is_string($value) && preg_match('/^#[0-9a-fA-F]{6}$/', $value) ? $value : $fallback;
+        };
+
+        $cardSettings['design_style'] = $designStyle;
+        $cardSettings['template'] = $template;
+        $cardSettings['primary_color'] = $sanitizeHex($request->input('primary_color'), (string) ($cardSettings['primary_color'] ?? '#059669'));
+        $cardSettings['secondary_color'] = $sanitizeHex($request->input('secondary_color'), (string) ($cardSettings['secondary_color'] ?? '#0f766e'));
+        $cardSettings['card_bg_color'] = $sanitizeHex($request->input('card_bg_color'), (string) ($cardSettings['card_bg_color'] ?? '#ffffff'));
+        $cardSettings['orientation'] = $orientation;
+        $cardSettings['photo_shape'] = $photoShape;
+        $cardSettings['bg_pattern'] = $bgPattern;
+        $cardSettings['student_card_title'] = trim((string) $request->input('student_card_title', $cardSettings['student_card_title'] ?? 'STUDENT IDENTITY CARD'));
+        $cardSettings['teacher_card_title'] = trim((string) $request->input('teacher_card_title', $cardSettings['teacher_card_title'] ?? 'FACULTY & STAFF ID CARD'));
+        $cardSettings['back_note'] = $request->has('back_note') ? trim((string) $request->input('back_note')) : ($cardSettings['back_note'] ?? null);
+        $cardSettings['footer_text'] = $request->has('footer_text') ? trim((string) $request->input('footer_text')) : ($cardSettings['footer_text'] ?? null);
+
+        $showBack = $request->has('show_back') ? $request->boolean('show_back') : (bool) ($cardSettings['show_back'] ?? true);
+        $cardSettings['show_back'] = $showBack;
+        $cardSettings['show_qr'] = $request->has('show_qr') ? $request->boolean('show_qr') : (bool) ($cardSettings['show_qr'] ?? true);
+        $cardSettings['show_blood_group'] = $request->has('show_blood_group') ? $request->boolean('show_blood_group') : (bool) ($cardSettings['show_blood_group'] ?? true);
+        $cardSettings['show_phone'] = $request->has('show_phone') ? $request->boolean('show_phone') : (bool) ($cardSettings['show_phone'] ?? true);
+        $cardSettings['show_eiin'] = $request->has('show_eiin') ? $request->boolean('show_eiin') : (bool) ($cardSettings['show_eiin'] ?? true);
+        $cardSettings['show_logo'] = $request->has('show_logo') ? $request->boolean('show_logo') : (bool) ($cardSettings['show_logo'] ?? true);
+        $cardSettings['show_signature'] = $request->has('show_signature') ? $request->boolean('show_signature') : (bool) ($cardSettings['show_signature'] ?? true);
+
+        $validUntil = trim((string) $request->input('valid_until', $cardSettings['valid_until'] ?? ('৩১ ডিসেম্বর, '.($activeYear?->name ?? date('Y')))));
+        $principalLabel = trim((string) $request->input('principal_label', $cardSettings['principal_label'] ?? 'অধ্যক্ষ / প্রধান শিক্ষক'));
 
         $ids = collect((array) $request->input('ids', []))
             ->filter(fn ($id) => is_numeric($id))
@@ -4114,6 +4584,7 @@ class InstitutionController extends Controller
         }
 
         $className = $classId ? $institution->academicClasses()->find($classId)?->name : null;
+        $autoDownload = $request->boolean('download', false);
 
         return view('institution.id_cards_print', compact(
             'institution',
@@ -4126,13 +4597,15 @@ class InstitutionController extends Controller
             'principalLabel',
             'students',
             'teachers',
-            'className'
+            'className',
+            'autoDownload',
+            'cardSettings'
         ));
     }
 
     private function resolveIdCardTemplate(?string $template): string
     {
-        return in_array($template, ['classic_emerald', 'modern_indigo', 'royal_teal', 'crimson_gold'], true)
+        return in_array($template, ['classic_emerald', 'modern_indigo', 'royal_teal', 'crimson_gold', 'navy_royal', 'purple_slate', 'forest_gold', 'custom'], true)
             ? $template
             : 'classic_emerald';
     }
@@ -4634,12 +5107,35 @@ class InstitutionController extends Controller
     {
         $institution = $this->getActiveInstitution();
 
+        $rawName = trim((string) $request->input('name', ''));
+        $normalizedName = str_replace(
+            ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'],
+            ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+            $rawName
+        );
+
+        $mergeData = ['name' => $normalizedName];
+        if (! $request->filled('start_date') && preg_match('/^(20\d{2})/', $normalizedName, $m)) {
+            $mergeData['start_date'] = $m[1].'-01-01';
+        }
+        if (! $request->filled('end_date') && preg_match('/^(20\d{2})/', $normalizedName, $m)) {
+            $mergeData['end_date'] = $m[1].'-12-31';
+        }
+        $request->merge($mergeData);
+
         $validated = $request->validate([
             'name' => 'required|string|max:50',
             'start_date' => 'required|date',
             'end_date' => 'required|date|after:start_date',
             'is_current' => 'nullable|boolean',
         ]);
+
+        $existing = $institution->academicYears()->where('name', $validated['name'])->first();
+        if ($existing) {
+            session(['active_academic_year_id' => $existing->id]);
+
+            return back()->with('success', "শিক্ষাবর্ষ '{$validated['name']}' ইতিমধ্যেই যুক্ত আছে এবং বর্তমানে সক্রিয় করা হয়েছে।");
+        }
 
         $isCurrent = $request->boolean('is_current');
 
@@ -4655,11 +5151,11 @@ class InstitutionController extends Controller
             'status' => 'active',
         ]);
 
-        if ($isCurrent) {
+        if ($isCurrent || $request->boolean('switch_immediately')) {
             session(['active_academic_year_id' => $year->id]);
         }
 
-        return back()->with('success', "নতুন শিক্ষাবর্ষ '{$validated['name']}' সফলভাবে তৈরি হয়েছে! পূর্ববর্তী শিক্ষাবর্ষের সকল তথ্য অক্ষুণ্ণ ও সংরক্ষিত রয়েছে।");
+        return back()->with('success', "নতুন শিক্ষাবর্ষ '{$validated['name']}' সফলভাবে তৈরি হয়েছে! এখন প্রতিষ্ঠানের সকল পেজে '{$validated['name']}' শিক্ষাবর্ষ দেখা যাবে।");
     }
 
     /**
@@ -5781,7 +6277,7 @@ class InstitutionController extends Controller
             // UTF-8 BOM for proper Bengali rendering in Microsoft Excel
             fwrite($handle, "\xEF\xBB\xBF");
 
-            $headers = ['মেধাক্রম', 'রোল', 'শিক্ষার্থীর নাম', 'শাখা'];
+            $headers = ['মেধাক্রম', 'রোল', 'শিক্ষার্থীর নাম'];
             foreach ($report['subjects'] as $sub) {
                 $headers[] = $sub['name'].' (পূর্ণমান '.$sub['full_marks'].')';
             }
@@ -7269,9 +7765,9 @@ class InstitutionController extends Controller
             }
         }
 
-        $activeTab = in_array($request->input('tab'), ['fees', 'ledger', 'statement', 'heads'], true)
+        $activeTab = in_array($request->input('tab'), ['class_accounts', 'fees', 'student_ledger', 'ledger', 'statement', 'heads'], true)
             ? (string) $request->input('tab')
-            : 'fees';
+            : 'class_accounts';
         $fromDate = $request->filled('from_date')
             ? Carbon::parse((string) $request->input('from_date'))->toDateString()
             : now()->startOfMonth()->toDateString();
@@ -7364,6 +7860,38 @@ class InstitutionController extends Controller
             'payroll_paid_period' => $payrollPaidInPeriod,
         ];
 
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $studentLedgerMap = $ledgerService->summarizeForStudents($students);
+        $studentLedgers = $students->map(function (Student $student) use ($studentLedgerMap): array {
+            $summary = $studentLedgerMap[$student->id] ?? [
+                'total_billed' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'advance_balance' => 0.0,
+                'net_balance' => 0.0,
+                'balance_status' => 'settled',
+                'payments_count' => 0,
+                'fees_count' => 0,
+            ];
+
+            return [
+                'student' => $student,
+                'summary' => $summary,
+            ];
+        })->values();
+
+        $recentStudentPayments = StudentFeePayment::where('institution_id', $institution->id)
+            ->with(['student.academicClass', 'fee'])
+            ->latest('paid_at')
+            ->latest('id')
+            ->take(100)
+            ->get();
+
+        $feeCategories = StudentFeeLedgerService::categories();
+        $totalStudentAdvance = round((float) collect($studentLedgerMap)->sum('advance_balance'), 2);
+        $stats['fee_advance'] = $totalStudentAdvance;
+        $classAccountSummaries = $ledgerService->summarizeByClasses($classes, $students, $studentLedgerMap);
+
         return view('institution.fees_accounts', compact(
             'institution',
             'allInstitutions',
@@ -7384,8 +7912,233 @@ class InstitutionController extends Controller
             'incomeByCategory',
             'expenseByCategory',
             'cashbookByMethod',
-            'stats'
+            'stats',
+            'studentLedgers',
+            'recentStudentPayments',
+            'feeCategories',
+            'classAccountSummaries'
         ));
+    }
+
+    /**
+     * নির্দিষ্ট শ্রেণির আলাদা হিসাবরক্ষণ (Dedicated Class Accounting Ledger)।
+     */
+    public function classAccounts(Request $request, AcademicClass $academicClass): View
+    {
+        $institution = $this->getActiveInstitution();
+        if ($academicClass->institution_id !== $institution->id) {
+            abort(404);
+        }
+
+        $allInstitutions = Institution::all();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+
+        $classesQuery = $institution->academicClasses()->orderBy('numeric_level')->orderBy('name');
+        $this->scopeToAcademicYear($classesQuery, $activeYear);
+        $classes = $classesQuery->get();
+
+        if (! $classes->contains('id', $academicClass->id)) {
+            $classes->push($academicClass);
+        }
+
+        $classStudents = $institution->students()
+            ->where('academic_class_id', $academicClass->id)
+            ->with('section')
+            ->orderBy('roll_number')
+            ->orderBy('name')
+            ->get();
+
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $studentLedgerMap = $ledgerService->summarizeForStudents($classStudents);
+        $classSummary = $ledgerService->summarizeByClasses(collect([$academicClass]), $classStudents, $studentLedgerMap)->first();
+
+        $studentLedgers = $classStudents->map(function (Student $student) use ($studentLedgerMap): array {
+            $summary = $studentLedgerMap[$student->id] ?? [
+                'total_billed' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'advance_balance' => 0.0,
+                'net_balance' => 0.0,
+                'balance_status' => 'settled',
+                'payments_count' => 0,
+                'fees_count' => 0,
+            ];
+
+            $paymentState = ($summary['total_billed'] <= 0.0 && $summary['total_paid'] <= 0.0)
+                ? 'no_fee'
+                : ($summary['total_due'] > 0.0
+                    ? ($summary['total_paid'] > 0.0 ? 'partial' : 'unpaid')
+                    : ($summary['advance_balance'] > 0.0 ? 'advance' : 'paid'));
+
+            return [
+                'student' => $student,
+                'summary' => $summary,
+                'payment_state' => $paymentState,
+            ];
+        })->values();
+
+        $classStudentIds = $classStudents->pluck('id')->all();
+
+        $classFees = collect();
+        $classPayments = collect();
+        if (! empty($classStudentIds)) {
+            $feeQuery = Fee::where('institution_id', $institution->id)
+                ->whereIn('student_id', $classStudentIds)
+                ->with(['student.section']);
+            $this->scopeToAcademicYear($feeQuery, $activeYear);
+            $classFees = $feeQuery->latest('id')->take(250)->get();
+
+            $classPayments = StudentFeePayment::where('institution_id', $institution->id)
+                ->whereIn('student_id', $classStudentIds)
+                ->with(['student', 'fee'])
+                ->latest('paid_at')
+                ->latest('id')
+                ->take(150)
+                ->get();
+        }
+
+        $feeCategories = StudentFeeLedgerService::categories();
+        $activeSubTab = in_array($request->input('section'), ['students', 'invoices', 'payments'], true)
+            ? (string) $request->input('section')
+            : 'students';
+
+        return view('institution.class_accounts', compact(
+            'institution',
+            'allInstitutions',
+            'activeYear',
+            'allAcademicYears',
+            'academicClass',
+            'classes',
+            'classStudents',
+            'classSummary',
+            'studentLedgers',
+            'classFees',
+            'classPayments',
+            'feeCategories',
+            'activeSubTab'
+        ));
+    }
+
+    /**
+     * শ্রেণিভিত্তিক হিসাবরক্ষণ প্রিন্ট ভিউ (Printable Class Accounting Statement)।
+     */
+    public function printClassAccounts(Request $request, AcademicClass $academicClass): View
+    {
+        $institution = $this->getActiveInstitution();
+        if ($academicClass->institution_id !== $institution->id) {
+            abort(404);
+        }
+
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $classStudents = $institution->students()
+            ->where('academic_class_id', $academicClass->id)
+            ->with('section')
+            ->orderBy('roll_number')
+            ->orderBy('name')
+            ->get();
+
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $studentLedgerMap = $ledgerService->summarizeForStudents($classStudents);
+        $classSummary = $ledgerService->summarizeByClasses(collect([$academicClass]), $classStudents, $studentLedgerMap)->first();
+
+        $studentLedgers = $classStudents->map(function (Student $student) use ($studentLedgerMap): array {
+            $summary = $studentLedgerMap[$student->id] ?? [
+                'total_billed' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'advance_balance' => 0.0,
+                'net_balance' => 0.0,
+                'balance_status' => 'settled',
+                'payments_count' => 0,
+                'fees_count' => 0,
+            ];
+
+            $paymentState = ($summary['total_billed'] <= 0.0 && $summary['total_paid'] <= 0.0)
+                ? 'no_fee'
+                : ($summary['total_due'] > 0.0
+                    ? ($summary['total_paid'] > 0.0 ? 'partial' : 'unpaid')
+                    : ($summary['advance_balance'] > 0.0 ? 'advance' : 'paid'));
+
+            return [
+                'student' => $student,
+                'summary' => $summary,
+                'payment_state' => $paymentState,
+            ];
+        })->values();
+
+        return view('institution.class_accounts_print', compact(
+            'institution',
+            'activeYear',
+            'academicClass',
+            'classSummary',
+            'studentLedgers'
+        ));
+    }
+
+    /**
+     * শ্রেণিভিত্তিক হিসাবরক্ষণ CSV এক্সপোর্ট (Excel UTF-8 BOM)।
+     */
+    public function exportClassAccountsCsv(Request $request, AcademicClass $academicClass): StreamedResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ($academicClass->institution_id !== $institution->id) {
+            abort(404);
+        }
+
+        $classStudents = $institution->students()
+            ->where('academic_class_id', $academicClass->id)
+            ->with('section')
+            ->orderBy('roll_number')
+            ->orderBy('name')
+            ->get();
+
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $studentLedgerMap = $ledgerService->summarizeForStudents($classStudents);
+        $slug = Str::slug($academicClass->name) ?: 'class-'.$academicClass->id;
+        $filename = "class-accounts-{$slug}-".now()->format('Y-m-d').'.csv';
+
+        return response()->streamDownload(function () use ($classStudents, $studentLedgerMap, $academicClass): void {
+            $handle = fopen('php://output', 'w');
+            if ($handle === false) {
+                return;
+            }
+
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, ['শ্রেণি', 'রোল', 'ভর্তি নং', 'শিক্ষার্থীর নাম', 'অভিভাবকের ফোন', 'মোট ধার্য (৳)', 'মোট পরিশোধিত (৳)', 'বকেয়া (৳)', 'অগ্রিম (৳)', 'অবস্থা']);
+
+            foreach ($classStudents as $st) {
+                $sum = $studentLedgerMap[$st->id] ?? [
+                    'total_billed' => 0.0,
+                    'total_paid' => 0.0,
+                    'total_due' => 0.0,
+                    'advance_balance' => 0.0,
+                ];
+
+                $statusLabel = ($sum['total_billed'] <= 0.0 && $sum['total_paid'] <= 0.0)
+                    ? 'ফি নির্ধারিত নয়'
+                    : ($sum['total_due'] > 0.0
+                        ? ($sum['total_paid'] > 0.0 ? 'আংশিক পরিশোধিত' : 'বকেয়া')
+                        : ($sum['advance_balance'] > 0.0 ? 'অগ্রিম জমা' : 'পরিশোধিত'));
+
+                fputcsv($handle, [
+                    $academicClass->name,
+                    $st->roll_number,
+                    $st->admission_number,
+                    $st->name,
+                    $st->guardian_phone ?? '',
+                    $sum['total_billed'],
+                    $sum['total_paid'],
+                    $sum['total_due'],
+                    $sum['advance_balance'],
+                    $statusLabel,
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
     /**
@@ -7447,16 +8200,24 @@ class InstitutionController extends Controller
             }
         });
 
+        $successMessage = "‘{$title}’ বাবদ {$created} জন শিক্ষার্থীর ফি ইনভয়েস তৈরি হয়েছে".($skipped > 0 ? " ({$skipped} জনের পূর্বেই তৈরি ছিল)।" : '।');
+
+        if ($request->filled('redirect_class_id')) {
+            $redirectClassId = $request->integer('redirect_class_id');
+            if (AcademicClass::where('institution_id', $institution->id)->whereKey($redirectClassId)->exists()) {
+                return redirect()
+                    ->route('institution.fees-accounts.class', $redirectClassId)
+                    ->with('success', $successMessage);
+            }
+        }
+
         return redirect()
             ->route('institution.fees-accounts', ['tab' => 'fees'])
-            ->with(
-                'success',
-                "‘{$title}’ বাবদ {$created} জন শিক্ষার্থীর ফি ইনভয়েস তৈরি হয়েছে".($skipped > 0 ? " ({$skipped} জনের পূর্বেই তৈরি ছিল)।" : '।')
-            );
+            ->with('success', $successMessage);
     }
 
     /**
-     * শিক্ষার্থীর ফি গ্রহণ (পূর্ণ বা আংশিক) এবং স্বয়ংক্রিয়ভাবে আয় লেজারে পোস্টিং।
+     * শিক্ষার্থীর ফি গ্রহণ (পূর্ণ, আংশিক বা অগ্রিম/অতিরিক্ত) এবং স্বয়ংক্রিয়ভাবে আয় লেজারে পোস্টিং।
      */
     public function collectFeeWithLedger(Request $request, Fee $fee): RedirectResponse
     {
@@ -7473,56 +8234,135 @@ class InstitutionController extends Controller
         ]);
 
         $received = (float) $validated['received_amount'];
-        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
-        $actualApplied = min($received, $remaining > 0 ? $remaining : (float) $fee->amount);
+        $student = $fee->student;
 
-        if ($actualApplied <= 0) {
-            return back()->with('error', 'এই ইনভয়েসটির কোনো বকেয়া অবশিষ্ট নেই।');
+        if (! $student) {
+            return back()->with('error', 'এই ইনভয়েসের শিক্ষার্থী পাওয়া যায়নি।');
         }
 
-        $trxId = ! empty($validated['transaction_id'])
-            ? trim($validated['transaction_id'])
-            : 'TRX-'.strtoupper(Str::random(8));
-
-        DB::transaction(function () use ($institution, $fee, $actualApplied, $validated, $trxId): void {
-            $newPaidTotal = min((float) $fee->amount, (float) $fee->paid_amount + $actualApplied);
-            $newStatus = $newPaidTotal >= (float) $fee->amount ? 'paid' : 'partial';
-
-            $fee->update([
-                'paid_amount' => $newPaidTotal,
-                'status' => $newStatus,
-                'payment_method' => $validated['payment_method'],
-                'transaction_id' => $trxId,
-                'paid_at' => now(),
-            ]);
-
-            $feeHead = $institution->accountHeads()
-                ->where('type', 'income')
-                ->where('name', 'like', '%ফি%')
-                ->first();
-
-            AccountTransaction::create([
-                'institution_id' => $institution->id,
-                'academic_year_id' => $fee->academic_year_id,
-                'account_head_id' => $feeHead?->id,
+        $payment = app(StudentFeeLedgerService::class)->collectPayment(
+            $institution,
+            $student,
+            [
                 'fee_id' => $fee->id,
-                'voucher_no' => 'VCH-INC-'.date('Ymd').'-'.strtoupper(Str::random(5)),
-                'type' => 'income',
-                'category_name' => $feeHead?->name ?? 'শিক্ষার্থী ফি আদায়',
-                'title' => "{$fee->title} ({$fee->invoice_no})",
-                'amount' => $actualApplied,
+                'received_amount' => $received,
                 'payment_method' => $validated['payment_method'],
-                'transaction_ref' => $trxId,
-                'party_name' => $fee->student?->name ?? 'শিক্ষার্থী',
-                'transaction_date' => now()->toDateString(),
-                'notes' => $validated['notes'] ?? 'ফি কালেকশন থেকে স্বয়ংক্রিয় পোস্টিং',
-                'recorded_by' => Auth::user()?->name ?? 'হিসাবরক্ষক',
-            ]);
-        });
+                'transaction_id' => $validated['transaction_id'] ?? null,
+                'notes' => $validated['notes'] ?? null,
+                'academic_year_id' => $fee->academic_year_id,
+            ],
+            Auth::user(),
+            StudentFeePayment::SOURCE_INSTITUTION_PANEL,
+        );
+
+        $successMessage = "ইনভয়েস {$fee->invoice_no} বাবদ ৳".number_format($received, 0)." গ্রহণ করা হয়েছে! রসিদ: {$payment->receipt_no}";
+
+        if ($request->filled('redirect_class_id')) {
+            $redirectClassId = $request->integer('redirect_class_id');
+            if (AcademicClass::where('institution_id', $institution->id)->whereKey($redirectClassId)->exists()) {
+                return redirect()
+                    ->route('institution.fees-accounts.class', ['academicClass' => $redirectClassId, 'section' => 'invoices'])
+                    ->with('success', $successMessage);
+            }
+        }
 
         return redirect()
             ->route('institution.fees-accounts', ['tab' => 'fees'])
-            ->with('success', "ইনভয়েস {$fee->invoice_no} বাবদ ৳".number_format($actualApplied, 0).' গ্রহণ ও লেজারে পোস্ট করা হয়েছে!');
+            ->with('success', $successMessage);
+    }
+
+    /**
+     * শিক্ষার্থীভিত্তিক সরাসরি ফি যোগ বা পেমেন্ট গ্রহণ (প্রতিষ্ঠান প্যানেল থেকে — স্টুডেন্ট অ্যাপ, শিক্ষক অ্যাপ ও সুপার অ্যাডমিনে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে)।
+     */
+    public function collectStudentDirectPayment(Request $request): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $activeYear = $this->getActiveAcademicYear($institution);
+
+        $validated = $request->validate([
+            'student_id' => 'required|integer|exists:students,id',
+            'action_type' => 'required|in:collect,charge',
+            'category' => 'required|string|max:80',
+            'title' => 'required|string|max:200',
+            'bill_amount' => 'nullable|numeric|min:0|max:5000000',
+            'received_amount' => 'nullable|numeric|min:0|max:5000000',
+            'payment_method' => 'nullable|in:Cash,Bank,bKash,Nagad,Rocket',
+            'transaction_id' => 'nullable|string|max:100',
+            'due_date' => 'nullable|date',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        $student = $institution->students()->findOrFail($validated['student_id']);
+        $ledgerService = app(StudentFeeLedgerService::class);
+
+        if ($validated['action_type'] === 'charge') {
+            $billAmount = (float) ($validated['bill_amount'] ?? 0);
+            if ($billAmount <= 0) {
+                return back()->with('error', 'নির্ধারিত ফি পরিমাণ কমপক্ষে ১ টাকা হতে হবে।');
+            }
+
+            $ledgerService->createFeeCharge($institution, $student, [
+                'title' => $validated['title'],
+                'category' => $validated['category'],
+                'amount' => $billAmount,
+                'due_date' => $validated['due_date'] ?? now()->toDateString(),
+                'notes' => $validated['notes'] ?? null,
+                'academic_year_id' => $activeYear?->id,
+            ]);
+
+            $successMessage = "{$student->name}-এর জন্য {$validated['title']} (৳".number_format($billAmount, 0).') সফলভাবে যোগ করা হয়েছে!';
+
+            if ($request->filled('redirect_class_id')) {
+                $redirectClassId = $request->integer('redirect_class_id');
+                if (AcademicClass::where('institution_id', $institution->id)->whereKey($redirectClassId)->exists()) {
+                    return redirect()
+                        ->route('institution.fees-accounts.class', $redirectClassId)
+                        ->with('success', $successMessage);
+                }
+            }
+
+            return redirect()
+                ->route('institution.fees-accounts', ['tab' => 'student_ledger'])
+                ->with('success', $successMessage);
+        }
+
+        $receivedAmount = (float) ($validated['received_amount'] ?? 0);
+        if ($receivedAmount <= 0) {
+            return back()->with('error', 'জমার পরিমাণ কমপক্ষে ১ টাকা হতে হবে।');
+        }
+
+        $payment = $ledgerService->collectPayment(
+            $institution,
+            $student,
+            [
+                'title' => $validated['title'],
+                'category' => $validated['category'],
+                'bill_amount' => isset($validated['bill_amount']) && $validated['bill_amount'] !== '' ? (float) $validated['bill_amount'] : null,
+                'received_amount' => $receivedAmount,
+                'payment_method' => $validated['payment_method'] ?? 'Cash',
+                'transaction_id' => $validated['transaction_id'] ?? null,
+                'due_date' => $validated['due_date'] ?? now()->toDateString(),
+                'notes' => $validated['notes'] ?? null,
+                'academic_year_id' => $activeYear?->id,
+            ],
+            Auth::user(),
+            StudentFeePayment::SOURCE_INSTITUTION_PANEL,
+        );
+
+        $successMessage = "{$student->name} এর ৳".number_format($receivedAmount, 0)." জমা রেকর্ড হয়েছে! রসিদ: {$payment->receipt_no}";
+
+        if ($request->filled('redirect_class_id')) {
+            $redirectClassId = $request->integer('redirect_class_id');
+            if (AcademicClass::where('institution_id', $institution->id)->whereKey($redirectClassId)->exists()) {
+                return redirect()
+                    ->route('institution.fees-accounts.class', $redirectClassId)
+                    ->with('success', $successMessage);
+            }
+        }
+
+        return redirect()
+            ->route('institution.fees-accounts', ['tab' => 'student_ledger'])
+            ->with('success', $successMessage);
     }
 
     /**
@@ -7749,6 +8589,113 @@ class InstitutionController extends Controller
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    /**
+     * অভিযোগ ও সাপোর্ট বক্স — প্রতিষ্ঠানের যেকোনো সমস্যা সুপার অ্যাডমিন প্যানেলে সরাসরি পাঠানো ও সমাধান দেখা।
+     */
+    public function complaints(): View
+    {
+        $institution = $this->getActiveInstitution();
+        $allInstitutions = Institution::all();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+
+        $complaints = Complaint::with([
+            'histories' => fn ($q) => $q->where('is_internal', false)->latest('id'),
+            'resolvedBy:id,name',
+        ])
+            ->where('institution_id', $institution->id)
+            ->where('complainant_type', 'institution')
+            ->latest('id')
+            ->get();
+
+        $supportPhone = Complaint::SUPPORT_PHONE;
+        $supportEmail = Complaint::SUPPORT_EMAIL;
+
+        return view('institution.complaints', compact(
+            'institution',
+            'allInstitutions',
+            'activeYear',
+            'allAcademicYears',
+            'complaints',
+            'supportPhone',
+            'supportEmail'
+        ));
+    }
+
+    /**
+     * প্রতিষ্ঠান প্যানেল থেকে নতুন অভিযোগ (তথ্য, ছবি, ভিডিও বা ফাইলসহ) সুপার অ্যাডমিনে প্রেরণ।
+     */
+    public function storeComplaint(Request $request): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $user = Auth::user();
+
+        $validated = $request->validate([
+            'category' => ['required', 'in:'.implode(',', Complaint::CATEGORIES)],
+            'problem_area' => ['nullable', 'string', 'max:120'],
+            'priority' => ['required', 'in:'.implode(',', Complaint::PRIORITIES)],
+            'subject' => ['required', 'string', 'max:255'],
+            'description' => ['required', 'string', 'max:4000'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'attachments' => ['nullable', 'array', 'max:5'],
+            'attachments.*' => ['file', 'max:25600', 'mimes:jpg,jpeg,png,webp,gif,mp4,mov,webm,3gp,mkv,avi,pdf,doc,docx'],
+        ]);
+
+        $storedAttachments = $request->hasFile('attachments')
+            ? Complaint::storeUploadedAttachments((array) $request->file('attachments'))
+            : [];
+
+        $complaint = DB::transaction(function () use ($institution, $user, $validated, $storedAttachments): Complaint {
+            $complaint = Complaint::create([
+                'ticket_no' => Complaint::generateTicketNumber(),
+                'complainant_type' => 'institution',
+                'institution_id' => $institution->id,
+                'complainant_user_id' => $user?->id,
+                'complainant_name' => $user?->name ?: $institution->name,
+                'complainant_phone' => filled($validated['phone'] ?? null) ? trim((string) $validated['phone']) : ($user?->phone ?? $institution->phone),
+                'complainant_email' => $user?->email ?? $institution->email,
+                'category' => $validated['category'],
+                'problem_area' => filled($validated['problem_area'] ?? null) ? trim((string) $validated['problem_area']) : null,
+                'priority' => $validated['priority'],
+                'status' => 'open',
+                'subject' => trim($validated['subject']),
+                'description' => trim($validated['description']),
+                'attachments' => ! empty($storedAttachments) ? $storedAttachments : null,
+                'created_by_user_id' => $user?->id,
+            ]);
+
+            $complaint->recordHistory(
+                action: 'submitted',
+                note: 'প্রতিষ্ঠান অ্যাডমিন প্যানেল থেকে নতুন অভিযোগ দাখিল করা হয়েছে।',
+                fromStatus: null,
+                toStatus: 'open',
+                actor: $user,
+                isInternal: false
+            );
+
+            return $complaint;
+        });
+
+        ActivityLogger::record(
+            'support',
+            'complaint.submitted_via_institution_panel',
+            "প্রতিষ্ঠান অভিযোগ {$complaint->ticket_no} ({$complaint->subject}) সুপার অ্যাডমিন প্যানেলে পাঠানো হয়েছে।",
+            $complaint,
+            $institution->id,
+            [
+                'ticket_no' => $complaint->ticket_no,
+                'priority' => $complaint->priority,
+                'attachments_count' => count($storedAttachments),
+            ],
+            'info',
+            $user
+        );
+
+        return redirect()
+            ->route('institution.complaints')
+            ->with('success', "আপনার অভিযোগ ({$complaint->ticket_no}) সফলভাবে সুপার অ্যাডমিন প্যানেলে পাঠানো হয়েছে!");
     }
 
     /**

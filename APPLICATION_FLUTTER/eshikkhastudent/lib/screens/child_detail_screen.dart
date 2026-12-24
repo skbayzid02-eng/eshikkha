@@ -3,7 +3,9 @@ import '../localization/app_localizations.dart';
 import '../models/child_model.dart';
 import 'academic_details_screen.dart';
 import 'attendance_detail_screen.dart';
+import 'guardian_notification_screen.dart';
 import 'student_dashboard_screen.dart';
+import 'student_fees_screen.dart';
 
 class ChildDetailScreen extends StatefulWidget {
   final ChildSummary child;
@@ -135,6 +137,21 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             actions: [
+              IconButton(
+                icon: const Icon(Icons.notifications_active_outlined, color: Color(0xFF2563EB)),
+                tooltip: AppLanguage.t('Child Update Notifications', 'সন্তানের আপডেট নোটিফিকেশন'),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => GuardianNotificationScreen(
+                        studentId: _currentChild.studentId,
+                        studentName: _currentChild.name,
+                      ),
+                    ),
+                  );
+                },
+              ),
               // Fast Child Switcher in Top Bar
               PopupMenuButton<ChildSummary>(
                 icon: const Icon(Icons.swap_horiz, color: Color(0xFF2563EB)),
@@ -431,6 +448,32 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
             ] else ...[
               const Text('All institutional fees are paid up to date.', style: TextStyle(color: Color(0xFF059669), fontSize: 13)),
             ],
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => StudentFeesScreen(
+                      studentId: _currentChild.studentId,
+                      studentName: _currentChild.name,
+                      isGuardianMode: true,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.receipt_long_rounded, size: 18),
+              label: Text(
+                AppLanguage.t('View Full Fee & Payment History', 'সম্পূর্ণ ফি, বকেয়া ও জমার ইতিহাস দেখুন'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF059669),
+                side: const BorderSide(color: Color(0xFF059669)),
+                minimumSize: const Size.fromHeight(44),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
           ],
         ),
       ),

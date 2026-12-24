@@ -8,6 +8,26 @@ final Map<String, String> _memoryStorage = {};
 bool _diskLoaded = false;
 
 File _storageFile() {
+  if (Platform.isAndroid) {
+    try {
+      final filesDir = Directory(
+        '${Directory.systemTemp.parent.path}${Platform.pathSeparator}files${Platform.pathSeparator}eshikkha_teacher_offline',
+      );
+      if (!filesDir.existsSync()) {
+        filesDir.createSync(recursive: true);
+      }
+      final newFile = File('${filesDir.path}${Platform.pathSeparator}store.json');
+      if (!newFile.existsSync()) {
+        final oldFile = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}eshikkha_teacher_offline${Platform.pathSeparator}store.json',
+        );
+        if (oldFile.existsSync()) {
+          oldFile.copySync(newFile.path);
+        }
+      }
+      return newFile;
+    } catch (_) {}
+  }
   final dir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}eshikkha_teacher_offline');
   if (!dir.existsSync()) {
     dir.createSync(recursive: true);

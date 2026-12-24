@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Homework extends Model
 {
@@ -19,6 +20,9 @@ class Homework extends Model
         'section_id',
         'teacher_id',
         'subject',
+        'book_name',
+        'chapter_name',
+        'page_number',
         'title',
         'description',
         'assigned_date',
@@ -61,5 +65,10 @@ class Homework extends Model
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
+    }
+
+    public function submissions(): HasMany
+    {
+        return $this->hasMany(HomeworkSubmission::class);
     }
 }

@@ -24,6 +24,7 @@ use App\Models\PlatformTransaction;
 use App\Models\Student;
 use App\Models\StudentAppDevice;
 use App\Models\StudentAppSubscription;
+use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
 use App\Models\StudentMessage;
 use App\Models\Teacher;
@@ -35,6 +36,7 @@ use App\Services\ActivityLogger;
 use App\Services\DatabaseBackupService;
 use App\Services\NationalCommunicationService;
 use App\Services\NationalStatisticsService;
+use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -1360,8 +1362,10 @@ class SuperAdminController extends Controller
 
         $fees = Fee::where('student_id', $student->id)
             ->latest('due_date')
-            ->take(15)
+            ->take(25)
             ->get();
+
+        $feeLedger = app(StudentFeeLedgerService::class)->buildStudentLedger($student);
 
         $homeworks = $student->academic_class_id
             ? Homework::where('institution_id', $student->institution_id)
@@ -1393,6 +1397,7 @@ class SuperAdminController extends Controller
             'attendanceRate',
             'examResults',
             'fees',
+            'feeLedger',
             'homeworks',
             'routines',
             'leaves',
@@ -2287,6 +2292,107 @@ class SuperAdminController extends Controller
                 });
             })
             ->latest('id');
+    }
+
+    /**
+     * ন্যাশনাল শিক্ষার্থী ফি, বকেয়া, অগ্রিম জমা ও সকল লেনদেন (প্রতিষ্ঠান প্যানেল, শিক্ষক অ্যাপ ও স্টুডেন্ট অ্যাপ থেকে সিঙ্ককৃত)।
+     */
+    public function studentFees(Request $request): View
+    {
+        $this->ensureSuperAdminAuthenticated();
+
+        $institutionId = $request->filled('institution_id') ? (int) $request->query('institution_id') : null;
+        $sourceFilter = in_array($request->query('source'), ['teacher_app', 'institution_panel', 'student_app', 'guardian_app'], true)
+            ? (string) $request->query('source')
+            : '';
+        $balanceStatus = in_array($request->query('balance_status'), ['due', 'advance', 'settled'], true)
+            ? (string) $request->query('balance_status')
+            : '';
+        $search = trim((string) $request->query('search', ''));
+
+        $institutions = Institution::orderBy('name')->get(['id', 'name', 'code']);
+
+        $studentsQuery = Student::with(['institution:id,name,code', 'academicClass:id,name'])
+            ->when($institutionId, fn ($q) => $q->where('institution_id', $institutionId))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('name', 'like', "%{$search}%")
+                        ->orWhere('admission_number', 'like', "%{$search}%")
+                        ->orWhere('roll_number', 'like', "%{$search}%");
+                });
+            })
+            ->orderByDesc('id');
+
+        $students = $studentsQuery->take(250)->get();
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $summaryMap = $ledgerService->summarizeForStudents($students);
+
+        $studentRows = $students->map(function (Student $student) use ($summaryMap): array {
+            $summary = $summaryMap[$student->id] ?? [
+                'total_billed' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'advance_balance' => 0.0,
+                'net_balance' => 0.0,
+                'balance_status' => 'settled',
+                'payments_count' => 0,
+                'fees_count' => 0,
+            ];
+
+            return [
+                'student' => $student,
+                'summary' => $summary,
+            ];
+        })->filter(function (array $row) use ($balanceStatus): bool {
+            if ($balanceStatus !== '' && $row['summary']['balance_status'] !== $balanceStatus) {
+                return false;
+            }
+
+            return ($row['summary']['fees_count'] > 0 || $row['summary']['payments_count'] > 0) || $balanceStatus !== '';
+        })->values();
+
+        $paymentsQuery = StudentFeePayment::with(['institution:id,name,code', 'student:id,name,roll_number,admission_number', 'fee:id,invoice_no'])
+            ->when($institutionId, fn ($q) => $q->where('institution_id', $institutionId))
+            ->when($sourceFilter !== '', fn ($q) => $q->where('source', $sourceFilter))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('receipt_no', 'like', "%{$search}%")
+                        ->orWhere('title', 'like', "%{$search}%")
+                        ->orWhere('collected_by_name', 'like', "%{$search}%")
+                        ->orWhereHas('student', fn ($sq) => $sq->where('name', 'like', "%{$search}%")->orWhere('admission_number', 'like', "%{$search}%"));
+                });
+            })
+            ->latest('paid_at')
+            ->latest('id');
+
+        $payments = (clone $paymentsQuery)->take(120)->get();
+
+        $teacherAppBase = StudentFeePayment::where('source', StudentFeePayment::SOURCE_TEACHER_APP)
+            ->when($institutionId, fn ($q) => $q->where('institution_id', $institutionId));
+
+        $kpi = [
+            'students_count' => $studentRows->count(),
+            'total_billed' => round((float) $studentRows->sum(fn ($r) => $r['summary']['total_billed']), 2),
+            'total_paid' => round((float) $studentRows->sum(fn ($r) => $r['summary']['total_paid']), 2),
+            'total_due' => round((float) $studentRows->sum(fn ($r) => $r['summary']['total_due']), 2),
+            'total_advance' => round((float) $studentRows->sum(fn ($r) => $r['summary']['advance_balance']), 2),
+            'due_students_count' => $studentRows->filter(fn ($r) => $r['summary']['total_due'] > 0)->count(),
+            'advance_students_count' => $studentRows->filter(fn ($r) => $r['summary']['advance_balance'] > 0)->count(),
+            'payments_count' => $payments->count(),
+            'teacher_app_collected' => round((float) (clone $teacherAppBase)->sum('amount'), 2),
+            'teacher_app_count' => (clone $teacherAppBase)->count(),
+        ];
+
+        return view('superadmin.student_fees', compact(
+            'institutions',
+            'institutionId',
+            'sourceFilter',
+            'balanceStatus',
+            'search',
+            'studentRows',
+            'payments',
+            'kpi'
+        ));
     }
 
     /**

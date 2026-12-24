@@ -124,7 +124,6 @@
                         <th class="p-3">শিক্ষার্থীর নাম</th>
                         <th class="p-3">ভর্তি নম্বর</th>
                         <th class="p-3">শ্রেণি</th>
-                        <th class="p-3">শাখা</th>
                         <th class="p-3">এনরোলমেন্ট তারিখ</th>
                         <th class="p-3">স্ট্যাটাস</th>
                     </tr>
@@ -136,7 +135,6 @@
                         <td class="p-3 font-semibold text-slate-900">{{ $enr->student?->name }}</td>
                         <td class="p-3 font-mono text-slate-600">{{ $enr->student?->admission_number }}</td>
                         <td class="p-3 font-semibold text-indigo-600">{{ $enr->academicClass?->name }}</td>
-                        <td class="p-3 text-slate-600">{{ $enr->section?->name ?? 'সাধারণ শাখা' }}</td>
                         <td class="p-3 text-slate-500">{{ $enr->enrollment_date ? date('d M Y', strtotime($enr->enrollment_date)) : '—' }}</td>
                         <td class="p-3">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800">
@@ -224,20 +222,9 @@
                     </select>
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-slate-700 font-bold mb-1">নতুন রোল নম্বর:</label>
-                        <input type="number" name="roll_number" placeholder="যেমন: ১" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-mono focus:outline-none focus:border-indigo-500">
-                    </div>
-                    <div>
-                        <label class="block text-slate-700 font-bold mb-1">শাখা (ঐচ্ছিক):</label>
-                        <select name="section_id" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500">
-                            <option value="">-- শাখা নির্বাচন করুন --</option>
-                            @foreach($classes->flatMap->sections as $sec)
-                            <option value="{{ $sec->id }}">{{ $sec->name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
+                <div>
+                    <label class="block text-slate-700 font-bold mb-1">নতুন রোল নম্বর:</label>
+                    <input type="number" name="roll_number" placeholder="যেমন: ১" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-mono focus:outline-none focus:border-indigo-500">
                 </div>
 
                 <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">

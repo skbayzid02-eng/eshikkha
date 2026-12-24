@@ -16,6 +16,7 @@ class StudentProfile {
   final String institutionCode;
   final String institutionType;
   final String institutionEiin;
+  final bool hasHostel;
   final String guardianName;
   final String? fatherName;
   final String? motherName;
@@ -40,6 +41,7 @@ class StudentProfile {
     required this.institutionCode,
     required this.institutionType,
     required this.institutionEiin,
+    this.hasHostel = false,
     required this.guardianName,
     this.fatherName,
     this.motherName,
@@ -60,7 +62,7 @@ class StudentProfile {
       rollNumber: json['roll_number'] ?? 1,
       gender: json['gender'] ?? 'male',
       bloodGroup: json['blood_group'] ?? 'B+',
-      photo: json['photo'] ?? 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=200',
+      photo: (json['photo_url'] ?? json['photo'] ?? '').toString(),
       address: json['address'] ?? 'Dhanmondi, Dhaka',
       status: json['status'] ?? 'active',
       className: cls['name'] ?? json['class_name'] ?? 'Class 11 (HSC Science)',
@@ -78,6 +80,7 @@ class StudentProfile {
       institutionCode: inst['code'] ?? 'DRMC-101',
       institutionType: inst['type'] ?? 'college',
       institutionEiin: inst['eiin'] ?? '108252',
+      hasHostel: inst['has_hostel'] == true || inst['has_hostel'] == 1 || inst['has_hostel'] == 'true',
       guardianName: guard['name'] ?? json['guardian_name'] ?? 'Md. Rafiqul Islam Chowdhury',
       fatherName: json['father_name'] ?? guard['father_name'] ?? guard['name'] ?? 'Md. Rafiqul Islam Chowdhury',
       motherName: json['mother_name'] ?? guard['mother_name'] ?? 'Rokeya Begum',
@@ -90,34 +93,163 @@ class StudentProfile {
 class HomeworkItem {
   final int id;
   final String subject;
+  final String? bookName;
+  final String? chapterName;
+  final String? pageNumber;
   final String title;
   final String description;
+  final String assignedDate;
   final String dueDate;
   final int totalMarks;
-  String status; // 'due', 'overdue', 'submitted'
+  final String teacherName;
+  final String? className;
+  final String? sectionName;
+  final String timelineStatus; // 'past', 'today', 'upcoming'
+  String status; // 'due', 'overdue', 'submitted', 'checked', 'graded'
   final String colorTheme; // 'orange', 'blue', 'amber', 'teal'
+  String? answerText;
+  String? attachmentUrl;
+  String? attachmentName;
+  String? attachmentType;
+  int? marksObtained;
+  String? teacherFeedback;
+  String? submittedAt;
+  String? gradedAt;
 
   HomeworkItem({
     required this.id,
     required this.subject,
+    this.bookName,
+    this.chapterName,
+    this.pageNumber,
     required this.title,
     required this.description,
+    this.assignedDate = '',
     required this.dueDate,
     required this.totalMarks,
+    this.teacherName = 'শিক্ষক',
+    this.className,
+    this.sectionName,
+    this.timelineStatus = 'today',
     required this.status,
     required this.colorTheme,
+    this.answerText,
+    this.attachmentUrl,
+    this.attachmentName,
+    this.attachmentType,
+    this.marksObtained,
+    this.teacherFeedback,
+    this.submittedAt,
+    this.gradedAt,
   });
 
   factory HomeworkItem.fromJson(Map<String, dynamic> json) {
+    final cls = json['academic_class'] is Map ? json['academic_class'] as Map : null;
+    final sec = json['section'] is Map ? json['section'] as Map : null;
+    final teacher = json['teacher'] is Map ? json['teacher'] as Map : null;
+    final rawDue = (json['due_date'] ?? '10/12/2026').toString();
+    final rawAssigned = (json['assigned_date'] ?? rawDue).toString();
     return HomeworkItem(
-      id: json['id'] ?? 0,
-      subject: json['subject'] ?? 'Subject',
-      title: json['title'] ?? 'Homework Assignment',
-      description: json['description'] ?? '',
-      dueDate: json['due_date'] ?? '10/12/2026',
-      totalMarks: json['total_marks'] ?? 25,
-      status: json['status'] ?? 'due',
-      colorTheme: json['color_theme'] ?? 'orange',
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      subject: (json['subject'] ?? 'Subject').toString(),
+      bookName: json['book_name']?.toString(),
+      chapterName: json['chapter_name']?.toString(),
+      pageNumber: json['page_number']?.toString(),
+      title: (json['title'] ?? 'Homework Assignment').toString(),
+      description: (json['description'] ?? '').toString(),
+      assignedDate: rawAssigned.length >= 10 ? rawAssigned.substring(0, 10) : rawAssigned,
+      dueDate: rawDue.length >= 10 ? rawDue.substring(0, 10) : rawDue,
+      totalMarks: (json['total_marks'] as num?)?.toInt() ?? 25,
+      teacherName: (json['teacher_name'] ?? teacher?['name'] ?? 'শিক্ষক').toString(),
+      className: (json['class_name'] ?? cls?['name'])?.toString(),
+      sectionName: (json['section_name'] ?? sec?['name'])?.toString(),
+      timelineStatus: (json['timeline_status'] ?? 'today').toString(),
+      status: (json['status'] ?? 'due').toString(),
+      colorTheme: (json['color_theme'] ?? 'orange').toString(),
+      answerText: json['answer_text']?.toString(),
+      attachmentUrl: json['attachment_url']?.toString(),
+      attachmentName: json['attachment_name']?.toString(),
+      attachmentType: json['attachment_type']?.toString(),
+      marksObtained: (json['marks_obtained'] as num?)?.toInt(),
+      teacherFeedback: json['teacher_feedback']?.toString(),
+      submittedAt: json['submitted_at']?.toString(),
+      gradedAt: json['graded_at']?.toString(),
+    );
+  }
+}
+
+class ClassReportItem {
+  final int id;
+  final String subjectName;
+  final String? bookName;
+  final String? chapterName;
+  final String? pageNumber;
+  final int periodNumber;
+  final String date;
+  final bool classConducted;
+  final String planType; // 'completed', 'cancelled', 'planned'
+  final String timelineStatus; // 'past', 'today', 'upcoming'
+  final String? topicsCovered;
+  final String? homeworkAssigned;
+  final String? nextClassPlan;
+  final String? nextClassDate;
+  final String? cancellationReason;
+  final String? remarks;
+  final String teacherName;
+  final String? className;
+  final String? sectionName;
+
+  ClassReportItem({
+    required this.id,
+    required this.subjectName,
+    this.bookName,
+    this.chapterName,
+    this.pageNumber,
+    required this.periodNumber,
+    required this.date,
+    required this.classConducted,
+    required this.planType,
+    required this.timelineStatus,
+    this.topicsCovered,
+    this.homeworkAssigned,
+    this.nextClassPlan,
+    this.nextClassDate,
+    this.cancellationReason,
+    this.remarks,
+    required this.teacherName,
+    this.className,
+    this.sectionName,
+  });
+
+  factory ClassReportItem.fromJson(Map<String, dynamic> json) {
+    final cls = json['academic_class'] is Map ? json['academic_class'] as Map : null;
+    final sec = json['section'] is Map ? json['section'] as Map : null;
+    final teacher = json['teacher'] is Map ? json['teacher'] as Map : null;
+    final rawDate = (json['date'] ?? '').toString();
+    final rawNextDate = json['next_class_date']?.toString();
+    final conducted = json['class_conducted'] == true || json['class_conducted'] == 1;
+    return ClassReportItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      subjectName: (json['subject_name'] ?? 'Subject').toString(),
+      bookName: json['book_name']?.toString(),
+      chapterName: json['chapter_name']?.toString(),
+      pageNumber: json['page_number']?.toString(),
+      periodNumber: (json['period_number'] as num?)?.toInt() ?? 1,
+      date: rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate,
+      classConducted: conducted,
+      planType: (json['plan_type'] ?? (conducted ? 'completed' : 'cancelled')).toString(),
+      timelineStatus: (json['timeline_status'] ?? 'today').toString(),
+      topicsCovered: json['topics_covered']?.toString(),
+      homeworkAssigned: json['homework_assigned']?.toString(),
+      nextClassPlan: json['next_class_plan']?.toString(),
+      nextClassDate: rawNextDate != null && rawNextDate.length >= 10
+          ? rawNextDate.substring(0, 10)
+          : rawNextDate,
+      cancellationReason: json['cancellation_reason']?.toString(),
+      remarks: json['remarks']?.toString(),
+      teacherName: (json['teacher_name'] ?? teacher?['name'] ?? 'শিক্ষক').toString(),
+      className: (json['class_name'] ?? cls?['name'])?.toString(),
+      sectionName: (json['section_name'] ?? sec?['name'])?.toString(),
     );
   }
 }

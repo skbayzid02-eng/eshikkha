@@ -127,6 +127,10 @@
                         <span class="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">{{ $pendingFinanceBadge }}</span>
                     @endif
                 </a>
+                <a href="{{ route('super-admin.student-fees') }}" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium transition {{ request()->routeIs('super-admin.student-fees*') ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60' }}">
+                    <i class="fa-solid fa-hand-holding-dollar w-5"></i>
+                    <span>শিক্ষার্থী ফি ও লেনদেন</span>
+                </a>
                 @endif
 
                 @if($canAccess('manage_notices'))

@@ -150,7 +150,7 @@
                     columns: defaultCols,
                     rows: [
                         {
-                            row_title: 'শাখা - ক (Section A)',
+                            row_title: 'সারি - ১',
                             periods: cells
                         }
                     ]
@@ -224,7 +224,7 @@
                 is_break: !!col.is_break
             });
         });
-        const title = rowTitle || ('শাখা ' + String.fromCharCode(65 + day.rows.length));
+        const title = rowTitle || ('সারি ' + (day.rows.length + 1));
         day.rows.push({
             row_title: title,
             periods: newPeriods
@@ -276,7 +276,7 @@
         }
         day.rows = [];
         for (let r = 1; r <= rowsCount; r++) {
-            this.addClassRow('শাখা ' + String.fromCharCode(64 + r));
+            this.addClassRow('সারি ' + r);
         }
     },
 
@@ -1202,7 +1202,7 @@
                     <i class="fa-solid fa-bars"></i>
                 </div>
                 <div>
-                    <div class="text-[11px] font-semibold text-slate-500">মোট রো (শাখা/সারি)</div>
+                    <div class="text-[11px] font-semibold text-slate-500">মোট রো (সারি)</div>
                     <div class="text-lg font-extrabold text-teal-900 leading-tight">
                         <span x-text="currentClassDay().rows.length"></span> <span class="text-xs font-normal text-slate-600">টি</span>
                     </div>
@@ -1283,7 +1283,7 @@
                             <th class="p-3.5 font-extrabold text-xs text-slate-900 min-w-[180px] sticky left-0 bg-slate-100 z-10 border-r border-slate-200">
                                 <div class="flex items-center gap-2">
                                     <i class="fa-solid fa-graduation-cap text-emerald-600"></i>
-                                    <span>শাখা / সারি \ পিরিয়ড</span>
+                                    <span>সারি \ পিরিয়ড</span>
                                 </div>
                             </th>
                             <template x-for="(col, colIndex) in currentClassDay().columns" :key="'view-sc-col-' + colIndex">
@@ -1485,7 +1485,7 @@
                 </div>
 
                 <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
-                    <button type="button" @click="addClassRow('শাখা - ক')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                    <button type="button" @click="addClassRow('সারি - ১')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm">
                         <i class="fa-solid fa-plus"></i>
                         <span>+ ফাঁকা সারি যোগ করুন</span>
                     </button>
@@ -1505,7 +1505,7 @@
                             <th class="p-3.5 font-bold text-xs text-slate-900 min-w-[170px] sticky left-0 bg-slate-100 z-10 border-r border-slate-200">
                                 <div class="flex items-center gap-1.5">
                                     <i class="fa-solid fa-graduation-cap text-emerald-600"></i>
-                                    <span>শাখা / সারি \ পিরিয়ড</span>
+                                    <span>সারি \ পিরিয়ড</span>
                                 </div>
                             </th>
 
@@ -1544,7 +1544,7 @@
                                         <div class="flex items-center justify-between gap-1">
                                             <input type="text" x-model="row.row_title" 
                                                    class="font-bold text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:border-emerald-500 focus:bg-white focus:outline-none w-full shadow-2xs" 
-                                                   placeholder="শাখার নাম (যেমন: শাখা ক)">
+                                                   placeholder="সারির নাম (যেমন: সারি ১)">
                                             <button type="button" @click="removeClassRow(rowIndex)" class="text-slate-300 hover:text-rose-500 p-1 transition" title="এই সারিটি মুছুন">
                                                 <i class="fa-solid fa-trash text-xs"></i>
                                             </button>
@@ -1740,7 +1740,7 @@
                     <ul class="space-y-1.5 text-slate-700">
                         <li><strong>day</strong> (দিন): <code>"Saturday"</code>, <code>"Sunday"</code>, ... <code>"Thursday"</code></li>
                         <li><strong>columns / periods</strong> (কলাম / পিরিয়ড সংখ্যা): নিজের ইচ্ছামতো যোগ বা বাদ দেওয়া যায়।</li>
-                        <li><strong>rows</strong> (রো / শাখা সংখ্যা): প্রতিটি ক্লাসের জন্য আলাদা আলাদা সারি যোগ বা মুছে ফেলা যায়।</li>
+                        <li><strong>rows</strong> (রো / সারি সংখ্যা): প্রতিটি ক্লাসের জন্য আলাদা আলাদা সারি যোগ বা মুছে ফেলা যায়।</li>
                         <li><strong>subject</strong> (বিষয়): বড় বা ছোট যেকোনো দৈর্ঘ্যের টেক্সট লিখলে ঘরটি নিজে থেকেই প্রসারিত হয়ে যাবে।</li>
                         <li><strong>teacher_name</strong> (শিক্ষকের নাম): যেকোনো নাম টাইপ বা ড্রপডাউন থেকে সিলেক্ট করা যাবে।</li>
                         <li><strong>class_name</strong> (শ্রেণির নাম): ডায়নামিক বাটন দিয়ে যেকোনো নতুন শ্রেণি (যেমন: ক্লাস নাইন, অনার্স ১ম বর্ষ) তৈরি করা যায়।</li>

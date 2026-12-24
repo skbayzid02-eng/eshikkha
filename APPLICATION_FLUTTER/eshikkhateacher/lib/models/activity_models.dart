@@ -116,6 +116,9 @@ class ClassReportModel {
   final int? sectionId;
   final String? sectionName;
   final String subjectName;
+  final String? bookName;
+  final String? chapterName;
+  final String? pageNumber;
   final int periodNumber;
   final String date;
   final bool classConducted;
@@ -139,6 +142,9 @@ class ClassReportModel {
     this.sectionId,
     this.sectionName,
     required this.subjectName,
+    this.bookName,
+    this.chapterName,
+    this.pageNumber,
     required this.periodNumber,
     required this.date,
     required this.classConducted,
@@ -167,6 +173,9 @@ class ClassReportModel {
       sectionId: _asIntOrNull(json['section_id']),
       sectionName: sec?['name']?.toString(),
       subjectName: (json['subject_name'] ?? '').toString(),
+      bookName: json['book_name']?.toString(),
+      chapterName: json['chapter_name']?.toString(),
+      pageNumber: json['page_number']?.toString(),
       periodNumber: _asInt(json['period_number'], 1),
       date: _shortDate(json['date']),
       classConducted: conducted,
@@ -193,12 +202,17 @@ class HomeworkModel {
   final int? sectionId;
   final String? sectionName;
   final String subject;
+  final String? bookName;
+  final String? chapterName;
+  final String? pageNumber;
   final String title;
   final String description;
   final String assignedDate;
   final String dueDate;
   final int totalMarks;
   final String status;
+  final int submissionsCount;
+  final int gradedCount;
   final String timelineStatus; // past, today, upcoming
   final bool canEdit;
 
@@ -212,12 +226,17 @@ class HomeworkModel {
     this.sectionId,
     this.sectionName,
     required this.subject,
+    this.bookName,
+    this.chapterName,
+    this.pageNumber,
     required this.title,
     required this.description,
     required this.assignedDate,
     required this.dueDate,
     required this.totalMarks,
     required this.status,
+    this.submissionsCount = 0,
+    this.gradedCount = 0,
     required this.timelineStatus,
     required this.canEdit,
   });
@@ -237,14 +256,78 @@ class HomeworkModel {
       sectionId: _asIntOrNull(json['section_id']),
       sectionName: sec?['name']?.toString(),
       subject: (json['subject'] ?? '').toString(),
+      bookName: json['book_name']?.toString(),
+      chapterName: json['chapter_name']?.toString(),
+      pageNumber: json['page_number']?.toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       assignedDate: assigned,
       dueDate: due,
       totalMarks: _asInt(json['total_marks'], 100),
       status: (json['status'] ?? 'pending').toString(),
+      submissionsCount: _asInt(json['submissions_count'], 0),
+      gradedCount: _asInt(json['graded_count'], 0),
       timelineStatus: (json['timeline_status'] ?? 'today').toString(),
       canEdit: json['can_edit'] == true,
+    );
+  }
+}
+
+class HomeworkSubmissionModel {
+  final int id;
+  final int homeworkId;
+  final int studentId;
+  final String studentName;
+  final int? rollNumber;
+  final String? sectionName;
+  final String? answerText;
+  final String? attachmentUrl;
+  final String? attachmentName;
+  final String? attachmentType;
+  final String status; // submitted, checked, graded
+  final int? marksObtained;
+  final int totalMarks;
+  final String? teacherFeedback;
+  final String? submittedAt;
+  final String? gradedAt;
+
+  const HomeworkSubmissionModel({
+    required this.id,
+    required this.homeworkId,
+    required this.studentId,
+    required this.studentName,
+    this.rollNumber,
+    this.sectionName,
+    this.answerText,
+    this.attachmentUrl,
+    this.attachmentName,
+    this.attachmentType,
+    required this.status,
+    this.marksObtained,
+    required this.totalMarks,
+    this.teacherFeedback,
+    this.submittedAt,
+    this.gradedAt,
+  });
+
+  factory HomeworkSubmissionModel.fromJson(Map<String, dynamic> json) {
+    return HomeworkSubmissionModel(
+      id: _asInt(json['id']),
+      homeworkId: _asInt(json['homework_id']),
+      studentId: _asInt(json['student_id']),
+      studentName: (json['student_name'] ?? 'শিক্ষার্থী').toString(),
+      rollNumber: _asIntOrNull(json['roll_number']),
+      sectionName: json['section_name']?.toString(),
+      answerText: json['answer_text']?.toString(),
+      attachmentUrl: json['attachment_url']?.toString(),
+      attachmentName: json['attachment_name']?.toString(),
+      attachmentType: json['attachment_type']?.toString(),
+      status: (json['status'] ?? 'submitted').toString(),
+      marksObtained: _asIntOrNull(json['marks_obtained']),
+      totalMarks: _asInt(json['total_marks'], 100),
+      teacherFeedback: json['teacher_feedback']?.toString(),
+      submittedAt: json['submitted_at']?.toString(),
+      gradedAt: json['graded_at']?.toString(),
     );
   }
 }

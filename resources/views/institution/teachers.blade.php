@@ -84,11 +84,68 @@
             <p class="text-xs text-slate-500 mt-1">{{ $institution->name }} এর অনুষদ সদস্য ও দায়িত্বপ্রাপ্ত শিক্ষকগণ</p>
         </div>
 
-        <button @click="addModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition">
-            <i class="fa-solid fa-user-plus"></i>
-            <span>নতুন শিক্ষক যুক্ত করুন</span>
-        </button>
+        <div class="flex items-center gap-2.5">
+            <a href="{{ route('institution.id-cards', ['tab' => 'teacher']) }}" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 transition">
+                <i class="fa-solid fa-id-card"></i>
+                <span>শিক্ষক আইডি কার্ড</span>
+            </a>
+            <button type="button" @click="addModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-user-plus"></i>
+                <span>নতুন শিক্ষক যুক্ত করুন</span>
+            </button>
+        </div>
     </div>
+
+    @if($errors->any())
+    <div class="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl text-xs space-y-1">
+        <div class="font-bold flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span>ফরম জমা দেওয়ার সময় নিচের ত্রুটিগুলো ঠিক করুন:</span>
+        </div>
+        <ul class="list-disc list-inside space-y-0.5 pl-1">
+            @foreach($errors->all() as $error)
+            <li>{{ $error }}</li>
+            @endforeach
+        </ul>
+    </div>
+    @endif
+
+    @if(session('generated_id_card'))
+    @php
+        $cardInfo = session('generated_id_card');
+    @endphp
+    <div class="bg-gradient-to-r from-indigo-50 via-blue-50 to-emerald-50 border border-indigo-200 p-4 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            @if(!empty($cardInfo['photo_url']))
+            <img src="{{ $cardInfo['photo_url'] }}" alt="{{ $cardInfo['name'] }}" class="w-14 h-16 rounded-xl object-cover border-2 border-indigo-500 shadow-xs shrink-0">
+            @else
+            <div class="w-14 h-16 rounded-xl bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-lg border-2 border-indigo-500 shrink-0">
+                <i class="fa-solid fa-id-card"></i>
+            </div>
+            @endif
+            <div class="space-y-0.5 text-xs">
+                <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span>অটোমেটিক শিক্ষক আইডি কার্ড তৈরি সম্পন্ন</span>
+                </div>
+                <div class="font-extrabold text-slate-900 text-sm">{{ $cardInfo['name'] }}</div>
+                <div class="text-slate-600">
+                    আইডি কার্ড নং: <span class="font-mono font-bold text-slate-800">{{ $cardInfo['card_number'] }}</span> • প্রোফাইল ছবি সফলভাবে যুক্ত হয়েছে।
+                </div>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs shrink-0">
+            <a href="{{ $cardInfo['id_cards_url'] }}" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-indigo-600"></i>
+                <span>আইডি কার্ড দেখুন</span>
+            </a>
+            <a href="{{ $cardInfo['download_url'] }}" target="_blank" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-download"></i>
+                <span>আইডি কার্ড ডাউনলোড করুন</span>
+            </a>
+        </div>
+    </div>
+    @endif
 
     <!-- Teachers Table -->
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -109,8 +166,19 @@
                     @forelse($teachers as $t)
                     <tr class="hover:bg-slate-50 transition">
                         <td class="px-6 py-4">
-                            <div class="font-bold text-sm text-slate-900">{{ $t->name }}</div>
-                            <div class="text-[11px] font-mono text-emerald-600 font-semibold mt-0.5">{{ $t->employee_id }}</div>
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center font-bold text-slate-600 shrink-0">
+                                    @if($t->photo_url)
+                                    <img src="{{ $t->photo_url }}" alt="{{ $t->name }}" class="w-full h-full object-cover">
+                                    @else
+                                    <span>{{ mb_substr($t->name, 0, 1) }}</span>
+                                    @endif
+                                </div>
+                                <div>
+                                    <div class="font-bold text-sm text-slate-900">{{ $t->name }}</div>
+                                    <div class="text-[11px] font-mono text-emerald-600 font-semibold mt-0.5">{{ $t->employee_id }}</div>
+                                </div>
+                            </div>
                         </td>
                         <td class="px-6 py-4 font-semibold text-slate-800">{{ $t->designation }}</td>
                         <td class="px-6 py-4">
@@ -129,17 +197,26 @@
                             </span>
                         </td>
                         <td class="px-6 py-4 text-center">
-                            <button type="button"
-                                    @click="openReportModal(@js($t), @js($t->messages))"
-                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] shadow-2xs transition cursor-pointer">
-                                <i class="fa-solid fa-paper-plane"></i>
-                                <span>রিপোর্ট / SMS পাঠান</span>
-                                @if($t->messages->count() > 0)
-                                <span class="ml-1 px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono" title="{{ $t->messages->count() }}টি পূর্বে প্রেরিত বার্তা">
-                                    {{ $t->messages->count() }}
-                                </span>
-                                @endif
-                            </button>
+                            <div class="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                                <a href="{{ route('institution.id-cards.print', ['type' => 'teacher', 'ids' => [$t->id], 'download' => 1]) }}"
+                                   target="_blank"
+                                   title="শিক্ষক আইডি কার্ড ডাউনলোড / প্রিন্ট"
+                                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-id-card"></i>
+                                    <span>আইডি কার্ড</span>
+                                </a>
+                                <button type="button"
+                                        @click="openReportModal(@js($t), @js($t->messages))"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] shadow-2xs transition cursor-pointer">
+                                    <i class="fa-solid fa-paper-plane"></i>
+                                    <span>রিপোর্ট / SMS পাঠান</span>
+                                    @if($t->messages->count() > 0)
+                                    <span class="ml-1 px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono" title="{{ $t->messages->count() }}টি পূর্বে প্রেরিত বার্তা">
+                                        {{ $t->messages->count() }}
+                                    </span>
+                                    @endif
+                                </button>
+                            </div>
                         </td>
                     </tr>
                     @empty
@@ -159,17 +236,51 @@
 
     <!-- Modal: Add Teacher -->
     <div x-show="addModal" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" style="display: none;">
-        <div class="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl relative" @click.away="addModal = false">
+        <div class="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl relative"
+             @click.away="addModal = false"
+             x-data="{
+                teacherPhotoPreview: null,
+                handleTeacherPhotoChange(e) {
+                    const file = e.target.files[0];
+                    if (this.teacherPhotoPreview && this.teacherPhotoPreview.startsWith('blob:')) {
+                        URL.revokeObjectURL(this.teacherPhotoPreview);
+                    }
+                    this.teacherPhotoPreview = file ? URL.createObjectURL(file) : null;
+                }
+             }">
             <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-6">
                 <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
                     <i class="fa-solid fa-chalkboard-user text-emerald-600"></i>
                     <span>নতুন শিক্ষক নিবন্ধন ফরম</span>
                 </h3>
-                <button @click="addModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+                <button type="button" @click="addModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
 
-            <form action="{{ route('institution.teachers.store') }}" method="POST" class="space-y-4 text-xs">
+            <form action="{{ route('institution.teachers.store') }}" method="POST" enctype="multipart/form-data" class="space-y-4 text-xs">
                 @csrf
+
+                <!-- Teacher Profile Photo -->
+                <div class="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-3.5">
+                    <div class="w-16 h-20 rounded-xl bg-white border-2 border-dashed border-emerald-400 overflow-hidden flex flex-col items-center justify-center text-emerald-600 shrink-0">
+                        <template x-if="teacherPhotoPreview">
+                            <img :src="teacherPhotoPreview" alt="Teacher Photo Preview" class="w-full h-full object-cover">
+                        </template>
+                        <template x-if="!teacherPhotoPreview">
+                            <div class="text-center p-1">
+                                <i class="fa-solid fa-camera text-base"></i>
+                                <div class="text-[8px] font-bold mt-0.5">ছবি দিন</div>
+                            </div>
+                        </template>
+                    </div>
+                    <div class="flex-1 space-y-1">
+                        <label class="block text-slate-800 font-bold">শিক্ষকের প্রোফাইল ছবি (বাধ্যতামূলক) <span class="text-rose-500">*</span></label>
+                        <input type="file" name="photo" required accept="image/jpeg,image/png,image/webp" @change="handleTeacherPhotoChange($event)"
+                               class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer">
+                        <p class="text-[10px] text-emerald-800">
+                            এই ছবিটি শিক্ষকের প্রোফাইল ও অটোমেটিক আইডি কার্ডে যুক্ত হবে। শিক্ষক নিজে প্রোফাইল থেকে ছবি পরিবর্তন করতে পারবেন না।
+                        </p>
+                    </div>
+                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div class="sm:col-span-2">
                         <label class="block text-slate-700 font-semibold mb-1">শিক্ষকের পূর্ণ নাম *</label>

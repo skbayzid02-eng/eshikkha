@@ -9,6 +9,9 @@ use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class InstitutionIdCardTest extends TestCase
@@ -64,7 +67,10 @@ class InstitutionIdCardTest extends TestCase
             ->assertSee($student->name)
             ->assertSee($student->admission_number)
             ->assertSee('পরিচয়পত্রের পিছনের অংশ')
-            ->assertSee('৩১ ডিসেম্বর, ২০২৬');
+            ->assertSee('৩১ ডিসেম্বর, ২০২৬')
+            ->assertDontSee('EIIN:')
+            ->assertDontSee('ইআইআইএন:')
+            ->assertDontSee('• '.$institution->code);
 
         $this->actingAs($admin)
             ->withSession(['active_institution_id' => $institution->id])
@@ -114,6 +120,214 @@ class InstitutionIdCardTest extends TestCase
             ->assertOk()
             ->assertDontSee('FOREIGN-SECRET-999')
             ->assertDontSee('অন্য প্রতিষ্ঠানের শিক্ষার্থী গোপন');
+    }
+
+    public function test_student_and_teacher_admission_require_photo_and_auto_generate_id_cards_and_sync_profile_photo(): void
+    {
+        Storage::fake('public');
+
+        $institution = Institution::firstOrFail();
+        $admin = $this->getAdminUser($institution);
+        $class = AcademicClass::where('institution_id', $institution->id)->firstOrFail();
+
+        // 1. Photo is required for student admission
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'ছবি ছাড়া শিক্ষার্থী',
+                'academic_class_id' => $class->id,
+                'roll_number' => 777,
+                'gender' => 'male',
+                'guardian_phone' => '01711112222',
+            ])
+            ->assertSessionHasErrors('photo');
+
+        // 2. Photo is required for teacher registration
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.teachers.store'), [
+                'name' => 'ছবি ছাড়া শিক্ষক',
+                'designation' => 'সহকারী শিক্ষক',
+                'department' => 'গণিত',
+                'phone' => '01722223333',
+                'email' => 'no-photo-teacher@eshikkha.test',
+            ])
+            ->assertSessionHasErrors('photo');
+
+        // 3. Admit student with photo -> auto-generates Student ID card + stores photo
+        $studentPhoto = UploadedFile::fake()->createWithContent(
+            'student-auto-id.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        );
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'তানভীর অটো আইডি',
+                'photo' => $studentPhoto,
+                'academic_class_id' => $class->id,
+                'roll_number' => 501,
+                'gender' => 'male',
+                'blood_group' => 'A+',
+                'guardian_phone' => '01733334444',
+            ])
+            ->assertSessionHas('success')
+            ->assertSessionHas('generated_id_card');
+
+        $student = Student::where('name', 'তানভীর অটো আইডি')->firstOrFail();
+        $this->assertNotNull($student->photo);
+        $this->assertNotNull($student->id_card_number);
+        $this->assertNotNull($student->id_card_generated_at);
+        Storage::disk('public')->assertExists($student->photo);
+
+        // Verify Student ID card automatically appears in ID Cards page and Print/Download sheet with the uploaded photo
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.id-cards', ['tab' => 'student', 'search' => $student->admission_number]))
+            ->assertOk()
+            ->assertSee($student->name)
+            ->assertSee($student->photo_url, false);
+
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id], 'download' => 1]))
+            ->assertOk()
+            ->assertSee($student->name)
+            ->assertSee($student->photo_url, false)
+            ->assertSee('window.print()', false);
+
+        // 4. Add teacher with existing user account + photo -> syncs user avatar + auto-generates Teacher ID card
+        $teacherUser = User::factory()->create([
+            'institution_id' => $institution->id,
+            'role' => 'teacher',
+            'email' => 'auto-teacher-id@eshikkha.test',
+        ]);
+
+        $teacherPhoto = UploadedFile::fake()->createWithContent(
+            'teacher-auto-id.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        );
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.teachers.store'), [
+                'name' => 'প্রফেসর কামাল অটো আইডি',
+                'photo' => $teacherPhoto,
+                'designation' => 'সিনিয়র শিক্ষক',
+                'department' => 'পদার্থবিজ্ঞান',
+                'phone' => '01744445555',
+                'email' => 'auto-teacher-id@eshikkha.test',
+            ])
+            ->assertSessionHas('success')
+            ->assertSessionHas('generated_id_card');
+
+        $teacher = Teacher::where('email', 'auto-teacher-id@eshikkha.test')->firstOrFail();
+        $this->assertNotNull($teacher->photo);
+        $this->assertNotNull($teacher->id_card_number);
+        $this->assertNotNull($teacher->id_card_generated_at);
+        Storage::disk('public')->assertExists($teacher->photo);
+        $this->assertSame($teacher->photo, $teacherUser->fresh()->avatar);
+
+        // Verify Teacher API profile returns admin-uploaded photo & locks self-editing
+        Sanctum::actingAs($teacherUser);
+        $this->getJson('/api/teacher/profile')
+            ->assertOk()
+            ->assertJsonPath('teacher.photo', $teacher->photo_url)
+            ->assertJsonPath('teacher.can_edit_photo', false);
+
+        // Verify Student API profile returns admin-uploaded photo & locks self-editing
+        $studentUser = User::factory()->create([
+            'institution_id' => $institution->id,
+            'role' => 'student',
+            'avatar' => $student->photo,
+        ]);
+        $student->update(['user_id' => $studentUser->id]);
+
+        Sanctum::actingAs($studentUser);
+        $this->getJson('/api/student/profile')
+            ->assertOk()
+            ->assertJsonPath('student.photo', $student->photo_url)
+            ->assertJsonPath('student.can_edit_photo', false);
+    }
+
+    public function test_institution_admin_can_customize_save_and_reset_id_card_design(): void
+    {
+        Storage::fake('public');
+
+        $institution = Institution::firstOrFail();
+        $admin = $this->getAdminUser($institution);
+        $student = Student::where('institution_id', $institution->id)->firstOrFail();
+
+        $pngBinary = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.id-cards.settings.save'), [
+                'design_style' => 'wave',
+                'template' => 'custom',
+                'primary_color' => '#1e3a8a',
+                'secondary_color' => '#b45309',
+                'card_bg_color' => '#fffdfb',
+                'orientation' => 'portrait',
+                'photo_shape' => 'circle',
+                'bg_pattern' => 'dots',
+                'student_card_title' => 'কাস্টম শিক্ষার্থী পরিচয়পত্র',
+                'teacher_card_title' => 'কাস্টম শিক্ষক পরিচয়পত্র',
+                'valid_until' => '৩১ ডিসেম্বর, ২০২৭',
+                'principal_label' => 'অধ্যক্ষ মহোদয়',
+                'back_note' => 'কার্ডটি হারিয়ে গেলে স্কুল অফিসে যোগাযোগ করুন।',
+                'footer_text' => 'অফিশিয়াল কাস্টম আইডি কার্ড',
+                'show_back' => '1',
+                'show_qr' => '1',
+                'show_blood_group' => '1',
+                'show_phone' => '1',
+                'show_eiin' => '1',
+                'show_logo' => '1',
+                'show_signature' => '1',
+                'logo' => UploadedFile::fake()->createWithContent('school-logo.png', $pngBinary),
+                'signature' => UploadedFile::fake()->createWithContent('principal-sign.png', $pngBinary),
+            ])
+            ->assertSessionHas('success');
+
+        $institution->refresh();
+        $settings = $institution->resolvedIdCardSettings();
+
+        $this->assertSame('wave', $settings['design_style']);
+        $this->assertSame('#1e3a8a', $settings['primary_color']);
+        $this->assertSame('#b45309', $settings['secondary_color']);
+        $this->assertSame('circle', $settings['photo_shape']);
+        $this->assertSame('dots', $settings['bg_pattern']);
+        $this->assertNotNull($settings['logo_path']);
+        $this->assertNotNull($settings['signature_path']);
+        Storage::disk('public')->assertExists($settings['logo_path']);
+        Storage::disk('public')->assertExists($settings['signature_path']);
+
+        // Verify saved custom design renders on ID Cards page and Printable sheet
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.id-cards'))
+            ->assertOk()
+            ->assertSee('প্রতিষ্ঠানের নিজস্ব আইডি কার্ড ডিজাইন স্টুডিও')
+            ->assertSee('#1e3a8a', false);
+
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id]]))
+            ->assertOk()
+            ->assertSee('style-wave', false)
+            ->assertSee('pattern-dots', false)
+            ->assertSee('#1e3a8a', false)
+            ->assertSee('কাস্টম শিক্ষার্থী পরিচয়পত্র')
+            ->assertSee('কার্ডটি হারিয়ে গেলে স্কুল অফিসে যোগাযোগ করুন।')
+            ->assertSee('অফিশিয়াল কাস্টম আইডি কার্ড')
+            ->assertSee($settings['logo_url'], false)
+            ->assertSee($settings['signature_url'], false);
+
+        // Reset back to defaults
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.id-cards.settings.reset'))
+            ->assertSessionHas('success');
+
+        $this->assertNull($institution->fresh()->id_card_settings);
     }
 
     private function getOrCreateTeacher(Institution $institution): Teacher

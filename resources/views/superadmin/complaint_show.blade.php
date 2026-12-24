@@ -50,12 +50,55 @@
             <span class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-slate-300">
                 {{ $complaint->categoryLabel() }}
             </span>
+            @if($complaint->problem_area)
+            <span class="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold">
+                সমস্যার স্থান: {{ $complaint->problem_area }}
+            </span>
+            @endif
         </div>
 
         <div>
             <h1 class="text-xl font-bold text-white">{{ $complaint->subject }}</h1>
             <p class="text-sm text-slate-300 mt-2 leading-relaxed whitespace-pre-line">{{ $complaint->description }}</p>
         </div>
+
+        @php $complaintAttachments = $complaint->normalizedAttachments(); @endphp
+        @if(! empty($complaintAttachments))
+        <div class="pt-4 border-t border-slate-800/80 space-y-3">
+            <div class="text-xs font-bold text-emerald-300 flex items-center gap-2">
+                <i class="fa-solid fa-paperclip"></i>
+                <span>সংযুক্ত ছবি, ভিডিও ও ফাইলসমূহ ({{ count($complaintAttachments) }} টি)</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                @foreach($complaintAttachments as $att)
+                    @if($att['type'] === 'image')
+                    <a href="{{ $att['url'] }}" target="_blank" class="group block rounded-2xl overflow-hidden border border-slate-700 hover:border-emerald-400 bg-slate-950 transition">
+                        <img src="{{ $att['url'] }}" alt="{{ $att['name'] }}" class="w-full h-44 object-cover group-hover:scale-105 transition duration-300">
+                        <div class="px-3 py-2 flex items-center justify-between text-[11px] text-slate-300">
+                            <span class="truncate"><i class="fa-solid fa-image text-emerald-400 mr-1.5"></i>{{ $att['name'] }}</span>
+                            <i class="fa-solid fa-up-right-from-square text-[10px] text-slate-400 shrink-0 ml-2"></i>
+                        </div>
+                    </a>
+                    @elseif($att['type'] === 'video')
+                    <div class="rounded-2xl overflow-hidden border border-slate-700 bg-slate-950">
+                        <video controls class="w-full h-44 bg-black">
+                            <source src="{{ $att['url'] }}" type="{{ $att['mime'] }}">
+                        </video>
+                        <div class="px-3 py-2 flex items-center justify-between text-[11px] text-slate-300">
+                            <span class="truncate"><i class="fa-solid fa-video text-indigo-400 mr-1.5"></i>{{ $att['name'] }}</span>
+                            <a href="{{ $att['url'] }}" target="_blank" class="text-emerald-400 hover:underline shrink-0 ml-2">ডাউনলোড</a>
+                        </div>
+                    </div>
+                    @else
+                    <a href="{{ $att['url'] }}" target="_blank" class="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-slate-950 hover:bg-slate-900 border border-slate-700 hover:border-emerald-400 text-xs text-slate-200 transition">
+                        <span class="truncate font-semibold"><i class="fa-solid fa-file-arrow-down text-amber-400 mr-2"></i>{{ $att['name'] }}</span>
+                        <span class="text-[11px] text-emerald-400 shrink-0">খুলুন</span>
+                    </a>
+                    @endif
+                @endforeach
+            </div>
+        </div>
+        @endif
 
         <!-- Complainant & Institution Meta Strip -->
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-800/80 text-xs">

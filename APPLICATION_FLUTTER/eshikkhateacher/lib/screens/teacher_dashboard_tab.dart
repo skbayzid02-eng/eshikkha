@@ -1,13 +1,25 @@
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
 import '../models/activity_models.dart';
 import '../models/ai_insight_model.dart';
 import '../services/teacher_api_service.dart';
+import 'absent_student_report_screen.dart';
+import 'student_fee_collection_screen.dart';
+import 'attendance_calendar_screen.dart';
+import 'class_notice_composer_screen.dart';
+import 'guardian_communication_screen.dart';
 import 'my_attendance_screen.dart';
 import 'my_class_attendance_screen.dart';
 import 'qr_attendance_screen.dart';
+import 'student_performance_screen.dart';
+import 'syllabus_progress_screen.dart';
+import 'teacher_complaint_screen.dart';
 import 'teacher_leave_screen.dart';
 import 'teacher_marks_tab.dart';
+import 'teacher_offline_sync_screen.dart';
+import 'teacher_settings_screen.dart';
+import 'teaching_materials_screen.dart';
 
 class TeacherDashboardTab extends StatelessWidget {
   final DashboardData? dashboard;
@@ -19,6 +31,7 @@ class TeacherDashboardTab extends StatelessWidget {
   final String? errorMessage;
   final Future<void> Function() onRefresh;
   final void Function(int tabIndex) onNavigateTab;
+  final void Function(String section)? onOpenAcademicSection;
   final VoidCallback onLogout;
 
   const TeacherDashboardTab({
@@ -32,6 +45,7 @@ class TeacherDashboardTab extends StatelessWidget {
     required this.errorMessage,
     required this.onRefresh,
     required this.onNavigateTab,
+    this.onOpenAcademicSection,
     required this.onLogout,
   });
 
@@ -56,18 +70,53 @@ class TeacherDashboardTab extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'শিক্ষক ড্যাশবোর্ড',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/images/teacher_app_logo.png',
+                width: 32,
+                height: 32,
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                TeacherLanguage.t('Teacher Dashboard', 'শিক্ষক ড্যাশবোর্ড'),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
         actions: [
           IconButton(
-            tooltip: 'ইন-অ্যাপ মেসেজিং',
+            tooltip: TeacherLanguage.t('Complaint & Support Box', 'অভিযোগ ও সাপোর্ট বক্স'),
+            icon: const Icon(Icons.support_agent_rounded, size: 22, color: Color(0xFFE11D48)),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TeacherComplaintScreen()),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: TeacherLanguage.t('App Settings & Language', 'অ্যাপ সেটিংস ও ভাষা'),
+            icon: const Icon(Icons.settings_outlined, size: 21, color: Color(0xFF0F172A)),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TeacherSettingsScreen()),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: TeacherLanguage.t('In-App Messaging', 'ইন-অ্যাপ মেসেজিং'),
             icon: const Icon(Icons.chat_bubble_outline, size: 20, color: Color(0xFF059669)),
             onPressed: onOpenChat,
           ),
           IconButton(
-            tooltip: 'পুশ নোটিফিকেশন',
+            tooltip: TeacherLanguage.t('Push Notifications', 'পুশ নোটিফিকেশন'),
             icon: Badge(
               isLabelVisible: unreadPushCount > 0,
               label: Text('$unreadPushCount'),
@@ -76,12 +125,12 @@ class TeacherDashboardTab extends StatelessWidget {
             onPressed: onOpenNotifications,
           ),
           IconButton(
-            tooltip: 'রিফ্রেশ করুন',
+            tooltip: TeacherLanguage.t('Refresh', 'রিফ্রেশ করুন'),
             icon: const Icon(Icons.refresh, size: 21),
             onPressed: onRefresh,
           ),
           IconButton(
-            tooltip: 'লগআউট',
+            tooltip: TeacherLanguage.t('Logout', 'লগআউট'),
             icon: const Icon(Icons.logout, size: 20, color: Color(0xFFE11D48)),
             onPressed: onLogout,
           ),
@@ -242,25 +291,25 @@ class TeacherDashboardTab extends StatelessWidget {
                                 childAspectRatio: 1.55,
                                 children: [
                                   _MetricCard(
-                                    title: 'মোট শ্রেণি',
+                                    title: TeacherLanguage.t('Total Classes', 'মোট শ্রেণি'),
                                     value: '${stats?.totalClasses ?? 0}',
                                     icon: Icons.class_outlined,
                                     color: const Color(0xFF0284C7),
                                   ),
                                   _MetricCard(
-                                    title: 'মোট শিক্ষার্থী',
+                                    title: TeacherLanguage.t('Total Students', 'মোট শিক্ষার্থী'),
                                     value: '${stats?.totalStudents ?? 0}',
                                     icon: Icons.groups_outlined,
                                     color: const Color(0xFF059669),
                                   ),
                                   _MetricCard(
-                                    title: 'আজকের হাজিরা',
+                                    title: TeacherLanguage.t("Today's Attendance", 'আজকের হাজিরা'),
                                     value: '${stats?.attendanceTodayCount ?? 0}',
                                     icon: Icons.check_circle_outline,
                                     color: const Color(0xFFD97706),
                                   ),
                                   _MetricCard(
-                                    title: 'অনিষ্পন্ন ছুটি',
+                                    title: TeacherLanguage.t('Pending Leaves', 'অনিষ্পন্ন ছুটি'),
                                     value: '${stats?.pendingLeavesCount ?? 0}',
                                     icon: Icons.event_busy_outlined,
                                     color: const Color(0xFF7C3AED),
@@ -325,9 +374,9 @@ class TeacherDashboardTab extends StatelessWidget {
                           const SizedBox(height: 18),
 
                           // Quick Actions
-                          const Text(
-                            'দ্রুত কার্যক্রম (Quick Actions)',
-                            style: TextStyle(
+                          Text(
+                            TeacherLanguage.t('Quick Actions', 'দ্রুত কার্যক্রম (Quick Actions)'),
+                            style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.bold,
                               color: Color(0xFF0F172A),
@@ -339,26 +388,62 @@ class TeacherDashboardTab extends StatelessWidget {
                             runSpacing: 10,
                             children: [
                               _QuickActionChip(
+                                icon: Icons.assignment_add,
+                                label: TeacherLanguage.t('Daily Homework', 'দৈনিক হোমওয়ার্ক'),
+                                color: const Color(0xFF059669),
+                                onTap: () => onOpenAcademicSection != null
+                                    ? onOpenAcademicSection!('homework')
+                                    : onNavigateTab(3),
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.payments_outlined,
+                                label: TeacherLanguage.t('Student Fees', 'শিক্ষার্থী ফি ও লেনদেন'),
+                                color: const Color(0xFF059669),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const StudentFeeCollectionScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.edit_note_rounded,
+                                label: TeacherLanguage.t('Class Report & Plan', 'ক্লাস রিপোর্ট ও প্ল্যান'),
+                                color: const Color(0xFF4F46E5),
+                                onTap: () => onOpenAcademicSection != null
+                                    ? onOpenAcademicSection!('reports')
+                                    : onNavigateTab(3),
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.calendar_month_rounded,
+                                label: TeacherLanguage.t('Attendance Calendar', 'হাজিরা ক্যালেন্ডার'),
+                                color: const Color(0xFF0D9488),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => AttendanceCalendarScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
                                 icon: Icons.people_outline,
-                                label: 'শিক্ষার্থী তালিকা',
+                                label: TeacherLanguage.t('Student List', 'শিক্ষার্থী তালিকা'),
                                 color: const Color(0xFF0284C7),
                                 onTap: () => onNavigateTab(1),
                               ),
                               _QuickActionChip(
                                 icon: Icons.how_to_reg,
-                                label: 'হাজিরা ও ১২ মাস',
+                                label: TeacherLanguage.t('Attendance & 12-Month', 'হাজিরা ও ১২ মাস'),
                                 color: const Color(0xFF059669),
                                 onTap: () => onNavigateTab(2),
                               ),
                               _QuickActionChip(
-                                icon: Icons.class_outlined,
-                                label: 'ক্লাস ও রুটিন',
-                                color: const Color(0xFF4F46E5),
-                                onTap: () => onNavigateTab(3),
-                              ),
-                              _QuickActionChip(
                                 icon: Icons.grade_outlined,
-                                label: 'নম্বর এন্ট্রি',
+                                label: TeacherLanguage.t('Marks Entry', 'নম্বর এন্ট্রি'),
                                 color: const Color(0xFFD97706),
                                 onTap: () {
                                   Navigator.of(context).push(
@@ -372,9 +457,117 @@ class TeacherDashboardTab extends StatelessWidget {
                               ),
                               _QuickActionChip(
                                 icon: Icons.person_outline,
-                                label: 'প্রোফাইল ও নোটিশ',
+                                label: TeacherLanguage.t('Profile & Notices', 'প্রোফাইল ও নোটিশ'),
                                 color: const Color(0xFF7C3AED),
                                 onTap: () => onNavigateTab(4),
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.person_off_outlined,
+                                label: TeacherLanguage.t('Absent Report', 'অনুপস্থিত রিপোর্ট'),
+                                color: const Color(0xFFDC2626),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => AbsentStudentReportScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.pie_chart_outline_rounded,
+                                label: TeacherLanguage.t('Syllabus & Progress', 'সিলেবাস ও অগ্রগতি'),
+                                color: const Color(0xFF059669),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => SyllabusProgressScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.campaign_outlined,
+                                label: TeacherLanguage.t('Class Notice', 'ক্লাস নোটিশ'),
+                                color: const Color(0xFF4F46E5),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => ClassNoticeComposerScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.family_restroom_outlined,
+                                label: TeacherLanguage.t('Guardian Message', 'অভিভাবক বার্তা'),
+                                color: const Color(0xFF0284C7),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => GuardianCommunicationScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.insights_rounded,
+                                label: TeacherLanguage.t('Performance & Weak ID', 'অগ্রগতি ও দুর্বল ছাত্র'),
+                                color: const Color(0xFFE11D48),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => StudentPerformanceScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.folder_copy_outlined,
+                                label: TeacherLanguage.t('Teaching Materials', 'শিক্ষা উপকরণ'),
+                                color: const Color(0xFF7C3AED),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => TeachingMaterialsScreen(
+                                        classes: dashboard?.classes ?? const [],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.sync_rounded,
+                                label: TeacherLanguage.t('Offline & Auto Sync', 'অফলাইন ও অটো সিঙ্ক'),
+                                color: const Color(0xFF0F766E),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const TeacherOfflineSyncScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+                              _QuickActionChip(
+                                icon: Icons.settings_outlined,
+                                label: TeacherLanguage.t('Settings & Language', 'সেটিংস ও ভাষা'),
+                                color: const Color(0xFF334155),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const TeacherSettingsScreen(),
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -393,9 +586,9 @@ class TeacherDashboardTab extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'আজকের ক্লাস রুটিন',
-                                style: TextStyle(
+                              Text(
+                                TeacherLanguage.t("Today's Class Routine", 'আজকের ক্লাস রুটিন'),
+                                style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.bold,
                                   color: Color(0xFF0F172A),
@@ -403,7 +596,7 @@ class TeacherDashboardTab extends StatelessWidget {
                               ),
                               TextButton(
                                 onPressed: () => onNavigateTab(3),
-                                child: const Text('সম্পূর্ণ রুটিন'),
+                                child: Text(TeacherLanguage.t('Full Routine', 'সম্পূর্ণ রুটিন')),
                               ),
                             ],
                           ),

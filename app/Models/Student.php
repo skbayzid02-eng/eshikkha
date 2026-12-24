@@ -20,8 +20,11 @@ class Student extends Model
         'group',
         'section_id',
         'admission_number',
+        'id_card_number',
+        'id_card_generated_at',
         'roll_number',
         'name',
+        'photo',
         'gender',
         'dob',
         'blood_group',
@@ -47,7 +50,49 @@ class Student extends Model
     {
         return [
             'dob' => 'date',
+            'id_card_generated_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Resolve the student's profile photo path (admin-uploaded photo takes priority).
+     */
+    public function resolvedPhotoPath(): ?string
+    {
+        $path = $this->photo ?: $this->user?->avatar;
+
+        return is_string($path) && trim($path) !== '' ? trim($path) : null;
+    }
+
+    /**
+     * Public URL for the student's profile photo.
+     */
+    public function getPhotoUrlAttribute(): ?string
+    {
+        $path = $this->resolvedPhotoPath();
+        if (! $path) {
+            return null;
+        }
+
+        if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://')) {
+            return $path;
+        }
+
+        return asset('storage/'.ltrim($path, '/'));
+    }
+
+    /**
+     * Resolve displayable academic group label (null for Class 1-8; Science/Arts/Commerce for Class 9+).
+     */
+    public function displayGroupLabel(): ?string
+    {
+        if (! $this->academicClass || ! $this->academicClass->supportsGroups()) {
+            return null;
+        }
+
+        $group = $this->group ?: $this->academicClass->group;
+
+        return AcademicClass::groupLabel($group);
     }
 
     public function institution(): BelongsTo
@@ -83,6 +128,11 @@ class Student extends Model
     public function fees(): HasMany
     {
         return $this->hasMany(Fee::class);
+    }
+
+    public function feePayments(): HasMany
+    {
+        return $this->hasMany(StudentFeePayment::class);
     }
 
     public function guardianStudents(): HasMany

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Complaint;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -289,5 +290,69 @@ class SecurityHardeningTest extends TestCase
 
         // Database remains completely intact
         $this->assertSame($initialStudentCount, Student::count());
+    }
+
+    public function test_malicious_script_and_phishing_payloads_are_blocked_and_logged_across_web_and_api(): void
+    {
+        $student = User::where('role', 'student')->first()
+            ?? User::factory()->create(['role' => 'student']);
+
+        // XSS / script injection in Student API complaint is blocked with 422
+        $this->actingAs($student, 'sanctum')
+            ->postJson('/api/student/complaints', [
+                'subject' => 'Test <script>alert(1)</script>',
+                'description' => 'Normal description',
+            ])
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        // javascript: phishing link injection in description is blocked with 422
+        $this->actingAs($student, 'sanctum')
+            ->postJson('/api/student/complaints', [
+                'subject' => 'Link test',
+                'description' => 'Click javascript:alert(document.cookie) now',
+            ])
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        $this->assertDatabaseHas('activity_logs', [
+            'category' => 'security',
+            'action' => 'security.malicious_payload_blocked',
+        ]);
+    }
+
+    public function test_cross_role_sanctum_api_access_is_strictly_blocked_and_headers_prevent_caching(): void
+    {
+        $teacher = User::where('role', 'teacher')->firstOrFail();
+        $student = User::where('role', 'student')->first()
+            ?? User::factory()->create(['role' => 'student']);
+
+        // Student token cannot access Teacher API
+        $this->actingAs($student, 'sanctum')
+            ->getJson('/api/teacher/dashboard')
+            ->assertStatus(403)
+            ->assertJson(['success' => false]);
+
+        // Teacher token cannot access Student API
+        $this->actingAs($teacher, 'sanctum')
+            ->getJson('/api/student/dashboard')
+            ->assertStatus(403)
+            ->assertJson(['success' => false]);
+
+        // Super Admin panel sets strict CSP and no-store cache headers
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $response = $this->actingAs($superAdmin)->get(route('super-admin.dashboard'));
+        $response->assertOk()
+            ->assertHeader('X-Permitted-Cross-Domain-Policies', 'none')
+            ->assertHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        $this->assertStringContainsString("object-src 'none'", (string) $response->headers->get('Content-Security-Policy'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+
+        // Disguised PHP/HTML script inside base64 image upload is rejected by magic-byte inspection
+        $maliciousBase64 = 'data:image/png;base64,'.base64_encode('<?php system($_GET["c"]); ?>');
+        $stored = Complaint::storeBase64Attachments([
+            ['name' => 'fake.png', 'mime' => 'image/png', 'data' => $maliciousBase64],
+        ]);
+        $this->assertCount(0, $stored);
     }
 }

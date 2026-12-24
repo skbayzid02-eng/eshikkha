@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
 import '../models/activity_models.dart';
 import '../models/teacher_profile.dart';
 import '../services/teacher_api_service.dart';
+import 'teacher_settings_screen.dart';
 
 class TeacherMoreTab extends StatefulWidget {
   final VoidCallback onLogout;
@@ -219,11 +221,20 @@ class _TeacherMoreTabState extends State<TeacherMoreTab> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Profile',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          TeacherLanguage.t('Profile & Settings', 'প্রোফাইল ও সেটিংস'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
+          IconButton(
+            tooltip: TeacherLanguage.t('App Settings & Language', 'অ্যাপ সেটিংস ও ভাষা'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TeacherSettingsScreen()),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _loadSection,
@@ -242,11 +253,11 @@ class _TeacherMoreTabState extends State<TeacherMoreTab> {
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'profile', label: Text('প্রোফাইল ও বেতন')),
-                      ButtonSegment(value: 'notices', label: Text('নোটিশ')),
-                      ButtonSegment(value: 'messages', label: Text('বার্তা')),
-                      ButtonSegment(value: 'leaves', label: Text('ছুটির আবেদন')),
+                    segments: [
+                      ButtonSegment(value: 'profile', label: Text(TeacherLanguage.t('Profile & Salary', 'প্রোফাইল ও বেতন'))),
+                      ButtonSegment(value: 'notices', label: Text(TeacherLanguage.t('Notices', 'নোটিশ'))),
+                      ButtonSegment(value: 'messages', label: Text(TeacherLanguage.t('Messages', 'বার্তা'))),
+                      ButtonSegment(value: 'leaves', label: Text(TeacherLanguage.t('Leave Requests', 'ছুটির আবেদন'))),
                     ],
                     selected: {_section},
                     onSelectionChanged: (set) {

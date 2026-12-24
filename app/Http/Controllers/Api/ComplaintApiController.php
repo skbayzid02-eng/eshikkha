@@ -45,6 +45,10 @@ class ComplaintApiController extends Controller
             ->values();
 
         return response()->json([
+            'support_contact' => [
+                'phone' => Complaint::SUPPORT_PHONE,
+                'email' => Complaint::SUPPORT_EMAIL,
+            ],
             'complaints' => $complaints,
         ]);
     }
@@ -62,12 +66,24 @@ class ComplaintApiController extends Controller
 
         $validated = $request->validate([
             'category' => ['nullable', Rule::in(Complaint::CATEGORIES)],
+            'problem_area' => ['nullable', 'string', 'max:120'],
             'priority' => ['nullable', Rule::in(Complaint::PRIORITIES)],
             'subject' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:4000'],
             'student_id' => ['nullable', 'integer', 'exists:students,id'],
             'phone' => ['nullable', 'string', 'max:40'],
+            'attachments' => ['nullable', 'array', 'max:5'],
+            'attachments.*' => ['file', 'max:25600', 'mimes:jpg,jpeg,png,webp,gif,mp4,mov,webm,3gp,mkv,avi,pdf,doc,docx'],
+            'attachments_base64' => ['nullable', 'array', 'max:5'],
+            'attachments_base64.*.name' => ['nullable', 'string', 'max:200'],
+            'attachments_base64.*.mime' => ['nullable', 'string', 'max:120'],
+            'attachments_base64.*.data' => ['required_with:attachments_base64', 'string'],
         ]);
+
+        $storedAttachments = array_merge(
+            $request->hasFile('attachments') ? Complaint::storeUploadedAttachments((array) $request->file('attachments')) : [],
+            ! empty($validated['attachments_base64']) ? Complaint::storeBase64Attachments($validated['attachments_base64']) : []
+        );
 
         $institutionId = $user->institution_id;
         $teacherId = null;
@@ -99,7 +115,7 @@ class ComplaintApiController extends Controller
             }
         }
 
-        $complaint = DB::transaction(function () use ($user, $expectedType, $validated, $institutionId, $teacherId, $studentId): Complaint {
+        $complaint = DB::transaction(function () use ($user, $expectedType, $validated, $institutionId, $teacherId, $studentId, $storedAttachments): Complaint {
             $complaint = Complaint::create([
                 'ticket_no' => Complaint::generateTicketNumber(),
                 'complainant_type' => $expectedType,
@@ -111,10 +127,12 @@ class ComplaintApiController extends Controller
                 'complainant_phone' => filled($validated['phone'] ?? null) ? trim((string) $validated['phone']) : $user->phone,
                 'complainant_email' => $user->email,
                 'category' => $validated['category'] ?? 'general',
+                'problem_area' => filled($validated['problem_area'] ?? null) ? trim((string) $validated['problem_area']) : null,
                 'priority' => $validated['priority'] ?? 'medium',
                 'status' => 'open',
                 'subject' => trim($validated['subject']),
                 'description' => trim($validated['description']),
+                'attachments' => ! empty($storedAttachments) ? $storedAttachments : null,
                 'created_by_user_id' => $user->id,
             ]);
 
@@ -183,12 +201,14 @@ class ComplaintApiController extends Controller
             'complainant_type_label' => $complaint->complainantTypeLabel(),
             'category' => $complaint->category,
             'category_label' => $complaint->categoryLabel(),
+            'problem_area' => $complaint->problem_area,
             'priority' => $complaint->priority,
             'priority_label' => $complaint->priorityLabel(),
             'status' => $complaint->status,
             'status_label' => $complaint->statusLabel(),
             'subject' => $complaint->subject,
             'description' => $complaint->description,
+            'attachments' => $complaint->normalizedAttachments(),
             'resolution_summary' => $complaint->resolution_summary,
             'institution' => $complaint->institution ? [
                 'id' => $complaint->institution->id,

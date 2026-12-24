@@ -325,7 +325,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('StudentLoginScreen renders login fields and switches to guardian portal', (WidgetTester tester) async {
+  testWidgets('StudentLoginScreen renders login fields', (WidgetTester tester) async {
     AppLanguage.changeLanguage('en');
     await tester.pumpWidget(
       const MaterialApp(
@@ -337,7 +337,7 @@ void main() {
     expect(find.text('Student Portal Login'), findsOneWidget);
     expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('Login to Portal'), findsOneWidget);
-    expect(find.text('Guardian Portal'), findsOneWidget);
+    expect(find.text('Guardian Portal'), findsNothing);
   });
 
   testWidgets('Student Registration for Class 1 and redirect to Login with email prefilled', (WidgetTester tester) async {
@@ -527,6 +527,7 @@ void main() {
   });
 
   testWidgets('Textbook Live Class feature opens Zoom and in-app live classroom', (WidgetTester tester) async {
+    AppLanguage.changeLanguage('bn');
     await tester.pumpWidget(
       const MaterialApp(
         home: StudentDashboardScreen(studentId: 2),
@@ -548,7 +549,7 @@ void main() {
     expect(find.text('জুম ক্লাসে যুক্ত হোন'), findsOneWidget);
     expect(find.text('মিটিং আইডি:'), findsOneWidget);
     expect(find.text('পাসকোড:'), findsOneWidget);
-    expect(find.text('LIVE NOW'), findsOneWidget);
+    expect(find.text('অফলাইন'), findsOneWidget);
 
     // Tap In-App Classroom
     final inAppBtn = find.textContaining('ইন-অ্যাপ ক্লাসরুমে প্রবেশ করুন');

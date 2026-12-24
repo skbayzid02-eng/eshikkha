@@ -10,6 +10,7 @@ use App\Models\Institution;
 use App\Models\Section;
 use App\Models\Student;
 use App\Models\User;
+use App\Services\StudentFeeLedgerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -230,6 +231,209 @@ class InstitutionFeesAccountsTest extends TestCase
         $this->actingAs($adminA)
             ->withSession(['active_institution_id' => $instA->id])
             ->get(route('institution.fees-accounts.print', ['mode' => 'voucher', 'transaction_id' => $txB->id]))
+            ->assertNotFound();
+    }
+
+    public function test_every_class_has_separate_accounting_overview_detail_print_and_csv_export(): void
+    {
+        $institution = Institution::firstOrFail();
+        $admin = $this->getAdminUser($institution);
+
+        $classOne = AcademicClass::create([
+            'institution_id' => $institution->id,
+            'name' => 'ষষ্ঠ শ্রেণি হিসাব টেস্ট',
+            'numeric_level' => 6,
+        ]);
+        $classTwo = AcademicClass::create([
+            'institution_id' => $institution->id,
+            'name' => 'সপ্তম শ্রেণি হিসাব টেস্ট',
+            'numeric_level' => 7,
+        ]);
+
+        $sectionOne = Section::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $classOne->id,
+            'name' => 'ক',
+            'shift' => 'day',
+        ]);
+        $sectionTwo = Section::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $classTwo->id,
+            'name' => 'ক',
+            'shift' => 'day',
+        ]);
+
+        $paidStudent = Student::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $classOne->id,
+            'section_id' => $sectionOne->id,
+            'admission_number' => 'CLS-ACC-101',
+            'roll_number' => '1',
+            'name' => 'মাহমুদ হাসান',
+            'guardian_name' => 'অভিভাবক ১',
+            'guardian_phone' => '01711111101',
+            'status' => 'active',
+        ]);
+        $partialStudent = Student::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $classOne->id,
+            'section_id' => $sectionOne->id,
+            'admission_number' => 'CLS-ACC-102',
+            'roll_number' => '2',
+            'name' => 'তানভীর আহমেদ',
+            'guardian_name' => 'অভিভাবক ২',
+            'guardian_phone' => '01711111102',
+            'status' => 'active',
+        ]);
+        $otherClassStudent = Student::create([
+            'institution_id' => $institution->id,
+            'academic_class_id' => $classTwo->id,
+            'section_id' => $sectionTwo->id,
+            'admission_number' => 'CLS-ACC-201',
+            'roll_number' => '1',
+            'name' => 'সাব্বির হোসেন সপ্তম',
+            'guardian_name' => 'অভিভাবক ৩',
+            'guardian_phone' => '01711111103',
+            'status' => 'active',
+        ]);
+
+        // Bulk generate fees for Class One from its dedicated accounting page (redirect_class_id)
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.fees-accounts.bulk-fees'), [
+                'academic_class_id' => $classOne->id,
+                'redirect_class_id' => $classOne->id,
+                'title' => 'নভেম্বর ২০২৬ মাসিক বেতন',
+                'amount' => 1000,
+                'due_date' => now()->addDays(5)->toDateString(),
+            ])
+            ->assertRedirect(route('institution.fees-accounts.class', $classOne->id));
+
+        // Paid student pays full 1000 via direct payment with redirect_class_id
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.fees-accounts.student-payment'), [
+                'student_id' => $paidStudent->id,
+                'redirect_class_id' => $classOne->id,
+                'action_type' => 'collect',
+                'category' => 'মাসিক বেতন',
+                'title' => 'নভেম্বর বেতন পরিশোধ',
+                'received_amount' => 1000,
+                'payment_method' => 'Cash',
+            ])
+            ->assertRedirect(route('institution.fees-accounts.class', $classOne->id));
+
+        // Partial student pays 400 of 1000
+        $partialFee = Fee::where('student_id', $partialStudent->id)->firstOrFail();
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.fees-accounts.fees.collect', $partialFee), [
+                'redirect_class_id' => $classOne->id,
+                'received_amount' => 400,
+                'payment_method' => 'bKash',
+            ])
+            ->assertRedirect(route('institution.fees-accounts.class', ['academicClass' => $classOne->id, 'section' => 'invoices']));
+
+        // 1. Overview page shows BOTH classes (even classTwo which has 0 fees billed yet)
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.fees-accounts', ['tab' => 'class_accounts']))
+            ->assertOk()
+            ->assertSee('প্রত্যেক শ্রেণির আলাদা হিসাবরক্ষণ')
+            ->assertSee('ষষ্ঠ শ্রেণি হিসাব টেস্ট')
+            ->assertSee('সপ্তম শ্রেণি হিসাব টেস্ট')
+            ->assertSee('2,000')
+            ->assertSee('1,400')
+            ->assertSee('600');
+
+        // Verify exact class-wise aggregation calculations via StudentFeeLedgerService
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $summaries = $ledgerService->summarizeByClasses(
+            collect([$classOne, $classTwo]),
+            collect([$paidStudent, $partialStudent, $otherClassStudent])
+        );
+        $classOneSummary = $summaries->firstWhere('class.id', $classOne->id);
+        $classTwoSummary = $summaries->firstWhere('class.id', $classTwo->id);
+
+        $this->assertNotNull($classOneSummary);
+        $this->assertSame(2, $classOneSummary['total_students']);
+        $this->assertSame(1, $classOneSummary['paid_students_count']);
+        $this->assertSame(1, $classOneSummary['due_students_count']);
+        $this->assertSame(1, $classOneSummary['partial_students_count']);
+        $this->assertEquals(2000.0, $classOneSummary['total_billed']);
+        $this->assertEquals(1400.0, $classOneSummary['total_paid']);
+        $this->assertEquals(600.0, $classOneSummary['total_due']);
+
+        $this->assertNotNull($classTwoSummary);
+        $this->assertSame(1, $classTwoSummary['total_students']);
+        $this->assertSame(1, $classTwoSummary['no_fee_students_count']);
+
+        // 2. Dedicated Class One accounting page shows Class One students and NOT Class Two students
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.fees-accounts.class', $classOne))
+            ->assertOk()
+            ->assertSee('ষষ্ঠ শ্রেণি হিসাব টেস্ট — আলাদা হিসাবরক্ষণ')
+            ->assertSee('মাহমুদ হাসান')
+            ->assertSee('তানভীর আহমেদ')
+            ->assertDontSee($otherClassStudent->name);
+
+        // 3. Print view for Class One
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.fees-accounts.class.print', $classOne))
+            ->assertOk()
+            ->assertSee('শ্রেণিভিত্তিক হিসাব বিবরণী — ষষ্ঠ শ্রেণি হিসাব টেস্ট')
+            ->assertSee('মাহমুদ হাসান')
+            ->assertSee('তানভীর আহমেদ')
+            ->assertDontSee($otherClassStudent->name);
+
+        // 4. CSV export for Class One
+        $csv = $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->get(route('institution.fees-accounts.class.export-csv', $classOne));
+
+        $csv->assertOk();
+        $this->assertStringContainsString('text/csv', (string) $csv->headers->get('content-type'));
+        $csvBody = $csv->streamedContent();
+        $this->assertStringContainsString('মাহমুদ হাসান', $csvBody);
+        $this->assertStringContainsString('তানভীর আহমেদ', $csvBody);
+        $this->assertStringNotContainsString($otherClassStudent->name, $csvBody);
+    }
+
+    public function test_cross_tenant_class_accounting_routes_return_404(): void
+    {
+        $institutions = Institution::take(2)->get();
+        $instA = $institutions[0];
+        $instB = $institutions[1] ?? Institution::create([
+            'name' => 'অন্য শ্রেণি হিসাব প্রতিষ্ঠান',
+            'slug' => 'other-class-acc-inst',
+            'code' => 'OTH-CLS-ACC',
+            'type' => 'school',
+            'status' => 'active',
+        ]);
+
+        $adminA = $this->getAdminUser($instA);
+
+        $classB = AcademicClass::create([
+            'institution_id' => $instB->id,
+            'name' => 'অন্য প্রতিষ্ঠানের শ্রেণি',
+            'numeric_level' => 8,
+        ]);
+
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->get(route('institution.fees-accounts.class', $classB))
+            ->assertNotFound();
+
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->get(route('institution.fees-accounts.class.print', $classB))
+            ->assertNotFound();
+
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->get(route('institution.fees-accounts.class.export-csv', $classB))
             ->assertNotFound();
     }
 

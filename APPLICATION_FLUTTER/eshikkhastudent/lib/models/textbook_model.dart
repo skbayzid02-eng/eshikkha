@@ -72,6 +72,7 @@ class TextbookModel {
   final int totalPages;
   final bool hasPdf;
   final String? pdfUrl;
+  final bool isLive;
   final int chaptersCount;
   final List<BookChapterModel> chapters;
 
@@ -93,6 +94,7 @@ class TextbookModel {
     required this.totalPages,
     required this.hasPdf,
     this.pdfUrl,
+    this.isLive = false,
     required this.chaptersCount,
     required this.chapters,
   });
@@ -196,6 +198,10 @@ class TextbookModel {
           : int.tryParse(json['total_pages'].toString()) ?? 100,
       hasPdf: json['has_pdf'] == null || json['has_pdf'] == true || json['has_pdf'] == 1 || json['has_pdf'] == 'true',
       pdfUrl: (json['pdf_url'] as String?) ?? 'https://nctb.portal.gov.bd',
+      isLive: json['is_live'] == true ||
+          json['is_live'] == 1 ||
+          json['is_live'] == 'true' ||
+          json['live_status']?.toString().toLowerCase() == 'live',
       chaptersCount: json['chapters_count'] is int
           ? json['chapters_count']
           : (chaptersList.isNotEmpty ? chaptersList.length : 4),

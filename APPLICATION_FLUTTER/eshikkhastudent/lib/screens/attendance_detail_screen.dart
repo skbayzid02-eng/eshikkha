@@ -24,11 +24,13 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
   late TabController _tabController;
   bool _isLoading = true;
   AttendanceAnalytics? _analytics;
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  int? _selectedCalendarDay;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _loadAnalytics();
   }
 
@@ -273,10 +275,11 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
 
                       // Tab View content
                       SizedBox(
-                        height: 440,
+                        height: 460,
                         child: TabBarView(
                           controller: _tabController,
                           children: [
+                            _buildAttendanceCalendarTab(),
                             _buildAbsentDaysTab(),
                             _buildLateDaysTab(),
                             _buildMonthlyTab(),
@@ -566,10 +569,244 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
         labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
         dividerColor: Colors.transparent,
         tabs: [
+          Tab(text: AppLanguage.isBangla ? 'ক্যালেন্ডার' : 'Calendar'),
           Tab(text: '${AppStrings.tr('absent_days_title')} (${_analytics?.absentDays.length ?? 0})'),
           Tab(text: '${AppStrings.tr('late_days_title')} (${_analytics?.lateDays.length ?? 0})'),
           Tab(text: AppStrings.tr('monthly_attendance_title')),
           Tab(text: '${AppStrings.tr('leave_history_title')} (${_analytics?.leavesHistory.length ?? 0})'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAttendanceCalendarTab() {
+    final year = _calendarMonth.year;
+    final month = _calendarMonth.month;
+    final firstDay = DateTime(year, month, 1);
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final startOffset = firstDay.weekday % 7; // Sunday = 0
+    final now = DateTime.now();
+
+    const monthNamesBn = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+    ];
+    const weekDaysBn = ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'];
+
+    final absentDates = <String, String>{};
+    for (final a in _analytics?.absentDays ?? const <AbsentDay>[]) {
+      absentDates[a.date] = a.remarks;
+    }
+    final lateDates = <String, String>{};
+    for (final l in _analytics?.lateDays ?? const <LateDay>[]) {
+      lateDates[l.date] = l.remarks;
+    }
+    final leaveDates = <String, String>{};
+    for (final lv in _analytics?.leavesHistory ?? const <LeaveRecord>[]) {
+      final start = DateTime.tryParse(lv.startDate);
+      final end = DateTime.tryParse(lv.endDate);
+      if (start != null && end != null) {
+        for (var d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
+          final key = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+          leaveDates[key] = lv.title;
+        }
+      }
+    }
+
+    String statusForDay(int day) {
+      final dt = DateTime(year, month, day);
+      final key = '$year-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+      if (dt.weekday == DateTime.friday) return 'weekend';
+      if (absentDates.containsKey(key)) return 'absent';
+      if (lateDates.containsKey(key)) return 'late';
+      if (leaveDates.containsKey(key)) return 'leave';
+      if (dt.isAfter(DateTime(now.year, now.month, now.day))) return 'future';
+      return 'present';
+    }
+
+    Color bgForStatus(String st) {
+      switch (st) {
+        case 'present':
+          return const Color(0xFFDCFCE7);
+        case 'absent':
+          return const Color(0xFFFEE2E2);
+        case 'late':
+          return const Color(0xFFFEF3C7);
+        case 'leave':
+          return const Color(0xFFE0E7FF);
+        case 'weekend':
+          return const Color(0xFFF1F5F9);
+        default:
+          return Colors.white;
+      }
+    }
+
+    Color fgForStatus(String st) {
+      switch (st) {
+        case 'present':
+          return const Color(0xFF166534);
+        case 'absent':
+          return const Color(0xFFB91C1C);
+        case 'late':
+          return const Color(0xFFB45309);
+        case 'leave':
+          return const Color(0xFF3730A3);
+        case 'weekend':
+          return const Color(0xFF94A3B8);
+        default:
+          return const Color(0xFF64748B);
+      }
+    }
+
+    String labelForStatus(String st) {
+      switch (st) {
+        case 'present':
+          return 'উপস্থিত (Present)';
+        case 'absent':
+          return 'অনুপস্থিত (Absent)';
+        case 'late':
+          return 'বিলম্বে উপস্থিত (Late)';
+        case 'leave':
+          return 'অনুমোদিত ছুটি (Leave)';
+        case 'weekend':
+          return 'সাপ্তাহিক ছুটি (শুক্রবার)';
+        default:
+          return 'আসন্ন তারিখ';
+      }
+    }
+
+    final totalCells = startOffset + daysInMonth;
+    final selectedDay = _selectedCalendarDay;
+    String? selectedInfo;
+    if (selectedDay != null && selectedDay <= daysInMonth) {
+      final st = statusForDay(selectedDay);
+      final key = '$year-${month.toString().padLeft(2, '0')}-${selectedDay.toString().padLeft(2, '0')}';
+      final note = absentDates[key] ?? lateDates[key] ?? leaveDates[key];
+      selectedInfo = '$selectedDay ${monthNamesBn[month - 1]} $year — ${labelForStatus(st)}${note != null && note.isNotEmpty ? ' • $note' : ''}';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.chevron_left_rounded),
+                onPressed: () => setState(() {
+                  _calendarMonth = DateTime(year, month - 1);
+                  _selectedCalendarDay = null;
+                }),
+              ),
+              Text(
+                '${monthNamesBn[month - 1]} $year',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
+              ),
+              IconButton(
+                icon: const Icon(Icons.chevron_right_rounded),
+                onPressed: () => setState(() {
+                  _calendarMonth = DateTime(year, month + 1);
+                  _selectedCalendarDay = null;
+                }),
+              ),
+            ],
+          ),
+          Row(
+            children: weekDaysBn
+                .map(
+                  (d) => Expanded(
+                    child: Center(
+                      child: Text(
+                        d,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: d == 'শুক্র' ? const Color(0xFFEF4444) : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: GridView.builder(
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                mainAxisSpacing: 6,
+                crossAxisSpacing: 6,
+                childAspectRatio: 1.05,
+              ),
+              itemCount: totalCells,
+              itemBuilder: (ctx, idx) {
+                if (idx < startOffset) {
+                  return const SizedBox.shrink();
+                }
+                final day = idx - startOffset + 1;
+                final st = statusForDay(day);
+                final isSelected = _selectedCalendarDay == day;
+                return InkWell(
+                  onTap: () => setState(() => _selectedCalendarDay = day),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: bgForStatus(st),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                        width: isSelected ? 2 : 1,
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '$day',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: fgForStatus(st),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (selectedInfo != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                selectedInfo,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E40AF)),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: const [
+              _CalendarLegendDot(color: Color(0xFF10B981), label: 'উপস্থিত'),
+              _CalendarLegendDot(color: Color(0xFFEF4444), label: 'অনুপস্থিত'),
+              _CalendarLegendDot(color: Color(0xFFF59E0B), label: 'দেরি'),
+              _CalendarLegendDot(color: Color(0xFF6366F1), label: 'ছুটি'),
+            ],
+          ),
         ],
       ),
     );
@@ -890,6 +1127,29 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
           ),
         );
       },
+    );
+  }
+}
+
+class _CalendarLegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _CalendarLegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+      ],
     );
   }
 }

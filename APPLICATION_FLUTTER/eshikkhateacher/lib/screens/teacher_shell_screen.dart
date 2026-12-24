@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
 import '../models/academic_models.dart';
 import '../models/activity_models.dart';
 import '../models/ai_insight_model.dart';
@@ -15,6 +16,7 @@ import 'teacher_attendance_tab.dart';
 import 'teacher_dashboard_tab.dart';
 import 'teacher_login_screen.dart';
 import 'teacher_more_tab.dart';
+import 'teacher_offline_sync_screen.dart';
 import 'teacher_students_tab.dart';
 
 class TeacherShellScreen extends StatefulWidget {
@@ -26,6 +28,7 @@ class TeacherShellScreen extends StatefulWidget {
 
 class _TeacherShellScreenState extends State<TeacherShellScreen> {
   int _currentIndex = 0;
+  String _academicSection = 'reports';
   DashboardData? _dashboard;
   TeacherAiInsights? _aiInsights;
   bool _loadingDashboard = true;
@@ -169,12 +172,17 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('লগআউট নিশ্চিত করুন'),
-        content: const Text('আপনি কি শিক্ষক প্যানেল থেকে লগআউট করতে চান?'),
+        title: Text(TeacherLanguage.t('Confirm Logout', 'লগআউট নিশ্চিত করুন')),
+        content: Text(
+          TeacherLanguage.t(
+            'Are you sure you want to logout from the teacher panel?',
+            'আপনি কি শিক্ষক প্যানেল থেকে লগআউট করতে চান?',
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('বাতিল'),
+            child: Text(TeacherLanguage.t('Cancel', 'বাতিল')),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -182,7 +190,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('লগআউট'),
+            child: Text(TeacherLanguage.t('Logout', 'লগআউট')),
           ),
         ],
       ),
@@ -197,8 +205,13 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
     );
   }
 
-  void _switchTab(int index) {
-    setState(() => _currentIndex = index);
+  void _switchTab(int index, {String? academicSection}) {
+    setState(() {
+      _currentIndex = index;
+      if (academicSection != null) {
+        _academicSection = academicSection;
+      }
+    });
   }
 
   @override
@@ -210,7 +223,13 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
     return Scaffold(
       body: Column(
         children: [
-          const OfflineSyncBanner(),
+          OfflineSyncBanner(
+            onTapDetails: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TeacherOfflineSyncScreen()),
+              );
+            },
+          ),
           Expanded(
             child: IndexedStack(
               index: _currentIndex,
@@ -224,7 +243,8 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
                   isLoading: _loadingDashboard,
                   errorMessage: _dashboardError,
                   onRefresh: _loadDashboard,
-                  onNavigateTab: _switchTab,
+                  onNavigateTab: (idx) => _switchTab(idx),
+                  onOpenAcademicSection: (section) => _switchTab(3, academicSection: section),
                   onLogout: _handleLogout,
                 ),
                 TeacherStudentsTab(
@@ -236,6 +256,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
                 ),
                 TeacherAcademicTab(
                   classes: classes,
+                  initialSection: _academicSection,
                   onDataChanged: _loadDashboard,
                 ),
                 TeacherMoreTab(
@@ -247,45 +268,48 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: _switchTab,
-        indicatorColor: const Color(0xFFD1FAE5),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home, color: Color(0xFF059669)),
-            label: 'Home',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people, color: Color(0xFF059669)),
-            label: 'Student',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.how_to_reg_outlined),
-            selectedIcon: Icon(Icons.how_to_reg, color: Color(0xFF059669)),
-            label: 'Attendance',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.class_outlined),
-            selectedIcon: Icon(Icons.class_, color: Color(0xFF059669)),
-            label: 'Classes',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: unreadBadge > 0,
-              label: Text('$unreadBadge'),
-              child: const Icon(Icons.person_outline),
+      bottomNavigationBar: ValueListenableBuilder<String>(
+        valueListenable: TeacherLanguage.current,
+        builder: (context, _, _) => NavigationBar(
+          selectedIndex: _currentIndex,
+          onDestinationSelected: _switchTab,
+          indicatorColor: const Color(0xFFD1FAE5),
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home, color: Color(0xFF059669)),
+              label: TeacherLanguage.t('Home', 'হোম'),
             ),
-            selectedIcon: Badge(
-              isLabelVisible: unreadBadge > 0,
-              label: Text('$unreadBadge'),
-              child: const Icon(Icons.person, color: Color(0xFF059669)),
+            NavigationDestination(
+              icon: const Icon(Icons.people_outline),
+              selectedIcon: const Icon(Icons.people, color: Color(0xFF059669)),
+              label: TeacherLanguage.t('Students', 'শিক্ষার্থী'),
             ),
-            label: 'Profile',
-          ),
-        ],
+            NavigationDestination(
+              icon: const Icon(Icons.how_to_reg_outlined),
+              selectedIcon: const Icon(Icons.how_to_reg, color: Color(0xFF059669)),
+              label: TeacherLanguage.t('Attendance', 'হাজিরা'),
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.class_outlined),
+              selectedIcon: const Icon(Icons.class_, color: Color(0xFF059669)),
+              label: TeacherLanguage.t('Classes', 'ক্লাস'),
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: unreadBadge > 0,
+                label: Text('$unreadBadge'),
+                child: const Icon(Icons.person_outline),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: unreadBadge > 0,
+                label: Text('$unreadBadge'),
+                child: const Icon(Icons.person, color: Color(0xFF059669)),
+              ),
+              label: TeacherLanguage.t('Profile', 'প্রোফাইল'),
+            ),
+          ],
+        ),
       ),
     );
   }

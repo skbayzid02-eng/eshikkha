@@ -17,10 +17,21 @@
             <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 text-[11px] font-bold mb-1.5">
                 <i class="fa-solid fa-chalkboard-user"></i> সুপার অ্যাডমিন — শিক্ষক অ্যাপ লাইভ ভিউ
             </div>
-            <h1 class="text-2xl font-extrabold text-white">{{ $teacher->name }}</h1>
-            <p class="text-xs text-slate-400 mt-0.5">
-                {{ $teacher->designation ?? 'সহকারী শিক্ষক' }} • {{ $teacher->department ?? 'সাধারণ বিভাগ' }} • আইডি: <span class="font-mono text-teal-300">{{ $teacher->employee_id ?? 'EMP-' . $teacher->id }}</span>
-            </p>
+            <div class="flex items-center gap-3.5 mt-1">
+                <div class="w-14 h-14 rounded-2xl bg-slate-800 border-2 border-teal-500/50 overflow-hidden flex items-center justify-center text-white font-bold text-lg shrink-0">
+                    @if($teacher->photo_url)
+                    <img src="{{ $teacher->photo_url }}" alt="{{ $teacher->name }}" class="w-full h-full object-cover">
+                    @else
+                    <span>{{ mb_substr($teacher->name, 0, 1) }}</span>
+                    @endif
+                </div>
+                <div>
+                    <h1 class="text-2xl font-extrabold text-white">{{ $teacher->name }}</h1>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                        {{ $teacher->designation ?? 'সহকারী শিক্ষক' }} • {{ $teacher->department ?? 'সাধারণ বিভাগ' }} • আইডি: <span class="font-mono text-teal-300">{{ $teacher->employee_id ?? 'EMP-' . $teacher->id }}</span>
+                    </p>
+                </div>
+            </div>
         </div>
 
         @if($teacher->institution)

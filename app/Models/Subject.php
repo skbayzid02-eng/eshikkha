@@ -14,12 +14,23 @@ class Subject extends Model
     protected $fillable = [
         'institution_id',
         'academic_class_id',
+        'group',
         'name',
         'code',
         'full_marks',
         'pass_marks',
         'status',
     ];
+
+    public function groupLabel(): string
+    {
+        return match ($this->group) {
+            'science' => 'বিজ্ঞান (Science)',
+            'humanities' => 'মানবিক (Arts)',
+            'business' => 'ব্যবসায় শিক্ষা (Commerce)',
+            default => 'আবশ্যিক / সাধারণ',
+        };
+    }
 
     protected function casts(): array
     {

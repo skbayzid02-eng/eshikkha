@@ -7,9 +7,20 @@ import '../services/api_service.dart';
 import '../services/student_offline_sync_manager.dart';
 import '../widgets/offline_sync_banner.dart';
 import 'guardian_home_screen.dart';
+import 'student_complaint_screen.dart';
 import 'academic_details_screen.dart';
+import 'class_discussion_screen.dart';
+import 'class_notice_screen.dart';
+import 'student_fees_screen.dart';
+import 'download_center_screen.dart';
+import 'exam_hub_screen.dart';
+import 'guardian_notification_screen.dart';
+import 'settings_screen.dart';
 import 'student_notification_chat_screen.dart';
 import 'student_qr_code_screen.dart';
+import 'study_progress_screen.dart';
+import 'sync_status_screen.dart';
+import 'teacher_info_screen.dart';
 import 'student_home_tab.dart';
 import 'student_study_tab.dart';
 import 'student_attendance_tab.dart';
@@ -31,6 +42,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   StudentProfile? _profile;
   List<TextbookModel> _textbooks = [];
   List<HomeworkItem> _homeworks = [];
+  List<ClassReportItem> _classReports = [];
   List<RoutineItem> _routines = [];
   List<ExamScheduleItem> _examSchedules = [];
   List<ExamTerm> _examTerms = [];
@@ -144,9 +156,413 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
+  void _openFeesLedger() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudentFeesScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          studentName: _profile?.name,
+        ),
+      ),
+    );
+  }
+
+  void _openClassNotice() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ClassNoticeScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+          initialFallbackNotices: _notices,
+        ),
+      ),
+    );
+  }
+
+  void _openExamHub({int initialTab = 0}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ExamHubScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          examSchedules: _examSchedules,
+          initialTab: initialTab,
+        ),
+      ),
+    );
+  }
+
+  void _openStudyProgress() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudyProgressScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          subjects: _studySubjects,
+        ),
+      ),
+    );
+  }
+
+  void _openTeacherInfo() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TeacherInfoScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+        ),
+      ),
+    );
+  }
+
+  void _openClassDiscussion() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ClassDiscussionScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          studentName: _profile?.name ?? 'তানভীর আহমেদ',
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+        ),
+      ),
+    );
+  }
+
+  void _openDownloadCenter() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DownloadCenterScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          className: _profile?.className ?? 'একাদশ শ্রেণি',
+        ),
+      ),
+    );
+  }
+
+  void _openSyncStatus() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SyncStatusScreen()),
+    );
+  }
+
+  void _openGuardianNotifications() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GuardianNotificationScreen(
+          studentId: _profile?.id ?? widget.studentId,
+          studentName: _profile?.name,
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+    );
+  }
+
+  void _openHomeworkSubmissionModal(HomeworkItem hw) {
+    final answerCtrl = TextEditingController(text: hw.answerText ?? '');
+    final attachmentNameCtrl = TextEditingController(text: hw.attachmentName ?? '');
+    final attachmentUrlCtrl = TextEditingController(text: hw.attachmentUrl ?? '');
+    String attachmentType = hw.attachmentType ?? 'text';
+    bool submitting = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final isDone = hw.status == 'submitted' || hw.status == 'checked' || hw.status == 'graded';
+            final hasFeedback = hw.marksObtained != null ||
+                (hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty);
+
+            return SafeArea(
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  16,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEEF2FF),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              hw.subject,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF4F46E5),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isDone
+                                  ? const Color(0xFFECFDF5)
+                                  : hw.status == 'overdue'
+                                      ? const Color(0xFFFEE2E2)
+                                      : const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              isDone
+                                  ? AppLanguage.t('Submitted', 'জমা দেওয়া হয়েছে')
+                                  : hw.status == 'overdue'
+                                      ? AppLanguage.t('Overdue', 'মেয়াদোত্তীর্ণ')
+                                      : AppLanguage.t('Due', 'বাকি আছে'),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                                color: isDone
+                                    ? const Color(0xFF059669)
+                                    : hw.status == 'overdue'
+                                        ? const Color(0xFFDC2626)
+                                        : const Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        hw.title,
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${AppLanguage.t('Teacher', 'শিক্ষক')}: ${hw.teacherName} • ${AppLanguage.t('Due Date', 'জমার শেষ তারিখ')}: ${hw.dueDate} • ${AppLanguage.t('Marks', 'নম্বর')}: ${hw.totalMarks}',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                      ),
+                      if (hw.description.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          hw.description,
+                          style: TextStyle(fontSize: 13.5, color: Colors.grey.shade800, height: 1.45),
+                        ),
+                      ],
+                      if (hasFeedback) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF2FF),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            'শিক্ষকের মূল্যায়ন: ${hw.marksObtained != null ? '${hw.marksObtained}/${hw.totalMarks} • ' : ''}${hw.teacherFeedback ?? ''}',
+                            style: const TextStyle(fontSize: 13, color: Color(0xFF3730A3), fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      if (!isDone) ...[
+                        Text(
+                          AppLanguage.t(
+                            'Submit Assignment (Written / Image / PDF)',
+                            'অ্যাসাইনমেন্ট জমা দিন (লিখিত উত্তর / ছবি / PDF)',
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                        ),
+                        const SizedBox(height: 10),
+                        SegmentedButton<String>(
+                          segments: [
+                            ButtonSegment(value: 'text', label: Text(AppLanguage.t('Written', 'লিখিত'), style: const TextStyle(fontSize: 12))),
+                            ButtonSegment(value: 'image', label: Text(AppLanguage.t('Image', 'ছবি'), style: const TextStyle(fontSize: 12))),
+                            const ButtonSegment(value: 'pdf', label: Text('PDF', style: TextStyle(fontSize: 12))),
+                          ],
+                          selected: {attachmentType},
+                          onSelectionChanged: (s) => setModalState(() => attachmentType = s.first),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: answerCtrl,
+                          maxLines: 3,
+                          decoration: InputDecoration(
+                            labelText: AppLanguage.t('Your Written Answer / Note', 'আপনার লিখিত উত্তর / নোট'),
+                            hintText: AppLanguage.t('Write your answer or details here...', 'এখানে অ্যাসাইনমেন্টের উত্তর বা বিবরণ লিখুন...'),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        if (attachmentType != 'text') ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: attachmentNameCtrl,
+                            decoration: InputDecoration(
+                              labelText: attachmentType == 'pdf'
+                                  ? AppLanguage.t('PDF File Name', 'PDF ফাইলের নাম')
+                                  : AppLanguage.t('Image File Name', 'ছবির নাম'),
+                              hintText: attachmentType == 'pdf' ? 'assignment.pdf' : 'homework.jpg',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: attachmentUrlCtrl,
+                            decoration: InputDecoration(
+                              labelText: AppLanguage.t('File / Drive Link (Optional)', 'ফাইল / ড্রাইভ লিংক (ঐচ্ছিক)'),
+                              hintText: 'https://...',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            onPressed: submitting
+                                ? null
+                                : () async {
+                                    setModalState(() => submitting = true);
+                                    final ok = await ApiService.submitHomework(
+                                      hw.id,
+                                      answerText: answerCtrl.text,
+                                      attachmentName: attachmentNameCtrl.text,
+                                      attachmentUrl: attachmentUrlCtrl.text,
+                                      attachmentType: attachmentType,
+                                    );
+                                    if (!ctx.mounted) return;
+                                    setModalState(() => submitting = false);
+                                    if (ok) {
+                                      setState(() {
+                                        hw.status = 'submitted';
+                                        hw.answerText = answerCtrl.text.trim();
+                                        hw.attachmentName = attachmentNameCtrl.text.trim();
+                                        hw.attachmentUrl = attachmentUrlCtrl.text.trim();
+                                        hw.attachmentType = attachmentType;
+                                      });
+                                      Navigator.of(ctx).pop();
+                                      if (!mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          behavior: SnackBarBehavior.floating,
+                                          backgroundColor: const Color(0xFF059669),
+                                          content: Text(
+                                            AppLanguage.t(
+                                              '${hw.subject} assignment submitted successfully!',
+                                              '${hw.subject} অ্যাসাইনমেন্ট সফলভাবে জমা দেওয়া হয়েছে!',
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                            icon: submitting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.upload_rounded, size: 18),
+                            label: Text(
+                              AppLanguage.t('Submit Assignment', 'অ্যাসাইনমেন্ট জমা দিন'),
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF5B4DF6),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFA7F3D0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 20),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    AppLanguage.t(
+                                      'This assignment has been submitted',
+                                      'এই অ্যাসাইনমেন্টটি জমা দেওয়া হয়েছে',
+                                    ),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF065F46)),
+                                  ),
+                                ],
+                              ),
+                              if (hw.answerText != null && hw.answerText!.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${AppLanguage.t('Your Answer', 'আপনার উত্তর')}: ${hw.answerText!}',
+                                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF065F46)),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            setState(() => _currentIndex = 1);
+                          },
+                          icon: const Icon(Icons.auto_stories_rounded, size: 16),
+                          label: Text(AppLanguage.t('View All Homework & Study', 'সকল হোমওয়ার্ক ও পড়া দেখুন')),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _loadData() async {
     final data = await ApiService.getStudentPortalData(studentId: widget.studentId);
     final profileHubData = await ApiService.getStudentProfileHub(studentId: widget.studentId);
+    final classReportsData = await ApiService.getStudentClassReports(studentId: widget.studentId);
 
     if (mounted) {
       final profJson = (data['profile'] ?? data['student']) as Map<String, dynamic>? ?? {};
@@ -191,6 +607,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         _overallPercentage = (resJson['overall_percentage'] as num?)?.toDouble() ?? 58.0;
 
         _homeworks = hwList.map((e) => HomeworkItem.fromJson(e)).toList();
+        final crList = (classReportsData['reports'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
+        _classReports = crList.map((e) => ClassReportItem.fromJson(e)).toList();
         _routines = rtList.map((e) => RoutineItem.fromJson(e)).toList();
         _examSchedules = exList.map((e) => ExamScheduleItem.fromJson(e)).toList();
         _examTerms = termList.map((e) => ExamTerm.fromJson(e)).toList();
@@ -389,7 +807,15 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                   Container(width: 44, height: 4, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2))),
                   const SizedBox(height: 18),
                   ListTile(
-                    leading: const Icon(Icons.school, color: Color(0xFF2563EB)),
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/images/student_app_logo.png',
+                        width: 40,
+                        height: 40,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
                     title: Text(AppStrings.tr('student_view'), style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(_profile?.name ?? 'Tanvir Ahmed'),
                     trailing: const Icon(Icons.check_circle, color: Color(0xFF2563EB)),
@@ -397,8 +823,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                   const Divider(),
                   ListTile(
                     leading: const Icon(Icons.qr_code_2_rounded, color: Color(0xFF4F46E5)),
-                    title: const Text('আমার হাজিরা QR কোড', style: TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text('সুরক্ষিত ইউনিক QR কোড ও লাইভ উপস্থিতির সময়'),
+                    title: Text(AppLanguage.t('My Attendance QR Code', 'আমার হাজিরা QR কোড'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Secure unique QR code & live attendance time', 'সুরক্ষিত ইউনিক QR কোড ও লাইভ উপস্থিতির সময়')),
                     trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -409,7 +835,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                   ListTile(
                     leading: const Icon(Icons.analytics_outlined, color: Color(0xFFF59E0B)),
                     title: Text(AppStrings.tr('academic_details_title'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text('Internal Marks, Grade Sheet & Official Marksheet'),
+                    subtitle: Text(AppLanguage.t('Internal Marks, Grade Sheet & Official Marksheet', 'অভ্যন্তরীণ নম্বর, গ্রেডশিট ও অফিসিয়াল মার্কশিট')),
                     trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -422,6 +848,95 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                           ),
                         ),
                       );
+                    },
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.campaign_rounded, color: Color(0xFF4F46E5)),
+                    title: Text(AppLanguage.t('Class Notice', 'শ্রেণির নোটিশ'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('View your class notices (Offline-First)', 'নিজের শ্রেণির সকল নোটিশ (অফলাইন-ফার্স্ট)')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openClassNotice();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.timer_outlined, color: Color(0xFFD97706)),
+                    title: Text(AppLanguage.t('Exam Countdown & Preparation', 'পরীক্ষার কাউন্টডাউন ও প্রস্তুতি'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Days left, syllabus & preparation checklist', 'বাকি দিন, সিলেবাস ও প্রস্তুতি তালিকা')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openExamHub(initialTab: 0);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.auto_graph_rounded, color: Color(0xFF059669)),
+                    title: Text(AppLanguage.t('Study Progress', 'পড়াশোনার অগ্রগতি'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Subject-wise chapter completion tracker', 'বিষয়ভিত্তিক অধ্যায় ও পড়া সম্পন্ন ট্র্যাকার')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openStudyProgress();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.people_alt_rounded, color: Color(0xFF2563EB)),
+                    title: Text(AppLanguage.t('Teacher Info & Class Discussion', 'শিক্ষক পরিচিতি ও ক্লাস আলোচনা'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Subject teachers directory & class forum', 'বিষয়ভিত্তিক শিক্ষক তথ্য ও ক্লাস ফোরাম')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openTeacherInfo();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.download_for_offline_rounded, color: Color(0xFF7C3AED)),
+                    title: Text(AppLanguage.t('Download Center', 'ডাউনলোড সেন্টার'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Books, notes, PDFs & study materials', 'বই, নোট, PDF ও পড়ার উপকরণ')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openDownloadCenter();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.sync_rounded, color: Color(0xFF0F766E)),
+                    title: Text(AppLanguage.t('Sync Status & Offline Data', 'সিঙ্ক স্ট্যাটাস ও অফলাইন ডাটা'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Sent items & pending sync queue', 'পাঠানো তথ্য ও অপেক্ষমান কাজের তালিকা')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openSyncStatus();
+                    },
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.support_agent_rounded, color: Color(0xFFE11D48)),
+                    title: Text(
+                      AppLanguage.t('Complaint & Support Box', 'অভিযোগ ও সাপোর্ট বক্স'),
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFE11D48)),
+                    ),
+                    subtitle: const Text('01405242920 • skbayzid02@gmail.com'),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Color(0xFFE11D48)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const StudentComplaintScreen()),
+                      );
+                    },
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.settings_outlined, color: Color(0xFF4F46E5)),
+                    title: Text(AppStrings.tr('settings'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(AppLanguage.t('Language (English / বাংলা) & App Settings', 'ভাষা (English / বাংলা) ও অ্যাপ সেটিংস')),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openSettings();
                     },
                   ),
                   const Divider(),
@@ -521,7 +1036,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
               : SafeArea(
                   child: Column(
                     children: [
-                      const StudentOfflineSyncBanner(),
+                      StudentOfflineSyncBanner(onTapDetails: _openSyncStatus),
                       Expanded(
                         child: IndexedStack(
                           index: _currentIndex,
@@ -538,13 +1053,26 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                               onRefresh: _loadData,
                               onOpenDrawer: _openDrawerMenu,
                               onOpenMessages: _openNotificationAndChat,
+                              onOpenSettings: _openSettings,
                               onOpenQrCode: _openQrCodeScreen,
+                              onOpenClassNotice: _openClassNotice,
+                              onOpenFeesLedger: _openFeesLedger,
+                              onOpenExamCountdown: () => _openExamHub(initialTab: 0),
+                              onOpenExamPrep: () => _openExamHub(initialTab: 1),
+                              onOpenStudyProgress: _openStudyProgress,
+                              onOpenTeacherInfo: _openTeacherInfo,
+                              onOpenClassDiscussion: _openClassDiscussion,
+                              onOpenDownloadCenter: _openDownloadCenter,
+                              onOpenSyncStatus: _openSyncStatus,
+                              onOpenGuardianNotifications: _openGuardianNotifications,
+                              onHomeworkTap: _openHomeworkSubmissionModal,
                               onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
                             ),
                             StudentStudyTab(
                               profile: _profile,
                               studySubjects: _studySubjects,
                               homeworks: _homeworks,
+                              classReports: _classReports,
                               practicals: _practicals,
                               routines: _routines,
                               examSchedules: _examSchedules,

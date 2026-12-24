@@ -164,15 +164,6 @@
                             @endforeach
                         </select>
                     </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">শাখা (ঐচ্ছিক)</label>
-                        <select x-model="selectedSection" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-violet-500">
-                            <option value="">— সকল শাখা —</option>
-                            @foreach($sections as $sec)
-                            <option value="{{ $sec->id }}">{{ $sec->name }} @if($sec->academicClass) ({{ $sec->academicClass->name }}) @endif</option>
-                            @endforeach
-                        </select>
-                    </div>
                 </div>
             </div>
 
@@ -359,15 +350,7 @@
                             @endforeach
                         </select>
                     </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">শাখা (ঐচ্ছিক)</label>
-                        <select name="section_id" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500">
-                            <option value="">— সকল শাখা —</option>
-                            @foreach($sections as $sec)
-                            <option value="{{ $sec->id }}">{{ $sec->name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
+                    <input type="hidden" name="section_id" value="">
                     <button type="submit" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-2 shadow-sm">
                         <i class="fa-solid fa-print"></i>
                         QR কার্ড প্রিন্ট করুন
@@ -427,7 +410,7 @@
                     <tr>
                         <th class="px-6 py-3.5">রোল</th>
                         <th class="px-6 py-3.5">শিক্ষার্থীর নাম</th>
-                        <th class="px-6 py-3.5">শ্রেণি ও শাখা</th>
+                        <th class="px-6 py-3.5">শ্রেণি</th>
                         <th class="px-6 py-3.5">স্ট্যাটাস</th>
                         <th class="px-6 py-3.5">স্ক্যান সময়</th>
                     </tr>

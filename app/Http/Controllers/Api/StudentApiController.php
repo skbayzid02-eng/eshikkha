@@ -15,6 +15,7 @@ use App\Models\Fee;
 use App\Models\GateAttendance;
 use App\Models\GuardianStudent;
 use App\Models\Homework;
+use App\Models\HomeworkSubmission;
 use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\PushNotification;
@@ -23,12 +24,14 @@ use App\Models\Student;
 use App\Models\StudentAppDevice;
 use App\Models\StudentAppSubscription;
 use App\Models\StudentExamSummary;
+use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
 use App\Models\StudentMessage;
 use App\Models\Textbook;
 use App\Models\User;
 use App\Models\UserDeviceToken;
 use App\Services\QrTokenService;
+use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -270,150 +273,44 @@ class StudentApiController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
+            'email' => 'required|email|max:255',
             'password' => 'required|string|min:6',
             'roll_number' => 'required|string|max:50',
             'class_name' => 'required|string|max:100',
-            'academic_class_id' => 'nullable|integer',
-            'section_id' => 'nullable|integer',
+            'institution_name' => 'required|string|max:255',
             'group' => 'nullable|string|in:science,humanities,business',
-            'father_name' => 'nullable|string|max:255',
-            'mother_name' => 'nullable|string|max:255',
-            'institution_id' => 'nullable|integer',
-            'institution_type' => 'nullable|string',
-            'institution_name' => 'nullable|string',
-            'phone' => 'nullable|string|max:30',
-            'gender' => 'nullable|string|in:male,female,other',
         ]);
 
-        $institutionId = $validated['institution_id'] ?? null;
-        if (! $institutionId && ! empty($validated['institution_name'])) {
-            $inst = Institution::where('name', $validated['institution_name'])->first();
-            if (! $inst) {
-                $typeKey = $validated['institution_type'] ?? 'govt_primary_school';
-                $code = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $validated['institution_name']), 0, 4) ?: 'INST').'-'.rand(100, 999);
-                $inst = Institution::create([
-                    'name' => $validated['institution_name'],
-                    'slug' => Str::slug($validated['institution_name']).'-'.rand(100, 999),
-                    'code' => $code,
-                    'type' => $typeKey,
-                    'division' => 'Dhaka',
-                    'district' => 'Dhaka',
-                    'phone' => '01711000000',
-                    'email' => 'info@'.Str::slug($code).'.edu.bd',
-                    'status' => 'active',
-                    'subscription_plan' => 'standard',
-                    'student_capacity' => 1500,
-                ]);
-            }
-            $institutionId = $inst->id;
-        } elseif (! $institutionId && ! empty($validated['institution_type'])) {
-            $inst = Institution::where('type', $validated['institution_type'])->first();
-            $institutionId = $inst?->id;
+        $cleanEmail = strtolower(trim($validated['email']));
+        $user = User::where('email', $cleanEmail)->first();
+
+        $student = $user
+            ? Student::where('user_id', $user->id)
+                ->with(['academicClass', 'section', 'institution', 'user'])
+                ->first()
+            : null;
+
+        if (! $user || ! $student || ! $student->institution_id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'not_enrolled_in_school',
+                'message' => 'এই ইমেইলটি বিদ্যালয়ের অ্যাডমিন প্যানেলে ভর্তি করা নেই। আপনার বিদ্যালয়ে ভর্তির সময় দেওয়া সঠিক Gmail ব্যবহার করুন।',
+            ], 403);
         }
 
-        $institutionId = $institutionId ?? Institution::first()?->id ?? 1;
-        $classNameInput = trim($validated['class_name']);
-
-        // Check if explicit academic_class_id provided
-        $academicClass = null;
-        if (! empty($validated['academic_class_id'])) {
-            $academicClass = AcademicClass::find($validated['academic_class_id']);
-            if ($academicClass) {
-                $institutionId = $academicClass->institution_id;
-                $classNameInput = $academicClass->name;
-            }
+        if ($student->status && $student->status !== 'active') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'student_inactive',
+                'message' => 'এই শিক্ষার্থীর অ্যাকাউন্টটি বর্তমানে সক্রিয় নয়। বিদ্যালয়ের অফিসে যোগাযোগ করুন।',
+            ], 403);
         }
 
-        $numericLevel = $academicClass ? $academicClass->numeric_level : $this->resolveClassLevel($classNameInput);
-
-        $group = $validated['group'] ?? $academicClass?->group ?? null;
-        if (($numericLevel >= 9 && $numericLevel <= 12) && ! $group) {
-            $group = 'science';
-        }
-
-        // Find or create AcademicClass if not explicitly found
-        if (! $academicClass) {
-            $academicClass = AcademicClass::where('institution_id', $institutionId)
-                ->where(function ($q) use ($classNameInput, $numericLevel) {
-                    $q->where('name', $classNameInput)
-                        ->orWhere('name', 'like', "%{$classNameInput}%");
-                    if ($numericLevel !== null) {
-                        $q->orWhere('numeric_level', $numericLevel);
-                    }
-                })->first();
-        }
-
-        if (! $academicClass) {
-            $formattedName = $numericLevel === 1 ? 'প্রথম শ্রেণি (Class 1)' : "Class {$numericLevel}";
-            $academicClass = AcademicClass::create([
-                'institution_id' => $institutionId,
-                'name' => $classNameInput ?: $formattedName,
-                'numeric_level' => $numericLevel ?? 1,
-                'group' => $group,
-                'medium' => 'bangla',
-            ]);
-        }
-
-        // Find or create Section
-        $section = null;
-        if (! empty($validated['section_id'])) {
-            $section = Section::where('academic_class_id', $academicClass->id)->find($validated['section_id']);
-        }
-        if (! $section) {
-            $section = Section::where('academic_class_id', $academicClass->id)->first();
-        }
-        if (! $section) {
-            $section = Section::create([
-                'institution_id' => $institutionId,
-                'academic_class_id' => $academicClass->id,
-                'name' => 'শাখা - ক (Section A)',
-                'shift' => 'morning',
-                'room_number' => 'Room '.($numericLevel ? (100 + $numericLevel) : 101),
-            ]);
-        }
-
-        // Create Student User
-        $user = User::create([
-            'institution_id' => $institutionId,
-            'name' => $validated['name'],
-            'email' => strtolower($validated['email']),
-            'password' => $validated['password'],
-            'role' => 'student',
-            'phone' => $validated['phone'] ?? '01711'.rand(100000, 999999),
-            'status' => 'active',
+        // Activate Student App account with chosen password while preserving all school-admin profile details
+        $user->update([
+            'password' => Hash::make($validated['password']),
         ]);
 
-        // Generate Admission Number (e.g. ADM-2026-C01-001)
-        $admissionYear = date('Y');
-        $levelCode = str_pad((string) ($academicClass->numeric_level ?? 1), 2, '0', STR_PAD_LEFT);
-        $cleanRoll = preg_replace('/\D/', '', $validated['roll_number']) ?: '1';
-        $rollCode = str_pad($cleanRoll, 3, '0', STR_PAD_LEFT);
-        $admissionNumber = "ADM-{$admissionYear}-C{$levelCode}-{$rollCode}";
-
-        // Create Student Profile record
-        $student = Student::create([
-            'institution_id' => $institutionId,
-            'user_id' => $user->id,
-            'academic_class_id' => $academicClass->id,
-            'group' => $group,
-            'section_id' => $section->id,
-            'admission_number' => $admissionNumber,
-            'roll_number' => (int) $cleanRoll,
-            'name' => $validated['name'],
-            'gender' => $validated['gender'] ?? 'male',
-            'dob' => now()->subYears($numericLevel ? (5 + $numericLevel) : 6)->format('Y-m-d'),
-            'blood_group' => 'A+',
-            'guardian_name' => $validated['father_name'] ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-            'father_name' => $validated['father_name'] ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-            'mother_name' => $validated['mother_name'] ?? 'আমিনা বেগম (Amina Begum)',
-            'guardian_phone' => $user->phone,
-            'guardian_relation' => 'পিতা (Father)',
-            'address' => 'ঢাকা, বাংলাদেশ',
-            'status' => 'active',
-        ]);
-
-        $student->load(['academicClass', 'section', 'institution']);
         $instEnabled = (bool) ($student->institution?->student_app_enabled ?? false);
         $pricePerDevice = (int) ($student->institution?->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
 
@@ -431,18 +328,23 @@ class StudentApiController extends Controller
 
         $token = $user->createToken('student_app')->plainTextToken;
 
+        $studentArray = $student->toArray();
+        $studentArray['email'] = $user->email;
+        $studentArray['photo_url'] = $student->photo_url;
+        $studentArray['class_name'] = $student->academicClass?->name ?? $validated['class_name'];
+
         return response()->json([
             'success' => true,
-            'message' => 'রেজিস্ট্রেশন সফলভাবে সম্পন্ন হয়েছে (Registration successful)',
+            'message' => 'স্টুডেন্ট অ্যাপ সফলভাবে অ্যাক্টিভ হয়েছে!',
             'token' => $token,
-            'student' => $student,
+            'student' => $studentArray,
             'user' => [
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
                 'role' => $user->role,
             ],
-        ], 201);
+        ], 200);
     }
 
     /**
@@ -470,10 +372,12 @@ class StudentApiController extends Controller
             $user = User::where('email', $identifier)->first();
         }
 
-        // Also allow login with admission number
+        // Also allow login with admission number or ID card number
         $student = null;
         if (! $user) {
-            $student = Student::where('admission_number', $identifier)->first();
+            $student = Student::where('admission_number', $identifier)
+                ->orWhere('id_card_number', $identifier)
+                ->first();
             if ($student && $student->user) {
                 $user = $student->user;
             }
@@ -482,7 +386,7 @@ class StudentApiController extends Controller
         if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
-                'message' => 'প্রদত্ত তথ্য অথবা পাসওয়ার্ড সঠিক নয়। (Invalid credentials)',
+                'message' => 'প্রদত্ত ইমেইল/আইডি অথবা পাসওয়ার্ড সঠিক নয়। স্কুলের দেওয়া ইমেইল বা আইডি কার্ডের নম্বর ব্যবহার করুন।',
             ], 401);
         }
 
@@ -492,6 +396,22 @@ class StudentApiController extends Controller
                 ->first();
         } else {
             $student->loadMissing(['academicClass', 'section', 'institution', 'studentAppSubscription']);
+        }
+
+        if (! $student || ! $student->institution_id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'not_enrolled_in_school',
+                'message' => 'এই ইমেইল দিয়ে কোনো বিদ্যালয়ে ভর্তি পাওয়া যায়নি। শুধুমাত্র স্কুলে ভর্তি হওয়া ইমেইল বা আইডি কার্ড দিয়ে লগইন করা যাবে।',
+            ], 403);
+        }
+
+        if ($student->status && $student->status !== 'active') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'student_inactive',
+                'message' => 'এই শিক্ষার্থীর অ্যাকাউন্টটি বর্তমানে সক্রিয় নয়। বিদ্যালয়ের অফিসে যোগাযোগ করুন।',
+            ], 403);
         }
 
         $subscriptionPayload = null;
@@ -657,7 +577,10 @@ class StudentApiController extends Controller
                 'gender' => $student->gender,
                 'dob' => $student->dob ? $student->dob->format('Y-m-d') : null,
                 'blood_group' => $student->blood_group,
-                'photo' => 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=200',
+                'id_card_number' => $student->id_card_number ?? $student->admission_number,
+                'photo' => $student->photo_url,
+                'can_edit_photo' => false,
+                'photo_managed_by' => 'institution_admin',
                 'address' => $student->address,
                 'status' => $student->status,
                 'father_name' => $student->father_name ?? $student->guardian_name ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
@@ -744,79 +667,88 @@ class StudentApiController extends Controller
                 'id' => $student->id,
                 'name' => $student->name,
                 'bangla_name' => $student->name,
-                'father_name' => $student->father_name ?? $student->guardian_name ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-                'mother_name' => $student->mother_name ?? 'আমিনা বেগম (Amina Begum)',
+                'father_name' => $student->father_name ?: ($student->guardian_name ?: '—'),
+                'mother_name' => $student->mother_name ?: '—',
                 'admission_number' => $student->admission_number,
                 'roll_number' => $student->roll_number,
                 'gender' => $student->gender ?? 'male',
-                'dob' => $student->dob ? $student->dob->format('Y-m-d') : '2008-01-15',
-                'formatted_dob' => $student->dob ? $student->dob->format('d M, Y') : '15 Jan, 2008',
-                'blood_group' => $student->blood_group ?? 'B+',
+                'dob' => $student->dob ? $student->dob->format('Y-m-d') : '—',
+                'formatted_dob' => $student->dob ? $student->dob->format('d M, Y') : '—',
+                'blood_group' => $student->blood_group ?: '—',
                 'religion' => 'Islam (ইসলাম)',
-                'address' => $student->address ?? 'ধানমন্ডি, ঢাকা - ১২০৯',
-                'phone' => '01712-345678',
-                'email' => $student->user?->email ?? 'tanvir.ahmed@drmc.edu.bd',
-                'emergency_contact' => $student->guardian_phone ?? '01711000000',
+                'address' => $student->address ?: '—',
+                'permanent_address' => $student->permanent_address ?: ($student->address ?: '—'),
+                'phone' => $student->guardian_phone ?: ($student->user?->phone ?: '—'),
+                'email' => $student->user?->email ?: '—',
+                'emergency_contact' => $student->guardian_phone ?: '—',
                 'status' => $student->status ?? 'active',
-                'photo' => 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=200',
+                'photo' => $student->photo_url,
+                'can_edit_photo' => false,
+                'photo_managed_by' => 'institution_admin',
             ],
             'student' => [
                 'id' => $student->id,
                 'name' => $student->name,
-                'father_name' => $student->father_name ?? $student->guardian_name ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-                'mother_name' => $student->mother_name ?? 'আমিনা বেগম (Amina Begum)',
+                'photo' => $student->photo_url,
+                'can_edit_photo' => false,
+                'father_name' => $student->father_name ?: ($student->guardian_name ?: '—'),
+                'mother_name' => $student->mother_name ?: '—',
                 'admission_number' => $student->admission_number,
+                'id_card_number' => $student->id_card_number ?? $student->admission_number,
                 'roll_number' => (string) $student->roll_number,
-                'class_name' => $student->academicClass?->name ?? 'Class 11 (HSC Science)',
-                'section_name' => $student->section?->name ?? 'Science A',
-                'date_of_birth' => $student->dob ? $student->dob->format('Y-m-d') : '2008-01-15',
-                'blood_group' => $student->blood_group ?? 'B+',
+                'class_name' => $student->academicClass?->name ?? '—',
+                'section_name' => $student->section?->name ?? '',
+                'date_of_birth' => $student->dob ? $student->dob->format('Y-m-d') : '—',
+                'blood_group' => $student->blood_group ?: '—',
                 'gender' => $student->gender ?? 'male',
                 'religion' => 'Islam',
-                'address' => $student->address ?? 'Dhaka, Bangladesh',
-                'phone' => '01711000000',
-                'email' => $student->user?->email ?? 'tanvir.ahmed@drmc.edu.bd',
-                'emergency_contact' => $student->guardian_phone ?? '01811000000',
+                'address' => $student->address ?: '—',
+                'permanent_address' => $student->permanent_address ?: ($student->address ?: '—'),
+                'phone' => $student->guardian_phone ?: ($student->user?->phone ?: '—'),
+                'email' => $student->user?->email ?: '—',
+                'emergency_contact' => $student->guardian_phone ?: '—',
             ],
             'student_id' => [
-                'card_number' => 'DRMC-STU-2026-0001',
+                'card_number' => $student->id_card_number ?? $student->admission_number ?? 'DRMC-STU-2026-0001',
                 'admission_number' => $student->admission_number,
                 'roll_number' => $student->roll_number,
-                'class_name' => $student->academicClass?->name ?? 'Class 11 (HSC Science)',
-                'section_name' => $student->section?->name ?? 'Science A',
-                'room_number' => $student->section?->room_number ?? 'Room 301',
-                'session' => '2025-2026',
-                'shift' => $student->section?->shift ?? 'Morning (প্রভাতী)',
-                'barcode' => 'DRMC20260001',
+                'photo' => $student->photo_url,
+                'class_name' => $student->academicClass?->name ?? '—',
+                'section_name' => $student->section?->name ?? '',
+                'room_number' => $student->section?->room_number ?? '—',
+                'session' => date('Y'),
+                'shift' => $student->section?->shift ?? '—',
+                'barcode' => $student->id_card_number ?? $student->admission_number ?? ('STU-'.$student->id),
                 'qr_data' => 'ESHIKKHA:STUDENT:'.$student->id.':'.$student->admission_number,
-                'issued_date' => '01 Jan 2026',
-                'valid_until' => '31 Dec 2026',
-                'rfid_chip_id' => 'RFID-DRMC-98124',
+                'issued_date' => $student->id_card_generated_at?->format('d M Y') ?? $student->created_at?->format('d M Y') ?? '—',
+                'valid_until' => '31 Dec '.date('Y'),
             ],
-            'institution_info' => [
+            'institution_info' => $institutionPayload = [
                 'id' => $student->institution?->id,
-                'name' => $student->institution?->name ?? 'ঢাকা রেসিডেনসিয়াল মডেল কলেজ',
-                'name_en' => 'Dhaka Residential Model College (DRMC)',
-                'eiin' => $student->institution?->eiin ?? '108252',
-                'code' => $student->institution?->code ?? 'DRMC-101',
-                'type' => $student->institution?->type ?? 'college',
-                'campus' => 'Mirpur Road, Mohammadpur, Dhaka - 1207',
-                'principal_name' => 'Brigadier General Kazi Shameem Farhad',
-                'phone' => '+880 2-9118322',
-                'email' => $student->institution?->email ?? 'principal@drmc.edu.bd',
-                'website' => 'https://drmc.edu.bd',
-                'established' => '1960',
+                'name' => $student->institution?->name ?: '—',
+                'eiin' => $student->institution?->eiin ?: '—',
+                'code' => $student->institution?->code ?: '—',
+                'institution_code' => $student->institution?->code ?: '—',
+                'type' => $student->institution?->type ?: '—',
+                'campus' => $student->institution?->address ?: ($student->institution?->district ?: '—'),
+                'principal' => $student->institution?->principal_name ?? '—',
+                'principal_name' => $student->institution?->principal_name ?? '—',
+                'phone' => $student->institution?->phone ?: '—',
+                'email' => $student->institution?->email ?: '—',
+                'website' => $student->institution?->website ?? '—',
+                'has_hostel' => (bool) ($student->institution?->has_hostel ?? false),
             ],
-            'guardian_info' => [
-                'name' => $student->father_name ?? $student->guardian_name ?? 'মোঃ রফিকুল ইসলাম চৌধুরী',
-                'father_name' => $student->father_name ?? $student->guardian_name ?? 'মোঃ রফিকুল ইসলাম চৌধুরী',
-                'mother_name' => $student->mother_name ?? 'নাসরিন সুলতানা',
-                'relation' => $student->guardian_relation ?? 'Father (পিতা)',
-                'phone' => $student->guardian_phone ?? '01711000000',
-                'occupation' => 'ব্যবসায়ী (Businessman)',
-                'address' => $student->address ?? 'ধানমন্ডি, ঢাকা',
-                'nid' => '1975269123456789',
+            'institution' => $institutionPayload,
+            'guardian_info' => $guardianPayload = [
+                'name' => $student->guardian_name ?: ($student->father_name ?: '—'),
+                'father_name' => $student->father_name ?: '—',
+                'mother_name' => $student->mother_name ?: '—',
+                'relation' => $student->guardian_relation ?: '—',
+                'phone' => $student->guardian_phone ?: '—',
+                'address' => $student->address ?: ($student->permanent_address ?: '—'),
+                'permanent_address' => $student->permanent_address ?: ($student->address ?: '—'),
             ],
+            'guardian' => $guardianPayload,
             'fees_and_payments' => [
                 'total_payable' => (float) $totalPayable,
                 'total_paid' => (float) $totalPaid,
@@ -1627,7 +1559,12 @@ class StudentApiController extends Controller
                         ->orWhereNull('section_id');
                 });
             })
-            ->with('teacher:id,name,designation');
+            ->with([
+                'teacher:id,name,designation',
+                'academicClass:id,name',
+                'section:id,name',
+                'submissions' => fn ($q) => $q->where('student_id', $student->id),
+            ]);
 
         if ($request->has('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
@@ -1641,10 +1578,26 @@ class StudentApiController extends Controller
                 ? ($assignedDate === $today ? 'today' : 'upcoming')
                 : (($assignedDate === $today || $dueDate === $today) ? 'today' : 'past');
 
+            $submission = $hw->submissions->first();
+
             $arr = $hw->toArray();
+            unset($arr['submissions']);
             $arr['assigned_date'] = $assignedDate;
             $arr['teacher_name'] = $hw->teacher?->name ?? 'শিক্ষক';
+            $arr['class_name'] = $hw->academicClass?->name;
+            $arr['section_name'] = $hw->section?->name;
             $arr['timeline_status'] = $timeline;
+            if ($submission) {
+                $arr['status'] = $submission->status;
+                $arr['answer_text'] = $submission->answer_text;
+                $arr['attachment_url'] = $submission->attachment_url;
+                $arr['attachment_name'] = $submission->attachment_name;
+                $arr['attachment_type'] = $submission->attachment_type;
+                $arr['marks_obtained'] = $submission->marks_obtained;
+                $arr['teacher_feedback'] = $submission->teacher_feedback;
+                $arr['submitted_at'] = $submission->submitted_at?->toIso8601String();
+                $arr['graded_at'] = $submission->graded_at?->toIso8601String();
+            }
 
             return $arr;
         })->values();
@@ -1669,16 +1622,62 @@ class StudentApiController extends Controller
     public function submitHomework(Request $request, int $id): JsonResponse
     {
         $homework = Homework::findOrFail($id);
+        $student = $this->resolveStudent($request);
+
+        $validated = $request->validate([
+            'answer_text' => ['nullable', 'string', 'max:5000'],
+            'attachment_url' => ['nullable', 'string', 'max:1000'],
+            'attachment_name' => ['nullable', 'string', 'max:255'],
+            'attachment_type' => ['nullable', 'in:image,pdf,text'],
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+        ]);
+
+        $attachmentUrl = $validated['attachment_url'] ?? null;
+        $attachmentName = $validated['attachment_name'] ?? null;
+        $attachmentType = $validated['attachment_type'] ?? null;
+
+        if ($request->hasFile('attachment')) {
+            $file = $request->file('attachment');
+            $storedPath = $file->store('homework-submissions', 'public');
+            $attachmentUrl = '/storage/'.$storedPath;
+            $attachmentName = $attachmentName ?: $file->getClientOriginalName();
+            $ext = strtolower($file->getClientOriginalExtension());
+            $attachmentType = $ext === 'pdf' ? 'pdf' : 'image';
+        } elseif (! $attachmentType && ! empty($validated['answer_text'])) {
+            $attachmentType = 'text';
+        }
+
+        $now = Carbon::now();
+
+        $submission = null;
+        if ($student) {
+            $submission = HomeworkSubmission::updateOrCreate(
+                [
+                    'homework_id' => $homework->id,
+                    'student_id' => $student->id,
+                ],
+                [
+                    'institution_id' => $homework->institution_id ?? $student->institution_id,
+                    'answer_text' => $validated['answer_text'] ?? null,
+                    'attachment_url' => $attachmentUrl,
+                    'attachment_name' => $attachmentName,
+                    'attachment_type' => $attachmentType,
+                    'status' => 'submitted',
+                    'submitted_at' => $now,
+                ]
+            );
+        }
 
         $homework->update([
             'status' => 'submitted',
-            'submitted_at' => Carbon::now(),
+            'submitted_at' => $now,
         ]);
 
         return response()->json([
             'success' => true,
             'message' => 'হোমওয়ার্ক সফলভাবে জমা দেওয়া হয়েছে! (Homework submitted successfully)',
             'homework' => $homework,
+            'submission' => $submission,
         ]);
     }
 
@@ -1807,7 +1806,7 @@ class StudentApiController extends Controller
     }
 
     /**
-     * Fees & Payment.
+     * Fees & Payment — complete automatic ledger (billed, paid, due, advance/overpaid + receipts).
      */
     public function fees(Request $request): JsonResponse
     {
@@ -1817,40 +1816,66 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
-        $fees = Fee::where('student_id', $student->id)->orderBy('due_date', 'desc')->get();
+        $ledger = app(StudentFeeLedgerService::class)->buildStudentLedger($student);
 
         return response()->json([
             'success' => true,
-            'fees' => $fees,
+            'categories' => StudentFeeLedgerService::categories(),
+            'summary' => $ledger['summary'],
+            'fees' => $ledger['fees'],
+            'payments' => $ledger['payments'],
         ]);
     }
 
     public function payFee(Request $request, int $feeId): JsonResponse
     {
         $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
+        }
 
         $fee = Fee::where('id', $feeId)->where('student_id', $student->id)->firstOrFail();
 
         $validated = $request->validate([
             'payment_method' => 'required|in:bKash,Nagad,Rocket',
             'account_number' => 'required|string',
+            'amount' => 'nullable|numeric|min:1|max:5000000',
         ]);
 
         $trxId = strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(8));
+        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
+        $payAmount = isset($validated['amount']) ? (float) $validated['amount'] : ($remaining > 0 ? $remaining : (float) $fee->amount);
 
-        $fee->update([
-            'status' => 'paid',
-            'paid_amount' => $fee->amount,
-            'payment_method' => $validated['payment_method'],
-            'transaction_id' => $trxId,
-            'paid_at' => Carbon::now(),
-        ]);
+        $institution = Institution::findOrFail($student->institution_id);
+        $ledgerService = app(StudentFeeLedgerService::class);
+
+        $payment = $ledgerService->collectPayment(
+            $institution,
+            $student,
+            [
+                'fee_id' => $fee->id,
+                'received_amount' => $payAmount,
+                'payment_method' => $validated['payment_method'],
+                'transaction_id' => $trxId,
+                'notes' => 'স্টুডেন্ট অ্যাপ থেকে পেমেন্ট ('.$validated['account_number'].')',
+                'academic_year_id' => $fee->academic_year_id,
+            ],
+            $request->user(),
+            StudentFeePayment::SOURCE_STUDENT_APP,
+            'student',
+            $student->name,
+        );
+
+        $fee->refresh();
+        $ledger = $ledgerService->buildStudentLedger($student);
 
         return response()->json([
             'success' => true,
-            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! ট্রানজ্যাকশন আইডি: {$trxId}",
+            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
             'transaction_id' => $trxId,
+            'receipt_no' => $payment->receipt_no,
             'fee' => $fee,
+            'summary' => $ledger['summary'],
         ]);
     }
 
@@ -2579,6 +2604,8 @@ class StudentApiController extends Controller
 
                 $arr = $report->toArray();
                 $arr['teacher_name'] = $report->teacher?->name ?? 'শিক্ষক';
+                $arr['class_name'] = $report->academicClass?->name;
+                $arr['section_name'] = $report->section?->name;
                 $arr['plan_type'] = $planType;
                 $arr['timeline_status'] = $timeline;
 

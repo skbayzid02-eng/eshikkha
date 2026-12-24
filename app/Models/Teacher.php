@@ -16,7 +16,10 @@ class Teacher extends Model
         'institution_id',
         'user_id',
         'employee_id',
+        'id_card_number',
+        'id_card_generated_at',
         'name',
+        'photo',
         'designation',
         'department',
         'phone',
@@ -30,7 +33,35 @@ class Teacher extends Model
     {
         return [
             'joining_date' => 'date',
+            'id_card_generated_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Resolve the teacher's profile photo path (admin-uploaded photo takes priority).
+     */
+    public function resolvedPhotoPath(): ?string
+    {
+        $path = $this->photo ?: $this->user?->avatar;
+
+        return is_string($path) && trim($path) !== '' ? trim($path) : null;
+    }
+
+    /**
+     * Public URL for the teacher's profile photo.
+     */
+    public function getPhotoUrlAttribute(): ?string
+    {
+        $path = $this->resolvedPhotoPath();
+        if (! $path) {
+            return null;
+        }
+
+        if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://')) {
+            return $path;
+        }
+
+        return asset('storage/'.ltrim($path, '/'));
     }
 
     public function institution(): BelongsTo

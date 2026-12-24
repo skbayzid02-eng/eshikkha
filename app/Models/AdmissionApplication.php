@@ -37,6 +37,7 @@ class AdmissionApplication extends Model
         'tracking_code',
         'application_source',
         'applicant_name',
+        'photo',
         'gender',
         'dob',
         'blood_group',

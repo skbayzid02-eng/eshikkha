@@ -83,7 +83,74 @@
             <h1 class="text-2xl font-bold text-slate-900">শিক্ষার্থী তালিকা</h1>
             <p class="text-xs text-slate-500 mt-1">{{ $institution->name }} এর সকল শ্রেণির শিক্ষার্থী বিবরণ</p>
         </div>
+
+        <div class="flex items-center gap-2.5">
+            <a href="{{ route('institution.id-cards', ['tab' => 'student']) }}" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 transition">
+                <i class="fa-solid fa-id-card"></i>
+                <span>স্টুডেন্ট আইডি কার্ড</span>
+            </a>
+            <button type="button" @click="addModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-user-plus"></i>
+                <span>নতুন শিক্ষার্থী ভর্তি করুন</span>
+            </button>
+        </div>
     </div>
+
+    @if($errors->any())
+    <div class="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-2xl text-xs space-y-1">
+        <div class="font-bold flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span>ফরম জমা দেওয়ার সময় নিচের ত্রুটিগুলো ঠিক করুন:</span>
+        </div>
+        <ul class="list-disc list-inside space-y-0.5 pl-1">
+            @foreach($errors->all() as $error)
+            <li>{{ $error }}</li>
+            @endforeach
+        </ul>
+    </div>
+    @endif
+
+    @if(session('generated_id_card'))
+    @php
+        $cardInfo = session('generated_id_card');
+    @endphp
+    <div class="bg-gradient-to-r from-emerald-50 via-teal-50 to-indigo-50 border border-emerald-200 p-4 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            @if(!empty($cardInfo['photo_url']))
+            <img src="{{ $cardInfo['photo_url'] }}" alt="{{ $cardInfo['name'] }}" class="w-14 h-16 rounded-xl object-cover border-2 border-emerald-500 shadow-xs shrink-0">
+            @else
+            <div class="w-14 h-16 rounded-xl bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center text-lg border-2 border-emerald-500 shrink-0">
+                <i class="fa-solid fa-id-card"></i>
+            </div>
+            @endif
+            <div class="space-y-0.5 text-xs">
+                <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span>অটোমেটিক স্টুডেন্ট আইডি কার্ড তৈরি সম্পন্ন</span>
+                </div>
+                <div class="font-extrabold text-slate-900 text-sm">
+                    {{ $cardInfo['name'] }}
+                    @if(!empty($cardInfo['roll_number']))
+                    <span class="text-emerald-700 font-mono text-xs">(রোল #{{ $cardInfo['roll_number'] }})</span>
+                    @endif
+                </div>
+                <div class="text-slate-600">
+                    আইডি কার্ড নং: <span class="font-mono font-bold text-slate-800">{{ $cardInfo['card_number'] }}</span> • প্রোফাইল ছবি সফলভাবে যুক্ত হয়েছে।
+                </div>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs shrink-0">
+            <a href="{{ $cardInfo['id_cards_url'] }}" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-indigo-600"></i>
+                <span>আইডি কার্ড দেখুন</span>
+            </a>
+            <a href="{{ $cardInfo['download_url'] }}" target="_blank" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-download"></i>
+                <span>আইডি কার্ড ডাউনলোড করুন</span>
+            </a>
+        </div>
+    </div>
+    @endif
 
     <!-- Active Academic Year Bar -->
     @if(isset($activeYear))
@@ -143,7 +210,7 @@
                     <tr>
                         <th class="px-6 py-3.5">রোল</th>
                         <th class="px-6 py-3.5">শিক্ষার্থীর নাম ও ভর্তি নম্বর</th>
-                        <th class="px-6 py-3.5">শ্রেণি ও শাখা</th>
+                        <th class="px-6 py-3.5">শ্রেণি ও বিভাগ</th>
                         <th class="px-6 py-3.5">অভিভাবক ও মোবাইল</th>
                         <th class="px-6 py-3.5">রক্তের গ্রুপ</th>
                         <th class="px-6 py-3.5">স্ট্যাটাস</th>
@@ -155,12 +222,27 @@
                     <tr class="hover:bg-slate-50 transition">
                         <td class="px-6 py-4 font-bold text-slate-900 font-mono text-sm">#{{ $st->roll_number }}</td>
                         <td class="px-6 py-4">
-                            <div class="font-bold text-sm text-slate-900">{{ $st->name }}</div>
-                            <div class="text-[11px] font-mono text-slate-400 mt-0.5">{{ $st->admission_number }}</div>
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center font-bold text-slate-600 shrink-0">
+                                    @if($st->photo_url)
+                                    <img src="{{ $st->photo_url }}" alt="{{ $st->name }}" class="w-full h-full object-cover">
+                                    @else
+                                    <span>{{ mb_substr($st->name, 0, 1) }}</span>
+                                    @endif
+                                </div>
+                                <div>
+                                    <a href="{{ route('institution.students.show', $st) }}" class="font-bold text-sm text-slate-900 hover:text-indigo-600 transition">
+                                        {{ $st->name }}
+                                    </a>
+                                    <div class="text-[11px] font-mono text-slate-400 mt-0.5">{{ $st->admission_number }}</div>
+                                </div>
+                            </div>
                         </td>
                         <td class="px-6 py-4">
                             <span class="font-semibold text-slate-800">{{ $st->academicClass?->name }}</span>
-                            <div class="text-[11px] text-emerald-600 font-medium">{{ $st->section?->name }} ({{ $st->section?->shift }})</div>
+                            @if($st->displayGroupLabel())
+                            <div class="text-[11px] text-indigo-600 font-semibold mt-0.5">{{ $st->displayGroupLabel() }}</div>
+                            @endif
                         </td>
                         <td class="px-6 py-4">
                             <div class="text-slate-800 font-medium">{{ $st->guardian_name }}</div>
@@ -177,17 +259,38 @@
                             </span>
                         </td>
                         <td class="px-6 py-4 text-center">
-                            <button type="button" 
-                                    @click="openReportModal(@js($st), @js($st->messages))"
-                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs hover:shadow-sm transition hover:scale-102 cursor-pointer">
-                                <i class="fa-solid fa-paper-plane text-[10px]"></i>
-                                <span>রিপোর্ট / SMS পাঠান</span>
-                                @if($st->messages && $st->messages->count() > 0)
-                                <span class="ml-1 px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono" title="{{ $st->messages->count() }}টি পূর্বে প্রেরিত রিপোর্ট">
-                                    {{ $st->messages->count() }}
-                                </span>
-                                @endif
-                            </button>
+                            <div class="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                                <a href="{{ route('institution.students.show', $st) }}"
+                                   title="শিক্ষার্থীর সম্পূর্ণ ফাইল ও বিস্তারিত তথ্য দেখুন"
+                                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-folder-open"></i>
+                                    <span>ফাইল দেখুন</span>
+                                </a>
+                                <a href="{{ route('institution.students.show', ['student' => $st, 'edit' => 1]) }}"
+                                   title="শিক্ষার্থীর তথ্য এডিট করুন"
+                                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                    <span>এডিট</span>
+                                </a>
+                                <a href="{{ route('institution.id-cards.print', ['type' => 'student', 'ids' => [$st->id], 'download' => 1]) }}"
+                                   target="_blank"
+                                   title="স্টুডেন্ট আইডি কার্ড ডাউনলোড / প্রিন্ট"
+                                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px] transition">
+                                    <i class="fa-solid fa-id-card"></i>
+                                    <span>আইডি কার্ড</span>
+                                </a>
+                                <button type="button" 
+                                        @click="openReportModal(@js($st), @js($st->messages))"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs hover:shadow-sm transition hover:scale-102 cursor-pointer">
+                                    <i class="fa-solid fa-paper-plane text-[10px]"></i>
+                                    <span>রিপোর্ট / SMS পাঠান</span>
+                                    @if($st->messages && $st->messages->count() > 0)
+                                    <span class="ml-1 px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono" title="{{ $st->messages->count() }}টি পূর্বে প্রেরিত রিপোর্ট">
+                                        {{ $st->messages->count() }}
+                                    </span>
+                                    @endif
+                                </button>
+                            </div>
                         </td>
                     </tr>
                     @empty
@@ -225,6 +328,17 @@
         <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] my-auto flex flex-col shadow-2xl relative overflow-hidden border border-slate-200"
              @click.away="addModal = false"
              x-data="{
+                photoPreview: null,
+                selectedClassName: '',
+                selectedGroup: 'science',
+                classesMeta: @js($classes->map(fn ($c) => ['name' => $c->name, 'level' => (int) $c->numeric_level])->values()),
+                classSupportsGroup() {
+                    const name = (this.selectedClassName || '').trim().toLowerCase();
+                    if (!name) return false;
+                    const match = this.classesMeta.find(c => (c.name || '').trim().toLowerCase() === name);
+                    if (match) return match.level >= 9;
+                    return /(নবম|দশম|একাদশ|দ্বাদশ|class\s*(9|10|11|12)|\b(9|10|11|12)\b|৯ম|১০ম|১১শ|১২শ|ssc|hsc)/i.test(name);
+                },
                 sameAddress: false,
                 presentVillage: '',
                 presentPostOffice: '',
@@ -234,6 +348,13 @@
                 permPostOffice: '',
                 permUpazila: '',
                 permDistrict: '',
+                handlePhotoChange(e) {
+                    const file = e.target.files[0];
+                    if (this.photoPreview && this.photoPreview.startsWith('blob:')) {
+                        URL.revokeObjectURL(this.photoPreview);
+                    }
+                    this.photoPreview = file ? URL.createObjectURL(file) : null;
+                },
                 syncAddress() {
                     if (this.sameAddress) {
                         this.permVillage = this.presentVillage;
@@ -251,19 +372,43 @@
                     </div>
                     <div>
                         <h3 class="text-base sm:text-lg font-bold text-slate-900">নতুন শিক্ষার্থী ভর্তি ফরম</h3>
-                        <p class="text-xs text-slate-500">শিক্ষার্থীর যাবতীয় তথ্য পূরণ করে ভর্তি প্রক্রিয়া সম্পন্ন করুন</p>
+                        <p class="text-xs text-slate-500">শিক্ষার্থীর যাবতীয় তথ্য ও ছবি পূরণ করে সাবমিট করলেই অটোমেটিক স্টুডেন্ট আইডি কার্ড তৈরি হবে</p>
                     </div>
                 </div>
-                <button @click="addModal = false" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
+                <button type="button" @click="addModal = false" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition shrink-0">
                     <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
-            </div>
                 </button>
             </div>
 
             <!-- Form Content (Scrollable) -->
-            <form action="{{ route('institution.students.store') }}" method="POST" class="overflow-y-auto p-5 sm:p-7 space-y-6 text-xs">
+            <form action="{{ route('institution.students.store') }}" method="POST" enctype="multipart/form-data" class="overflow-y-auto p-5 sm:p-7 space-y-6 text-xs">
                 @csrf
+
+                <!-- Section 0: শিক্ষার্থীর প্রোফাইল ও আইডি কার্ড ছবি -->
+                <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                    <div class="w-20 h-24 rounded-2xl bg-white border-2 border-dashed border-emerald-400 overflow-hidden flex flex-col items-center justify-center text-emerald-600 shrink-0 shadow-2xs">
+                        <template x-if="photoPreview">
+                            <img :src="photoPreview" alt="Student Photo Preview" class="w-full h-full object-cover">
+                        </template>
+                        <template x-if="!photoPreview">
+                            <div class="text-center p-2">
+                                <i class="fa-solid fa-camera text-xl"></i>
+                                <div class="text-[9px] font-bold mt-1">পাসপোর্ট ছবি</div>
+                            </div>
+                        </template>
+                    </div>
+                    <div class="flex-1 space-y-1.5">
+                        <label class="block text-slate-800 font-bold text-xs">
+                            শিক্ষার্থীর প্রোফাইল ছবি (বাধ্যতামূলক) <span class="text-rose-500">*</span>
+                        </label>
+                        <input type="file" name="photo" required accept="image/jpeg,image/png,image/webp" @change="handlePhotoChange($event)"
+                               class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer">
+                        <p class="text-[11px] text-emerald-800 leading-relaxed">
+                            <i class="fa-solid fa-shield-halved mr-1"></i>
+                            এই ছবিটি শিক্ষার্থীর প্রোফাইল ও অটোমেটিক স্টুডেন্ট আইডি কার্ডে সংরক্ষিত থাকবে। শিক্ষার্থী নিজে প্রোফাইল থেকে ছবি পরিবর্তন বা যুক্ত করতে পারবে না। (JPG/PNG/WEBP, সর্বোচ্চ 4MB)
+                        </p>
+                    </div>
+                </div>
 
                 <!-- Section 1: শিক্ষার্থীর মৌলিক তথ্য -->
                 <div class="space-y-3">
@@ -279,11 +424,22 @@
                         </div>
 
                         <div>
+                            <label class="block text-slate-700 font-semibold mb-1">শিক্ষার্থীর ইমেইল (Gmail — অ্যাপ লগইন) *</label>
+                            <input type="email" name="email" required placeholder="যেমন: student@gmail.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
+                            <p class="text-[10px] text-indigo-600 mt-0.5">এই Gmail দিয়েই স্টুডেন্ট অ্যাপে লগইন করতে হবে</p>
+                        </div>
+
+                        <div>
+                            <label class="block text-slate-700 font-semibold mb-1">অ্যাপ পাসওয়ার্ড (ঐচ্ছিক)</label>
+                            <input type="text" name="password" minlength="6" placeholder="খালি রাখলে ডিফল্ট: 123456" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
+                        </div>
+
+                        <div>
                             <div class="flex items-center justify-between mb-1">
                                 <label class="block text-slate-700 font-semibold">শ্রেণি (Class) *</label>
-                                <span class="text-[10px] text-emerald-600 font-medium">টাইপ বা নির্বাচন</span>
+                                <span class="text-[10px] text-emerald-600 font-medium">নির্বাচন বা টাইপ</span>
                             </div>
-                            <input type="text" name="class_name" required list="classes-list" placeholder="যেমন: ষষ্ঠ শ্রেণি, Class 9 ইত্যাদি" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
+                            <input type="text" name="class_name" x-model="selectedClassName" required list="classes-list" placeholder="যেমন: অষ্টম শ্রেণি, নবম শ্রেণি, দশম শ্রেণি" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
                             <datalist id="classes-list">
                                 @foreach($classes as $c)
                                 <option value="{{ $c->name }}"></option>
@@ -291,19 +447,16 @@
                             </datalist>
                         </div>
 
-                        <div>
+                        <div x-show="classSupportsGroup()" style="display: none;">
                             <div class="flex items-center justify-between mb-1">
-                                <label class="block text-slate-700 font-semibold">বিভাগ বা শাখা (Section)</label>
-                                <span class="text-[10px] text-slate-400">ঐচ্ছিক</span>
+                                <label class="block text-slate-700 font-semibold">বিভাগ / গ্রুপ (Group) *</label>
+                                <span class="text-[10px] text-indigo-600 font-semibold">৯ম–১০ম শ্রেণি</span>
                             </div>
-                            <input type="text" name="section_name" list="sections-list" placeholder="যেমন: শাখা - ক, Section A, দিবা ইত্যাদি" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
-                            <datalist id="sections-list">
-                                @foreach($classes as $c)
-                                    @foreach($c->sections as $sec)
-                                    <option value="{{ $sec->name }}"></option>
-                                    @endforeach
-                                @endforeach
-                            </datalist>
+                            <select name="group" x-model="selectedGroup" :disabled="!classSupportsGroup()" :required="classSupportsGroup()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
+                                <option value="science">বিজ্ঞান (Science)</option>
+                                <option value="humanities">মানবিক (Arts)</option>
+                                <option value="business">ব্যবসায় শিক্ষা (Commerce)</option>
+                            </select>
                         </div>
 
                         <div>
@@ -494,8 +647,7 @@
                             <span class="text-indigo-600 font-mono font-bold" x-text="'রোল #' + (activeStudent?.roll_number || '')"></span>
                         </div>
                         <div class="text-slate-500 text-[11px] mt-0.5">
-                            <span x-text="activeStudent?.academic_class?.name || 'শ্রেণি'"></span> • 
-                            <span x-text="activeStudent?.section?.name || 'শাখা'"></span>
+                            <span x-text="activeStudent?.academic_class?.name || 'শ্রেণি'"></span>
                         </div>
                     </div>
                 </div>

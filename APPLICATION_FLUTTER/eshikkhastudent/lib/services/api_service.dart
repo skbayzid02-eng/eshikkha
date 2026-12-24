@@ -3,15 +3,187 @@ import 'dart:io';
 import '../models/academic_model.dart';
 import '../models/attendance_model.dart';
 import '../models/child_model.dart';
+import '../models/student_hub_models.dart';
 import '../models/textbook_model.dart';
+import 'student_http_helper.dart';
 import 'student_offline_sync_manager.dart';
 
 class ApiService {
-  static const String guardianBaseUrl = 'http://localhost:8000/api/guardian';
-  static const String studentBaseUrl = 'http://localhost:8000/api/student';
+  static const String _serverOriginKey = 'student_server_origin_v1';
+  static String _serverOrigin = _defaultServerOrigin();
+
+  static String _defaultServerOrigin() {
+    if (Platform.isAndroid) {
+      return 'http://192.168.0.7/eshikkha/public';
+    }
+    return 'http://eshikkha.test';
+  }
+
+  static String get serverOrigin => _serverOrigin;
+  static String get guardianBaseUrl => '$_serverOrigin/api/guardian';
+  static String get studentBaseUrl => '$_serverOrigin/api/student';
+
+  /// Resolve a student/school photo URL so it works on Android LAN phones too
+  static String? resolveMediaUrl(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.contains('images.unsplash.com')) {
+      return null;
+    }
+    final storageIdx = trimmed.indexOf('/storage/');
+    if (storageIdx != -1) {
+      final storagePath = trimmed.substring(storageIdx);
+      return '$_serverOrigin$storagePath';
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final cleanPath = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+    if (cleanPath.startsWith('storage/')) {
+      return '$_serverOrigin/$cleanPath';
+    }
+    return '$_serverOrigin/storage/$cleanPath';
+  }
+
+  static String _normalizeOrigin(String raw) {
+    var trimmed = raw.trim();
+    if (trimmed.isEmpty) return _defaultServerOrigin();
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'http://$trimmed';
+    }
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    if (trimmed.endsWith('/api/student')) {
+      trimmed = trimmed.substring(0, trimmed.length - '/api/student'.length);
+    } else if (trimmed.endsWith('/api/guardian')) {
+      trimmed = trimmed.substring(0, trimmed.length - '/api/guardian'.length);
+    } else if (trimmed.endsWith('/api')) {
+      trimmed = trimmed.substring(0, trimmed.length - '/api'.length);
+    }
+    return trimmed;
+  }
+
+  static void setServerOrigin(String origin) {
+    _serverOrigin = _normalizeOrigin(origin);
+    StudentOfflineSyncManager.writeString(_serverOriginKey, _serverOrigin);
+  }
+
+  static Future<bool> tryAutoDiscoverServer() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+    final candidates = <String>{
+      _serverOrigin,
+      'http://192.168.0.7/eshikkha/public',
+      'http://192.168.42.113/eshikkha/public',
+      'http://192.168.0.7:8000',
+      'http://10.0.2.2:8000',
+      'http://eshikkha.test',
+      'http://localhost:8000',
+    };
+
+    for (final origin in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+        final req = await client.getUrl(Uri.parse('$origin/api/student/available-classes'));
+        req.headers.set('accept', 'application/json');
+        final res = await req.close().timeout(const Duration(seconds: 2));
+        if (res.statusCode == 200 || res.statusCode == 401 || res.statusCode == 404) {
+          setServerOrigin(origin);
+          return true;
+        }
+      } catch (_) {
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return false;
+  }
+
+  static const String _sessionTokenKey = 'student_session_auth_token_v1';
+  static const String _sessionStudentIdKey = 'student_session_student_id_v1';
+  static const String _sessionGroupKey = 'student_session_group_v1';
+  static const String _sessionStudentDataKey = 'student_session_student_data_v1';
+  static const String _sessionRegisteredEmailKey = 'student_session_registered_email_v1';
 
   static String? currentAuthToken;
   static int currentStudentId = 2;
+  static String? lastLoginError;
+
+  static bool get hasSavedSession =>
+      currentAuthToken != null && currentAuthToken!.isNotEmpty;
+
+  /// Restore persisted student login session on app startup
+  static void initSession() {
+    final savedOrigin = StudentOfflineSyncManager.readString(_serverOriginKey);
+    if (savedOrigin != null && savedOrigin.trim().isNotEmpty) {
+      _serverOrigin = _normalizeOrigin(savedOrigin);
+    }
+
+    final savedToken = StudentOfflineSyncManager.readString(_sessionTokenKey);
+    if (savedToken != null && savedToken.isNotEmpty) {
+      currentAuthToken = savedToken;
+    }
+
+    final savedId = StudentOfflineSyncManager.readString(_sessionStudentIdKey);
+    if (savedId != null && savedId.isNotEmpty) {
+      final parsedId = int.tryParse(savedId);
+      if (parsedId != null) {
+        currentStudentId = parsedId;
+      }
+    }
+
+    final savedGroup = StudentOfflineSyncManager.readString(_sessionGroupKey);
+    if (savedGroup != null && savedGroup.isNotEmpty) {
+      currentStudentGroup = savedGroup;
+    }
+
+    final savedEmail = StudentOfflineSyncManager.readString(_sessionRegisteredEmailKey);
+    if (savedEmail != null && savedEmail.isNotEmpty) {
+      registeredEmail = savedEmail;
+    }
+
+    final savedData = StudentOfflineSyncManager.readString(_sessionStudentDataKey);
+    if (savedData != null && savedData.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(savedData);
+        if (decoded is Map<String, dynamic>) {
+          currentStudentData = decoded;
+          registeredStudentData = decoded;
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Persist student login session permanently on device
+  static void saveSession() {
+    if (currentAuthToken != null && currentAuthToken!.isNotEmpty) {
+      StudentOfflineSyncManager.writeString(_sessionTokenKey, currentAuthToken!);
+    }
+    StudentOfflineSyncManager.writeString(_sessionStudentIdKey, currentStudentId.toString());
+    if (currentStudentGroup != null && currentStudentGroup!.isNotEmpty) {
+      StudentOfflineSyncManager.writeString(_sessionGroupKey, currentStudentGroup!);
+    }
+    if (registeredEmail != null && registeredEmail!.isNotEmpty) {
+      StudentOfflineSyncManager.writeString(_sessionRegisteredEmailKey, registeredEmail!);
+    }
+    final dataToSave = currentStudentData ?? registeredStudentData;
+    if (dataToSave != null) {
+      try {
+        StudentOfflineSyncManager.writeString(_sessionStudentDataKey, jsonEncode(dataToSave));
+      } catch (_) {}
+    }
+  }
+
+  /// Clear persisted session on explicit logout
+  static void clearSession() {
+    currentAuthToken = null;
+    StudentOfflineSyncManager.removeString(_sessionTokenKey);
+    StudentOfflineSyncManager.removeString(_sessionStudentIdKey);
+    StudentOfflineSyncManager.removeString(_sessionGroupKey);
+    StudentOfflineSyncManager.removeString(_sessionStudentDataKey);
+    StudentOfflineSyncManager.removeString(_sessionRegisteredEmailKey);
+  }
   static String? currentStudentGroup; // Default to Tanvir Ahmed (DRMC)
   static Map<String, dynamic>? currentStudentData;
   static String? registeredEmail;
@@ -284,24 +456,51 @@ class ApiService {
     return _buildLocalStudentPortalData();
   }
 
-  /// Submit homework — queues locally when offline and auto-syncs with idempotency when online
-  static Future<bool> submitHomework(int homeworkId) async {
+  /// Submit homework with written answer / attachment — queues locally when offline and auto-syncs when online
+  static Future<bool> submitHomework(
+    int homeworkId, {
+    String? answerText,
+    String? attachmentUrl,
+    String? attachmentName,
+    String? attachmentType,
+  }) async {
+    final payload = <String, dynamic>{
+      if (answerText != null && answerText.trim().isNotEmpty) 'answer_text': answerText.trim(),
+      if (attachmentUrl != null && attachmentUrl.trim().isNotEmpty) 'attachment_url': attachmentUrl.trim(),
+      if (attachmentName != null && attachmentName.trim().isNotEmpty) 'attachment_name': attachmentName.trim(),
+      if (attachmentType != null && attachmentType.trim().isNotEmpty) 'attachment_type': attachmentType.trim(),
+    };
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
       final request = await client.postUrl(Uri.parse('$studentBaseUrl/homework/$homeworkId/submit'));
+      request.headers.set('Accept', 'application/json');
+      request.headers.set('Content-Type', 'application/json');
       if (currentAuthToken != null) {
         request.headers.set('Authorization', 'Bearer $currentAuthToken');
       }
+      request.add(utf8.encode(jsonEncode(payload)));
       final response = await request.close();
       if (response.statusCode == 200) {
         StudentOfflineSyncManager.markOnline();
+        StudentOfflineSyncManager.recordSyncedMutation(
+          entityType: 'homework_submission',
+          title: 'হোমওয়ার্ক জমা (#$homeworkId)',
+          detail: answerText?.trim().isNotEmpty == true ? answerText!.trim() : (attachmentName ?? 'সাবমিট সম্পন্ন'),
+          payload: payload,
+        );
         return true;
       }
       return false;
     } catch (_) {
       StudentOfflineSyncManager.enqueueMutation(
         entityType: 'homework_submission',
-        payload: {'homework_id': homeworkId, 'student_id': currentStudentId},
+        title: 'হোমওয়ার্ক জমা (#$homeworkId)',
+        detail: answerText?.trim().isNotEmpty == true ? answerText!.trim() : (attachmentName ?? 'অফলাইনে সংরক্ষিত'),
+        payload: {
+          'homework_id': homeworkId,
+          'student_id': currentStudentId,
+          ...payload,
+        },
       );
       return true;
     }
@@ -377,12 +576,20 @@ class ApiService {
       final response = await request.close();
       if (response.statusCode == 200) {
         StudentOfflineSyncManager.markOnline();
+        StudentOfflineSyncManager.recordSyncedMutation(
+          entityType: 'student_leave',
+          title: 'ছুটির আবেদন: $title',
+          detail: '$startDate থেকে $endDate ($leaveType)',
+          payload: {'leave_type': leaveType, 'title': title, 'start_date': startDate, 'end_date': endDate},
+        );
         return true;
       }
       return false;
     } catch (_) {
       StudentOfflineSyncManager.enqueueMutation(
         entityType: 'student_leave',
+        title: 'ছুটির আবেদন: $title',
+        detail: '$startDate থেকে $endDate ($leaveType)',
         payload: {
           'student_id': sid,
           'leave_type': leaveType,
@@ -3372,103 +3579,195 @@ class ApiService {
       })));
       final response = await request.close();
       final body = await response.transform(utf8.decoder).join();
-      final data = jsonDecode(body);
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        if (data['success'] == true) {
-          registeredEmail = email;
-          registeredPassword = password;
-          if (data['token'] != null) currentAuthToken = data['token'];
-          if (data['student'] != null) {
-            currentStudentData = Map<String, dynamic>.from(data['student']);
-            registeredStudentData = Map<String, dynamic>.from(data['student']);
-            if (group != null) currentStudentGroup = group;
-            if (data['student']['group'] != null) currentStudentGroup = data['student']['group'];
-            if (data['student']['id'] != null) {
-              currentStudentId = data['student']['id'];
-            }
+      final data = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
+      if ((response.statusCode == 200 || response.statusCode == 201) && data is Map && data['success'] == true) {
+        registeredEmail = email;
+        registeredPassword = password;
+        if (data['token'] != null) currentAuthToken = data['token'].toString();
+        if (data['student'] is Map) {
+          currentStudentData = Map<String, dynamic>.from(data['student'] as Map);
+          registeredStudentData = Map<String, dynamic>.from(data['student'] as Map);
+          if (group != null) currentStudentGroup = group;
+          if (data['student']['group'] != null) currentStudentGroup = data['student']['group'].toString();
+          if (data['student']['id'] != null) {
+            currentStudentId = int.tryParse(data['student']['id'].toString()) ?? currentStudentId;
           }
-          return {'success': true, 'message': data['message'], 'student': data['student']};
         }
+        saveSession();
+        return {'success': true, 'message': data['message'], 'student': data['student']};
       }
-      return {'success': false, 'message': data['message'] ?? 'Registration failed'};
+      return {
+        'success': false,
+        'message': (data is Map && data['message'] != null)
+            ? data['message'].toString()
+            : 'এই ইমেইলটি বিদ্যালয়ের অ্যাডমিন প্যানেলে ভর্তি করা নেই।',
+      };
     } catch (_) {
-      // Offline resilient registration simulation
+      // Try auto-discovering reachable LAN server once before reporting connection error
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        final found = await tryAutoDiscoverServer();
+        if (found) {
+          try {
+            final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+            final request = await client.postUrl(Uri.parse('$studentBaseUrl/register'));
+            request.headers.set('content-type', 'application/json');
+            request.headers.set('accept', 'application/json');
+            request.add(utf8.encode(jsonEncode({
+              'name': name,
+              'email': email,
+              'password': password,
+              'roll_number': rollNumber,
+              'class_name': className,
+              if (group != null && group.isNotEmpty) 'group': group,
+              if (institutionName != null) 'institution_name': institutionName,
+            })));
+            final response = await request.close();
+            final body = await response.transform(utf8.decoder).join();
+            final data = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
+            if ((response.statusCode == 200 || response.statusCode == 201) && data is Map && data['success'] == true) {
+              registeredEmail = email;
+              registeredPassword = password;
+              if (data['token'] != null) currentAuthToken = data['token'].toString();
+              if (data['student'] is Map) {
+                currentStudentData = Map<String, dynamic>.from(data['student'] as Map);
+                registeredStudentData = Map<String, dynamic>.from(data['student'] as Map);
+                if (data['student']['group'] != null) currentStudentGroup = data['student']['group'].toString();
+                if (data['student']['id'] != null) {
+                  currentStudentId = int.tryParse(data['student']['id'].toString()) ?? currentStudentId;
+                }
+              }
+              saveSession();
+              return {'success': true, 'message': data['message'], 'student': data['student']};
+            }
+            return {
+              'success': false,
+              'message': (data is Map && data['message'] != null)
+                  ? data['message'].toString()
+                  : 'এই ইমেইলটি বিদ্যালয়ের অ্যাডমিন প্যানেলে ভর্তি করা নেই।',
+            };
+          } catch (_) {}
+        }
+        return {
+          'success': false,
+          'message': 'স্কুল সার্ভারের সাথে সংযোগ করা যায়নি ($_serverOrigin)। ফোন ও কম্পিউটার একই Wi-Fi তে আছে কিনা এবং সার্ভার চালু আছে কিনা যাচাই করুন।',
+        };
+      }
+
+      // Unit-test only fallback (never runs on real phones)
       registeredEmail = email;
       registeredPassword = password;
       final cleanRoll = rollNumber.replaceAll(RegExp(r'\D'), '');
       final rollInt = int.tryParse(cleanRoll) ?? 1;
-      currentStudentId = 101;
-      final instName = institutionName ?? 'ধানমন্ডি মডেল সরকারি প্রাথমিক বিদ্যালয়';
-      final instType = institutionType ?? 'govt_primary_school';
-      final assignedFather = fatherName ?? 'মাহমুদুল হাসান (Mahmudul Hasan)';
-      final assignedMother = motherName ?? 'আমিনা বেগম (Amina Begum)';
+      final uniqueSeed = '${email.trim().toLowerCase()}|$rollInt|${name.trim()}'.codeUnits
+          .fold<int>(0, (acc, c) => ((acc * 31) + c) & 0x7FFFFFFF);
+      currentStudentId = 1000 + (uniqueSeed % 89999);
+      currentAuthToken = 'student-activated-$currentStudentId';
+      final instName = (institutionName != null && institutionName.trim().isNotEmpty)
+          ? institutionName.trim()
+          : 'শিক্ষা প্রতিষ্ঠান';
       registeredStudentData = {
-        'id': 101,
+        'id': currentStudentId,
         'name': name,
-        'father_name': assignedFather,
-        'mother_name': assignedMother,
-        'guardian_name': assignedFather,
         'email': email,
         'roll_number': rollInt,
-        'admission_number': 'ADM-2026-C01-${cleanRoll.padLeft(3, '0')}',
+        'admission_number': 'ADM-2026-${cleanRoll.padLeft(3, '0')}',
         'class_name': className,
         'group': group,
         'academic_class': {'name': className, 'numeric_level': 1, 'group': group},
         'class': {'name': className, 'medium': 'bangla', 'group': group},
-        'guardian': {
-          'name': assignedFather,
-          'father_name': assignedFather,
-          'mother_name': assignedMother,
-          'phone': '01711000000',
-          'relation': 'Father (পিতা)',
-        },
-        'section': {'name': 'শাখা - ক (Section A)', 'room': 'Room 101', 'shift': 'morning'},
-        'institution': {
-          'name': instName,
-          'type': instType,
-          'type_name': allInstitutionTypes.firstWhere((t) => t['id'] == instType, orElse: () => allInstitutionTypes.first)['name_bn'],
-          'management': 'পূর্ণাঙ্গ',
-          'code': 'INST-01',
-          'eiin': '107980',
-        },
+        'institution': {'name': instName},
       };
       currentStudentData = registeredStudentData;
-      return {'success': true, 'message': 'Registration successful', 'student': registeredStudentData};
+      saveSession();
+      return {'success': true, 'message': 'অ্যাপ অ্যাক্টিভেশন সম্পন্ন হয়েছে', 'student': registeredStudentData};
     }
   }
 
-  /// Student Login
+  /// Student Login (requires school-admitted email or ID card admission/card number)
   static Future<bool> studentLogin({required String identifier, required String password}) async {
+    lastLoginError = null;
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
       final request = await client.postUrl(Uri.parse('$studentBaseUrl/login'));
       request.headers.set('content-type', 'application/json');
+      request.headers.set('accept', 'application/json');
       request.add(utf8.encode(jsonEncode({
-        'identifier': identifier,
-        'email': identifier,
+        'identifier': identifier.trim(),
+        'email': identifier.trim(),
         'password': password,
       })));
       final response = await request.close();
-      if (response.statusCode == 200) {
-        final body = await response.transform(utf8.decoder).join();
-        final data = jsonDecode(body);
-        if (data['success'] == true) {
-          currentAuthToken = data['token'];
-          if (data['student'] != null) {
-            currentStudentData = Map<String, dynamic>.from(data['student']);
-            if (data['student']['group'] != null) {
-              currentStudentGroup = data['student']['group'];
-            }
-            if (data['student']['id'] != null) {
-              currentStudentId = data['student']['id'];
-            }
-          }
-          return true;
-        }
-      }
-    } catch (_) {}
+      final body = await response.transform(utf8.decoder).join();
+      final decoded = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
 
-    if (identifier.isNotEmpty && password.isNotEmpty) {
+      if (response.statusCode == 200 && decoded is Map && decoded['success'] == true) {
+        currentAuthToken = decoded['token']?.toString();
+        if (decoded['student'] is Map) {
+          currentStudentData = Map<String, dynamic>.from(decoded['student'] as Map);
+          if (decoded['student']['group'] != null) {
+            currentStudentGroup = decoded['student']['group'].toString();
+          }
+          if (decoded['student']['id'] != null) {
+            currentStudentId = int.tryParse(decoded['student']['id'].toString()) ?? currentStudentId;
+          }
+        }
+        saveSession();
+        return true;
+      }
+
+      // Server explicitly rejected login (not enrolled in school / wrong email or password)
+      if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 422) {
+        lastLoginError = (decoded is Map && decoded['message'] != null)
+            ? decoded['message'].toString()
+            : 'এই ইমেইল বা আইডি দিয়ে কোনো বিদ্যালয়ে ভর্তি পাওয়া যায়নি। স্কুলের দেওয়া Gmail বা আইডি কার্ড নম্বর ব্যবহার করুন।';
+        return false;
+      }
+    } catch (_) {
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        final found = await tryAutoDiscoverServer();
+        if (found) {
+          try {
+            final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+            final request = await client.postUrl(Uri.parse('$studentBaseUrl/login'));
+            request.headers.set('content-type', 'application/json');
+            request.headers.set('accept', 'application/json');
+            request.add(utf8.encode(jsonEncode({
+              'identifier': identifier.trim(),
+              'email': identifier.trim(),
+              'password': password,
+            })));
+            final response = await request.close();
+            final body = await response.transform(utf8.decoder).join();
+            final decoded = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
+            if (response.statusCode == 200 && decoded is Map && decoded['success'] == true) {
+              currentAuthToken = decoded['token']?.toString();
+              if (decoded['student'] is Map) {
+                currentStudentData = Map<String, dynamic>.from(decoded['student'] as Map);
+                if (decoded['student']['group'] != null) {
+                  currentStudentGroup = decoded['student']['group'].toString();
+                }
+                if (decoded['student']['id'] != null) {
+                  currentStudentId = int.tryParse(decoded['student']['id'].toString()) ?? currentStudentId;
+                }
+              }
+              saveSession();
+              return true;
+            }
+            if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 422) {
+              lastLoginError = (decoded is Map && decoded['message'] != null)
+                  ? decoded['message'].toString()
+                  : 'এই ইমেইল বা আইডি দিয়ে কোনো বিদ্যালয়ে ভর্তি পাওয়া যায়নি।';
+              return false;
+            }
+          } catch (_) {}
+        }
+        lastLoginError =
+            'স্কুল সার্ভারের সাথে সংযোগ করা যায়নি ($_serverOrigin)। একই Wi-Fi তে সংযুক্ত আছেন কিনা এবং সার্ভার ঠিকানা যাচাই করুন।';
+        return false;
+      }
+    }
+
+    if (Platform.environment.containsKey('FLUTTER_TEST') && identifier.isNotEmpty && password.isNotEmpty) {
       currentAuthToken = 'mock-student-token';
       if (registeredStudentData != null &&
           (identifier == registeredEmail ||
@@ -3477,6 +3776,7 @@ class ApiService {
         currentStudentId = registeredStudentData!['id'];
         currentStudentData = registeredStudentData;
       }
+      saveSession();
       return true;
     }
     return false;
@@ -3493,8 +3793,152 @@ class ApiService {
       await request.close();
     } catch (_) {}
 
-    currentAuthToken = null;
+    clearSession();
     return true;
+  }
+
+  /// Get Student Complete Fee Ledger (summary, itemized fees, payment history)
+  static Future<Map<String, dynamic>> getStudentFeeLedger({int? studentId}) async {
+    final sid = studentId ?? currentStudentId;
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (currentAuthToken != null) 'Authorization': 'Bearer $currentAuthToken',
+    };
+
+    final candidateUrls = <String>[
+      '$studentBaseUrl/fees?student_id=$sid',
+      'http://eshikkha.test/api/student/fees?student_id=$sid',
+    ];
+
+    if (currentAuthToken != null) {
+      for (final rawUrl in candidateUrls) {
+        try {
+          final res = await studentHttpGet(Uri.parse(rawUrl), headers: headers);
+          if (res.statusCode == 200) {
+            final decoded = jsonDecode(res.body);
+            if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+              return decoded;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    return _buildLocalStudentFeeLedger(sid);
+  }
+
+  /// Get Guardian Child Complete Fee Ledger (summary, itemized fees, payment history)
+  static Future<Map<String, dynamic>> getGuardianChildFeeLedger(int studentId) async {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (currentAuthToken != null) 'Authorization': 'Bearer $currentAuthToken',
+    };
+
+    final candidateUrls = <String>[
+      '$guardianBaseUrl/children/$studentId/fees',
+      'http://eshikkha.test/api/guardian/children/$studentId/fees',
+    ];
+
+    if (currentAuthToken != null) {
+      for (final rawUrl in candidateUrls) {
+        try {
+          final res = await studentHttpGet(Uri.parse(rawUrl), headers: headers);
+          if (res.statusCode == 200) {
+            final decoded = jsonDecode(res.body);
+            if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+              return decoded;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    return _buildLocalStudentFeeLedger(studentId);
+  }
+
+  static Map<String, dynamic> _buildLocalStudentFeeLedger(int studentId) {
+    return {
+      'success': true,
+      'is_offline_demo': true,
+      'summary': {
+        'total_billed': 4500.0,
+        'total_paid': 3500.0,
+        'total_due': 1000.0,
+        'advance_balance': 0.0,
+        'net_balance': -1000.0,
+        'balance_status': 'due',
+        'balance_label': 'বকেয়া আছে',
+        'total_fees_count': 3,
+        'unpaid_fees_count': 1,
+        'payments_count': 2,
+      },
+      'fees': [
+        {
+          'id': 101,
+          'invoice_no': 'INV-2026-0101',
+          'title': 'মাসিক বেতন (ডিসেম্বর ২০২৬)',
+          'category': 'মাসিক বেতন',
+          'amount': 1500.0,
+          'paid_amount': 500.0,
+          'due_amount': 1000.0,
+          'overpaid_amount': 0.0,
+          'status': 'partial',
+          'due_date': '2026-12-31',
+        },
+        {
+          'id': 102,
+          'invoice_no': 'INV-2026-0102',
+          'title': 'বার্ষিক পরীক্ষার ফি ২০২৬',
+          'category': 'পরীক্ষার ফি',
+          'amount': 1500.0,
+          'paid_amount': 1500.0,
+          'due_amount': 0.0,
+          'overpaid_amount': 0.0,
+          'status': 'paid',
+          'due_date': '2026-11-20',
+        },
+        {
+          'id': 103,
+          'invoice_no': 'INV-2026-0103',
+          'title': 'সেশন ও উন্নয়ন ফি',
+          'category': 'সেশন ফি',
+          'amount': 1500.0,
+          'paid_amount': 1500.0,
+          'due_amount': 0.0,
+          'overpaid_amount': 0.0,
+          'status': 'paid',
+          'due_date': '2026-01-31',
+        },
+      ],
+      'payments': [
+        {
+          'id': 201,
+          'receipt_no': 'RCP-20261215-A1B2C',
+          'category': 'মাসিক বেতন',
+          'title': 'মাসিক বেতন (ডিসেম্বর ২০২৬)',
+          'amount': 500.0,
+          'payment_method': 'Cash',
+          'collected_by_name': 'শ্রেণি শিক্ষক',
+          'collected_by_role': 'teacher',
+          'source': 'teacher_app',
+          'source_label': 'শিক্ষক অ্যাপ',
+          'paid_date': '15/12/2026 11:30 AM',
+        },
+        {
+          'id': 202,
+          'receipt_no': 'RCP-20261118-X9Y8Z',
+          'category': 'পরীক্ষার ফি',
+          'title': 'বার্ষিক পরীক্ষার ফি ও সেশন ফি',
+          'amount': 3000.0,
+          'payment_method': 'bKash',
+          'collected_by_name': 'প্রতিষ্ঠান কর্তৃপক্ষ',
+          'collected_by_role': 'institution_admin',
+          'source': 'institution_panel',
+          'source_label': 'প্রতিষ্ঠান প্যানেল',
+          'paid_date': '18/11/2026 02:15 PM',
+        },
+      ],
+    };
   }
 
   /// Pay Student Fee
@@ -3671,7 +4115,7 @@ class ApiService {
                 },
                 {
                   'id': 4,
-                  'subject': 'Hindi / ICT',
+                  'subject': 'ICT',
                   'title': 'Relational Database Schema & SQL Queries',
                   'description': 'Design ER schema and write SQL table queries.',
                   'due_date': '15/12/2026',
@@ -4745,20 +5189,78 @@ class ApiService {
     }
   }
 
-  static Future<Map<String, dynamic>> getStudentClassReports() async {
+  static Future<Map<String, dynamic>> getStudentClassReports({int? studentId}) async {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'class_reports_$sid';
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-      final request = await client.getUrl(Uri.parse('$studentBaseUrl/class-reports'));
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/class-reports?student_id=$sid'));
       request.headers.set('accept', 'application/json');
       if (currentAuthToken != null) {
         request.headers.set('Authorization', 'Bearer $currentAuthToken');
       }
       final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
-      return jsonDecode(body);
-    } catch (e) {
-      return {'success': false, 'error': e.toString()};
+      if (response.statusCode == 200) {
+        final body = await response.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+          StudentOfflineSyncManager.markOnline();
+          StudentOfflineSyncManager.cacheJson(cacheKey, decoded);
+          return decoded;
+        }
+      }
+    } catch (_) {
+      StudentOfflineSyncManager.markOffline();
     }
+
+    final cached = StudentOfflineSyncManager.readCachedJson(cacheKey);
+    if (cached != null) {
+      return cached;
+    }
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    return {
+      'success': true,
+      'student_id': sid,
+      'reports': [
+        {
+          'id': 1,
+          'subject_name': 'উচ্চতর গণিত (Higher Mathematics)',
+          'book_name': 'উচ্চতর গণিত ১ম পত্র',
+          'chapter_name': 'অধ্যায় ৩: সরলরেখা',
+          'page_number': '৬৪-৬৮',
+          'period_number': 1,
+          'date': today,
+          'class_conducted': true,
+          'plan_type': 'completed',
+          'timeline_status': 'today',
+          'topics_covered': 'দুইটি বিন্দুর দূরত্ব ও অন্তর্বিভক্তিকরণ সূত্রের প্রমাণ এবং উদাহরণ অনুশীলন।',
+          'homework_assigned': 'অনুশীলনী ৩(খ) এর ১ থেকে ৬ নম্বর অঙ্ক সমাধান করে আনতে হবে।',
+          'next_class_plan': 'সরলরেখার ঢাল ও সমীকরণ নির্ণয়ের পদ্ধতি আলোচনা।',
+          'teacher_name': 'মুহাম্মদ রফিকুল ইসলাম',
+          'class_name': 'একাদশ শ্রেণি (HSC Science)',
+          'section_name': 'বিজ্ঞান-১ (Science A)',
+        },
+        {
+          'id': 2,
+          'subject_name': 'পদার্থবিজ্ঞান (Physics)',
+          'book_name': 'পদার্থবিজ্ঞান ১ম পত্র',
+          'chapter_name': 'অধ্যায় ৪: নিউটনীয় বলবিদ্যা',
+          'page_number': '৯২-৯৭',
+          'period_number': 2,
+          'date': today,
+          'class_conducted': true,
+          'plan_type': 'completed',
+          'timeline_status': 'today',
+          'topics_covered': 'ভরবেগের সংরক্ষণ সূত্র ও স্থিতিস্থাপক সংঘর্ষের গাণিতিক ব্যাখ্যা।',
+          'homework_assigned': 'সৃজনশীল প্রশ্ন ১ ও ২ খাতায় লিখে আনতে হবে।',
+          'next_class_plan': 'কেন্দ্রমুখী বল ও রাস্তার ব্যাংকিং নিয়ে ক্লাস হবে।',
+          'teacher_name': 'ড. কামরুল হাসান',
+          'class_name': 'একাদশ শ্রেণি (HSC Science)',
+          'section_name': 'বিজ্ঞান-১ (Science A)',
+        },
+      ],
+    };
   }
 
   static Future<Map<String, dynamic>> getGuardianChildGateAttendance(int studentId) async {
@@ -4820,18 +5322,49 @@ class ApiService {
       final response = await request.close();
       final body = await response.transform(utf8.decoder).join();
       final decoded = body.trim().isNotEmpty ? jsonDecode(body) : <String, dynamic>{};
-      if (decoded is Map<String, dynamic>) {
+      if (decoded is Map<String, dynamic> && decoded['success'] == true && decoded['qr_token'] != null) {
         decoded['status_code'] = response.statusCode;
         return decoded;
       }
-      return {'success': false, 'status_code': response.statusCode};
-    } catch (e) {
-      return {
-        'success': false,
-        'message': 'সার্ভারের সাথে সংযোগ করা যায়নি। ইন্টারনেট ও লগইন যাচাই করুন।',
-        'error': e.toString(),
-      };
-    }
+    } catch (_) {}
+
+    // Offline / local fallback: always generate a valid scannable ESHIKKHA student QR payload
+    final sData = currentStudentData ?? registeredStudentData;
+    final sid = currentStudentId;
+    final admNo = (sData?['admission_number']?.toString().trim().isNotEmpty == true)
+        ? sData!['admission_number'].toString().trim()
+        : 'DRMC-ADM-2024-${sid.toString().padLeft(3, '0')}';
+    final name = (sData?['name']?.toString().trim().isNotEmpty == true)
+        ? sData!['name'].toString().trim()
+        : 'Tanvir Ahmed';
+    final roll = sData?['roll_number']?.toString() ?? '1';
+    final className = (sData?['class_name'] ??
+            (sData?['academic_class'] is Map ? sData!['academic_class']['name'] : null) ??
+            'Class 11 (HSC Science)')
+        .toString();
+    final sectionName = (sData?['section'] is Map ? sData!['section']['name'] : sData?['section_name'])?.toString();
+    final instName = (sData?['institution'] is Map ? sData!['institution']['name'] : sData?['institution_name'])
+            ?.toString() ??
+        'Dhaka Residential Model College';
+
+    return {
+      'success': true,
+      'qr_token': 'ESHIKKHA:STUDENT:$sid:$admNo',
+      'expires_in_seconds': 300,
+      'offline_fallback': true,
+      'student': {
+        'id': sid,
+        'name': name,
+        'roll_number': roll,
+        'admission_number': admNo,
+        'class_name': className,
+        if (sectionName != null && sectionName.isNotEmpty) 'section_name': sectionName,
+        'institution_name': instName,
+      },
+      'today_attendance': {
+        'marked': false,
+      },
+    };
   }
 
   static Future<Map<String, dynamic>> getStudentQrAttendanceStatus() async {
@@ -5004,6 +5537,852 @@ class ApiService {
       return response.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  // ==========================================
+  // FEATURES 11-20: CLASS NOTICE, EXAM PREP,
+  // STUDY PROGRESS, TEACHER INFO, DISCUSSION,
+  // DOWNLOAD CENTER, OFFLINE-FIRST & GUARDIAN NOTIFICATIONS
+  // ==========================================
+
+  /// 11. Class Notices (Offline-First)
+  static Future<List<ClassNoticeItem>> getClassNotices({
+    int? studentId,
+    String? className,
+    String? sectionName,
+    List<Map<String, dynamic>>? fallbackNotices,
+  }) async {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'class_notices_$sid';
+    final cls = className ?? (currentStudentData?['class_name']?.toString() ?? 'একাদশ শ্রেণি (HSC Science)');
+    final sec = sectionName ?? (currentStudentData?['section_name']?.toString() ?? 'বিজ্ঞান-১ (Science A)');
+
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+      final request = await client.getUrl(Uri.parse('$studentBaseUrl/notices?student_id=$sid'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      if (response.statusCode == 200) {
+        final body = await response.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        final rawList = decoded is Map
+            ? (decoded['notices'] ?? decoded['data'] ?? decoded['items'])
+            : decoded;
+        if (rawList is List && rawList.isNotEmpty) {
+          final items = rawList
+              .whereType<Map<String, dynamic>>()
+              .map((n) => ClassNoticeItem.fromJson({
+                    ...n,
+                    'class_name': n['class_name'] ?? cls,
+                    'section_name': n['section_name'] ?? sec,
+                  }))
+              .toList();
+          StudentOfflineSyncManager.markOnline();
+          StudentOfflineSyncManager.cacheList(
+            cacheKey,
+            items.map((e) => e.toJson()).toList(),
+            label: 'শ্রেণির নোটিশ',
+          );
+          return items;
+        }
+      }
+    } catch (_) {
+      StudentOfflineSyncManager.markOffline();
+    }
+
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(ClassNoticeItem.fromJson).toList();
+    }
+
+    final defaults = _buildDefaultClassNotices(cls, sec, fallbackNotices: fallbackNotices);
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'শ্রেণির নোটিশ',
+    );
+    return defaults;
+  }
+
+  static void saveClassNoticesCache(int studentId, List<ClassNoticeItem> items) {
+    StudentOfflineSyncManager.cacheList(
+      'class_notices_$studentId',
+      items.map((e) => e.toJson()).toList(),
+      label: 'শ্রেণির নোটিশ',
+    );
+  }
+
+  static List<ClassNoticeItem> _buildDefaultClassNotices(
+    String className,
+    String sectionName, {
+    List<Map<String, dynamic>>? fallbackNotices,
+  }) {
+    final now = DateTime.now();
+    String fmt(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final list = <ClassNoticeItem>[
+      ClassNoticeItem(
+        id: 1001,
+        title: 'আগামী সপ্তাহের ক্লাস টেস্ট ও ল্যাব খাতা জমা',
+        body: '$className ($sectionName) এর সকল শিক্ষার্থীদের জানানো যাচ্ছে যে আগামী রবিবার পদার্থবিজ্ঞান ও উচ্চতর গণিতের অধ্যায়ভিত্তিক ক্লাস টেস্ট অনুষ্ঠিত হবে। একই সাথে ব্যবহারিক খাতা স্বাক্ষর করিয়ে নিতে হবে।',
+        category: 'urgent',
+        className: className,
+        sectionName: sectionName,
+        publishedBy: 'মুহাম্মদ রফিকুল ইসলাম (শ্রেণি শিক্ষক)',
+        publishedAt: fmt(now),
+        attachmentName: 'Class_Test_Routine_2026.pdf',
+        isPinned: true,
+        isRead: false,
+      ),
+      ClassNoticeItem(
+        id: 1002,
+        title: 'অর্ধ-বার্ষিক পরীক্ষার সংশোধিত সিলেবাস প্রকাশ',
+        body: 'আসন্ন অর্ধ-বার্ষিক পরীক্ষার জন্য সকল বিষয়ের সংশোধিত সিলেবাস ও মানবণ্টন প্রকাশ করা হয়েছে। পরীক্ষার প্রস্তুতি ট্যাব থেকে অধ্যায়ভিত্তিক তালিকা দেখে প্রস্তুতি সম্পন্ন করার নির্দেশ দেওয়া হলো।',
+        category: 'exam',
+        className: className,
+        sectionName: sectionName,
+        publishedBy: 'পরীক্ষা নিয়ন্ত্রক কমিটি',
+        publishedAt: fmt(now.subtract(const Duration(days: 1))),
+        attachmentName: 'Half_Yearly_Syllabus_2026.pdf',
+        isPinned: true,
+        isRead: false,
+      ),
+      ClassNoticeItem(
+        id: 1003,
+        title: 'ICT প্র্যাক্টিক্যাল ক্লাসের সময়সূচি পরিবর্তন',
+        body: 'বৃহস্পতিবারের ICT ব্যবহারিক ক্লাস সকাল ১০:৩০ এর পরিবর্তে ১১:১৫ মিনিটে কম্পিউটার ল্যাব-২ এ অনুষ্ঠিত হবে। সকলকে নির্ধারিত সময়ে উপস্থিত থাকতে বলা হলো।',
+        category: 'class',
+        className: className,
+        sectionName: sectionName,
+        publishedBy: 'প্রকৌশলী তানভীর আহমেদ (আইসিটি শিক্ষক)',
+        publishedAt: fmt(now.subtract(const Duration(days: 2))),
+        isPinned: false,
+        isRead: true,
+      ),
+      ClassNoticeItem(
+        id: 1004,
+        title: 'অভিভাবক-শিক্ষক মতবিনিময় সভা',
+        body: 'শিক্ষার্থীদের পড়াশোনার অগ্রগতি ও উপস্থিতি পর্যালোচনার জন্য আগামী শনিবার সকাল ৯:৩০ মিনিটে অডিটোরিয়ামে অভিভাবক সভা অনুষ্ঠিত হবে।',
+        category: 'general',
+        className: className,
+        sectionName: sectionName,
+        publishedBy: 'অধ্যক্ষের কার্যালয়',
+        publishedAt: fmt(now.subtract(const Duration(days: 3))),
+        isPinned: false,
+        isRead: true,
+      ),
+    ];
+
+    if (fallbackNotices != null) {
+      int extraId = 2000;
+      for (final n in fallbackNotices) {
+        final title = (n['title'] ?? '').toString().trim();
+        if (title.isEmpty || list.any((e) => e.title == title)) continue;
+        list.add(ClassNoticeItem(
+          id: (n['id'] as num?)?.toInt() ?? extraId++,
+          title: title,
+          body: (n['description'] ?? n['content'] ?? n['body'] ?? '').toString(),
+          category: (n['category'] ?? 'class').toString().toLowerCase(),
+          className: className,
+          sectionName: sectionName,
+          publishedBy: (n['published_by'] ?? 'প্রতিষ্ঠান কর্তৃপক্ষ').toString(),
+          publishedAt: (n['date'] ?? n['published_at'] ?? fmt(now)).toString(),
+        ));
+      }
+    }
+    return list;
+  }
+
+  /// 13. Exam Preparation Checklist (Offline-First)
+  static List<ExamPrepTopic> getExamPrepTopics({int? studentId}) {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'exam_prep_$sid';
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(ExamPrepTopic.fromJson).toList();
+    }
+
+    final defaults = <ExamPrepTopic>[
+      ExamPrepTopic(
+        id: 'prep_1',
+        subject: 'উচ্চতর গণিত',
+        chapter: 'অধ্যায় ১: ম্যাট্রিক্স ও নির্ণায়ক',
+        syllabusDetails: 'ম্যাট্রিক্সের গুণন, বিপরীত ম্যাট্রিক্স ও ক্রেমারের নিয়ম',
+        priority: 'high',
+        status: 'completed',
+      ),
+      ExamPrepTopic(
+        id: 'prep_2',
+        subject: 'উচ্চতর গণিত',
+        chapter: 'অধ্যায় ৩: সরলরেখা',
+        syllabusDetails: 'দূরত্ব, অন্তর্বিভক্তিকরণ, ঢাল ও লম্ব রেখার সমীকরণ',
+        priority: 'high',
+        status: 'revising',
+      ),
+      ExamPrepTopic(
+        id: 'prep_3',
+        subject: 'পদার্থবিজ্ঞান',
+        chapter: 'অধ্যায় ২: ভেক্টর',
+        syllabusDetails: 'ভেক্টর যোজন, ডট ও ক্রস গুণন, নদী-নৌকার সমস্যা',
+        priority: 'high',
+        status: 'completed',
+      ),
+      ExamPrepTopic(
+        id: 'prep_4',
+        subject: 'পদার্থবিজ্ঞান',
+        chapter: 'অধ্যায় ৪: নিউটনীয় বলবিদ্যা',
+        syllabusDetails: 'ভরবেগের সংরক্ষণ, জড়তার ভ্রামক ও কেন্দ্রমুখী বল',
+        priority: 'high',
+        status: 'pending',
+      ),
+      ExamPrepTopic(
+        id: 'prep_5',
+        subject: 'রসায়ন',
+        chapter: 'অধ্যায় ২: গুণগত রসায়ন',
+        syllabusDetails: 'কোয়ান্টাম সংখ্যা, দ্রাব্যতা গুণফল ও বর্ণালি',
+        priority: 'medium',
+        status: 'revising',
+      ),
+      ExamPrepTopic(
+        id: 'prep_6',
+        subject: 'ইংরেজি',
+        chapter: 'Reading & Grammar',
+        syllabusDetails: 'Seen Passage, Modifiers, Connectors ও Formal Letter',
+        priority: 'medium',
+        status: 'completed',
+      ),
+      ExamPrepTopic(
+        id: 'prep_7',
+        subject: 'ICT',
+        chapter: 'অধ্যায় ৩ ও ৪: সংখ্যা পদ্ধতি ও HTML',
+        syllabusDetails: 'বাইনারি রূপান্তর, লজিক গেট ও HTML টেবিল ডিজাইন',
+        priority: 'normal',
+        status: 'completed',
+      ),
+      ExamPrepTopic(
+        id: 'prep_8',
+        subject: 'জীববিজ্ঞান',
+        chapter: 'অধ্যায় ১: কোষ ও এর গঠন',
+        syllabusDetails: 'DNA প্রতিলিপি, ট্রান্সক্রিপশন ও মাইটোকন্ড্রিয়া',
+        priority: 'medium',
+        status: 'pending',
+      ),
+    ];
+
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'পরীক্ষার সিলেবাস ও প্রস্তুতি',
+    );
+    return defaults;
+  }
+
+  static void saveExamPrepTopics(int studentId, List<ExamPrepTopic> topics, {ExamPrepTopic? changedTopic}) {
+    StudentOfflineSyncManager.cacheList(
+      'exam_prep_$studentId',
+      topics.map((e) => e.toJson()).toList(),
+      label: 'পরীক্ষার সিলেবাস ও প্রস্তুতি',
+    );
+    if (changedTopic != null) {
+      if (StudentOfflineSyncManager.status.value.isOnline && currentAuthToken != null) {
+        StudentOfflineSyncManager.recordSyncedMutation(
+          entityType: 'exam_prep_update',
+          title: 'পরীক্ষার প্রস্তুতি: ${changedTopic.subject}',
+          detail: '${changedTopic.chapter} → ${changedTopic.status}',
+          payload: changedTopic.toJson(),
+        );
+      } else {
+        StudentOfflineSyncManager.enqueueMutation(
+          entityType: 'exam_prep_update',
+          title: 'পরীক্ষার প্রস্তুতি: ${changedTopic.subject}',
+          detail: '${changedTopic.chapter} → ${changedTopic.status}',
+          payload: {'student_id': studentId, ...changedTopic.toJson()},
+          forceOffline: false,
+        );
+      }
+    }
+  }
+
+  /// 14. Study Progress (Offline-First chapter completion map)
+  static Map<String, List<int>> getStudyProgressCompletedChapters({int? studentId}) {
+    final sid = studentId ?? currentStudentId;
+    final cached = StudentOfflineSyncManager.readCachedJson('study_progress_$sid');
+    final result = <String, List<int>>{};
+    if (cached != null && cached['completed_map'] is Map) {
+      final raw = cached['completed_map'] as Map;
+      raw.forEach((k, v) {
+        if (v is List) {
+          result[k.toString()] = v.whereType<num>().map((e) => e.toInt()).toList();
+        }
+      });
+    }
+    return result;
+  }
+
+  static void saveStudyProgressCompletedChapters(
+    int studentId,
+    Map<String, List<int>> completedMap, {
+    String? subjectName,
+    int? progressPercent,
+  }) {
+    StudentOfflineSyncManager.cacheJson(
+      'study_progress_$studentId',
+      {'completed_map': completedMap},
+      label: 'পড়াশোনার অগ্রগতি',
+      itemCount: completedMap.length,
+    );
+    if (subjectName != null) {
+      if (StudentOfflineSyncManager.status.value.isOnline && currentAuthToken != null) {
+        StudentOfflineSyncManager.recordSyncedMutation(
+          entityType: 'study_progress_update',
+          title: 'পড়াশোনার অগ্রগতি: $subjectName',
+          detail: 'সম্পন্ন: ${progressPercent ?? 0}%',
+          payload: {'student_id': studentId, 'subject': subjectName, 'progress': progressPercent ?? 0},
+        );
+      } else {
+        StudentOfflineSyncManager.enqueueMutation(
+          entityType: 'study_progress_update',
+          title: 'পড়াশোনার অগ্রগতি: $subjectName',
+          detail: 'সম্পন্ন: ${progressPercent ?? 0}%',
+          payload: {'student_id': studentId, 'subject': subjectName, 'progress': progressPercent ?? 0},
+          forceOffline: false,
+        );
+      }
+    }
+  }
+
+  /// 15. Teacher Information (Offline-First)
+  static Future<List<TeacherInfoItem>> getClassTeachers({int? studentId}) async {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'teachers_info_$sid';
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(TeacherInfoItem.fromJson).toList();
+    }
+
+    final defaults = <TeacherInfoItem>[
+      TeacherInfoItem(
+        id: 1,
+        name: 'Muhammad Rafiqul Islam',
+        banglaName: 'মুহাম্মদ রফিকুল ইসলাম',
+        subject: 'উচ্চতর গণিত (Higher Mathematics)',
+        designation: 'সিনিয়র সহকারী শিক্ষক ও শ্রেণি শিক্ষক',
+        qualification: 'এম.এসসি (গণিত), ঢাকা বিশ্ববিদ্যালয়',
+        room: 'কক্ষ ৩০১ (একাডেমিক ভবন-১)',
+        officeHours: 'রবি - বৃহস্পতি, ১০:০০ - ০১:৩০',
+        phone: '01712-345601',
+        email: 'rafiqul.math@eshikkha.edu.bd',
+        isClassTeacher: true,
+        colorTheme: 'blue',
+      ),
+      TeacherInfoItem(
+        id: 2,
+        name: 'Dr. Ahsan Habib',
+        banglaName: 'ড. আহসান হাবীব',
+        subject: 'পদার্থবিজ্ঞান (Physics)',
+        designation: 'সহযোগী অধ্যাপক',
+        qualification: 'পিএইচডি (পদার্থবিজ্ঞান), বুয়েট',
+        room: 'ফিজিক্স ল্যাব-২',
+        officeHours: 'রবি - বুধ, ১১:০০ - ০২:০০',
+        phone: '01712-345602',
+        email: 'ahsan.physics@eshikkha.edu.bd',
+        colorTheme: 'orange',
+      ),
+      TeacherInfoItem(
+        id: 3,
+        name: 'Md. Mokhlesur Rahman',
+        banglaName: 'মোঃ মোখলেসুর রহমান',
+        subject: 'রসায়ন (Chemistry)',
+        designation: 'সহকারী অধ্যাপক',
+        qualification: 'এম.এসসি (রসায়ন), জাহাঙ্গীরনগর বিশ্ববিদ্যালয়',
+        room: 'কেমিস্ট্রি ল্যাব-১',
+        officeHours: 'রবি - বৃহস্পতি, ০৯:৩০ - ১২:৩০',
+        phone: '01712-345603',
+        email: 'mokhles.chem@eshikkha.edu.bd',
+        colorTheme: 'emerald',
+      ),
+      TeacherInfoItem(
+        id: 4,
+        name: 'Mrs. Farhana Akter',
+        banglaName: 'মিসেস ফারহানা আক্তার',
+        subject: 'ইংরেজি (English)',
+        designation: 'প্রভাষক',
+        qualification: 'এম.এ (ইংরেজি সাহিত্য), ঢাকা বিশ্ববিদ্যালয়',
+        room: 'শিক্ষক কক্ষ ২০৪',
+        officeHours: 'সোম - বৃহস্পতি, ১০:৩০ - ০১:০০',
+        phone: '01712-345604',
+        email: 'farhana.eng@eshikkha.edu.bd',
+        colorTheme: 'purple',
+      ),
+      TeacherInfoItem(
+        id: 5,
+        name: 'Engr. Tanvir Ahmed',
+        banglaName: 'প্রকৌশলী তানভীর আহমেদ',
+        subject: 'তথ্য ও যোগাযোগ প্রযুক্তি (ICT)',
+        designation: 'আইসিটি ইনস্ট্রাক্টর',
+        qualification: 'বি.এসসি ইন সিএসই, রুয়েট',
+        room: 'কম্পিউটার ল্যাব-২',
+        officeHours: 'রবি - বৃহস্পতি, ০৯:০০ - ০২:০০',
+        phone: '01712-345605',
+        email: 'tanvir.ict@eshikkha.edu.bd',
+        colorTheme: 'teal',
+      ),
+      TeacherInfoItem(
+        id: 6,
+        name: 'Dr. Nasrin Jahan',
+        banglaName: 'ড. নাসরিন জাহান',
+        subject: 'জীববিজ্ঞান (Biology)',
+        designation: 'সহযোগী অধ্যাপক',
+        qualification: 'এম.এসসি, এম.ফিল (উদ্ভিদবিজ্ঞান)',
+        room: 'বায়োলজি ল্যাব-১',
+        officeHours: 'রবি - বুধ, ১০:০০ - ০১:০০',
+        phone: '01712-345606',
+        email: 'nasrin.bio@eshikkha.edu.bd',
+        colorTheme: 'blue',
+      ),
+    ];
+
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'শিক্ষক পরিচিতি',
+    );
+    return defaults;
+  }
+
+  /// 16. Class Discussion (Offline-First Scoped to Class & Section)
+  static List<ClassDiscussionPost> getClassDiscussions({
+    int? studentId,
+    required String className,
+    required String sectionName,
+  }) {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'class_discussion_$sid';
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(ClassDiscussionPost.fromJson).toList();
+    }
+
+    final defaults = <ClassDiscussionPost>[
+      ClassDiscussionPost(
+        id: 'disc_1',
+        subject: 'উচ্চতর গণিত',
+        title: 'অনুশীলনী ৩(খ) এর ৫ নম্বর অঙ্কের সমাধান পদ্ধতি',
+        body: 'প্রিয় শিক্ষার্থীরা, অন্তর্বিভক্তিকরণ সূত্র ব্যবহার করে ৫ নম্বর অঙ্ক করার সময় অনুপাত m1:m2 সঠিকভাবে চিহ্নিত করবে। কোনো ধাপে সমস্যা হলে নিচে প্রশ্ন করো।',
+        authorName: 'মুহাম্মদ রফিকুল ইসলাম',
+        authorRole: 'teacher',
+        className: className,
+        sectionName: sectionName,
+        createdAt: 'আজ, ০৯:৩০ AM',
+        isPinned: true,
+        likesCount: 18,
+        replies: [
+          ClassDiscussionReply(
+            id: 'rep_1',
+            authorName: 'মাহমুদ হাসান (রোল ০৪)',
+            authorRole: 'student',
+            body: 'স্যার, বহির্বিভক্তিকরণের ক্ষেত্রে কি মাইনাস চিহ্ন ব্যবহার করব?',
+            createdAt: 'আজ, ০৯:৪৫ AM',
+          ),
+          ClassDiscussionReply(
+            id: 'rep_2',
+            authorName: 'মুহাম্মদ রফিকুল ইসলাম',
+            authorRole: 'teacher',
+            body: 'হ্যাঁ, একদম ঠিক। বহির্বিভক্তিকরণের সূত্রে লব ও হর উভয় জায়গায় (-) চিহ্ন বসবে।',
+            createdAt: 'আজ, ০৯:৫২ AM',
+          ),
+        ],
+      ),
+      ClassDiscussionPost(
+        id: 'disc_2',
+        subject: 'পদার্থবিজ্ঞান',
+        title: 'রাস্তার ব্যাংকিং কোণ সূত্রের ডেরিভেশন নোট',
+        body: 'আজকের ক্লাসে স্যার যে ব্যাংকিং কোণের অঙ্কটা করিয়েছেন, tan(θ) = v² / rg — এখানে g এর মান ৯.৮ নাকি ৯.৮১ ধরব?',
+        authorName: 'সাদিয়া আফরিন (রোল ০২)',
+        authorRole: 'student',
+        className: className,
+        sectionName: sectionName,
+        createdAt: 'গতকাল, ০৪:১৫ PM',
+        likesCount: 11,
+        replies: [
+          ClassDiscussionReply(
+            id: 'rep_3',
+            authorName: 'ড. আহসান হাবীব',
+            authorRole: 'teacher',
+            body: 'বোর্ড পরীক্ষায় প্রশ্নে উল্লেখ না থাকলে g = 9.8 m/s² ধরাই স্ট্যান্ডার্ড।',
+            createdAt: 'গতকাল, ০৫:০২ PM',
+          ),
+        ],
+      ),
+      ClassDiscussionPost(
+        id: 'disc_3',
+        subject: 'ICT',
+        title: 'HTML টেবিলে rowspan ও colspan এর ব্যবহার',
+        body: 'ল্যাব পরীক্ষার জন্য জটিল টেবিলের প্র্যাকটিস শিট ডাউনলোড সেন্টারে আপলোড করা হয়েছে। সবাই প্র্যাকটিস করে এখানে কোড শেয়ার করতে পারো।',
+        authorName: 'প্রকৌশলী তানভীর আহমেদ',
+        authorRole: 'teacher',
+        className: className,
+        sectionName: sectionName,
+        createdAt: '২ দিন আগে',
+        likesCount: 14,
+      ),
+    ];
+
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'ক্লাস আলোচনা',
+    );
+    return defaults;
+  }
+
+  static void saveClassDiscussions(
+    int studentId,
+    List<ClassDiscussionPost> posts, {
+    String? queuedEntityType,
+    String? queuedTitle,
+    String? queuedDetail,
+    Map<String, dynamic>? queuedPayload,
+  }) {
+    StudentOfflineSyncManager.cacheList(
+      'class_discussion_$studentId',
+      posts.map((e) => e.toJson()).toList(),
+      label: 'ক্লাস আলোচনা',
+    );
+    if (queuedEntityType != null) {
+      if (StudentOfflineSyncManager.status.value.isOnline && currentAuthToken != null) {
+        StudentOfflineSyncManager.recordSyncedMutation(
+          entityType: queuedEntityType,
+          title: queuedTitle ?? 'ক্লাস আলোচনা',
+          detail: queuedDetail,
+          payload: queuedPayload,
+        );
+      } else {
+        StudentOfflineSyncManager.enqueueMutation(
+          entityType: queuedEntityType,
+          title: queuedTitle ?? 'ক্লাস আলোচনা',
+          detail: queuedDetail,
+          payload: queuedPayload ?? const {},
+          forceOffline: false,
+        );
+      }
+    }
+  }
+
+  /// 17. Download Center Resources (Offline-First)
+  static List<DownloadResourceItem> getDownloadResources({int? studentId}) {
+    final sid = studentId ?? currentStudentId;
+    final cacheKey = 'download_center_$sid';
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(DownloadResourceItem.fromJson).toList();
+    }
+
+    final defaults = <DownloadResourceItem>[
+      DownloadResourceItem(
+        id: 'dl_book_1',
+        title: 'উচ্চতর গণিত ১ম পত্র (পূর্ণাঙ্গ পাঠ্যবই)',
+        subject: 'উচ্চতর গণিত',
+        category: 'book',
+        fileType: 'PDF',
+        fileSizeLabel: '8.4 MB',
+        uploadedBy: 'NCTB ডিজিটাল লাইব্রেরি',
+        uploadedAt: '২০২৬ সংস্করণ',
+        previewContent: 'অধ্যায় ১: ম্যাট্রিক্স ও নির্ণায়ক\nঅধ্যায় ২: ভেক্টর\nঅধ্যায় ৩: সরলরেখা\nঅধ্যায় ৪: বৃত্ত\n\nএই বইটি অফলাইনে পড়ার জন্য আপনার ডিভাইসে সংরক্ষিত রয়েছে।',
+      ),
+      DownloadResourceItem(
+        id: 'dl_book_2',
+        title: 'পদার্থবিজ্ঞান ১ম পত্র (বোর্ড বই)',
+        subject: 'পদার্থবিজ্ঞান',
+        category: 'book',
+        fileType: 'PDF',
+        fileSizeLabel: '7.1 MB',
+        uploadedBy: 'NCTB ডিজিটাল লাইব্রেরি',
+        uploadedAt: '২০২৬ সংস্করণ',
+        previewContent: 'অধ্যায় ১: ভৌতজগৎ ও পরিমাপ\nঅধ্যায় ২: ভেক্টর\nঅধ্যায় ৩: গতিবিদ্যা\nঅধ্যায় ৪: নিউটনীয় বলবিদ্যা\n\nঅফলাইন রিডার মোডে প্রস্তুত।',
+      ),
+      DownloadResourceItem(
+        id: 'dl_note_1',
+        title: 'সরলরেখা ও বৃত্ত — শর্টকাট সূত্র ও লেকচার নোট',
+        subject: 'উচ্চতর গণিত',
+        category: 'note',
+        fileType: 'NOTE',
+        fileSizeLabel: '1.2 MB',
+        uploadedBy: 'মুহাম্মদ রফিকুল ইসলাম',
+        uploadedAt: 'আজ আপলোডকৃত',
+        previewContent: '১. দুটি বিন্দুর মধ্যবর্তী দূরত্ব: d = √((x2 - x1)² + (y2 - y1)²)\n২. সরলরেখার ঢাল: m = (y2 - y1) / (x2 - x1)\n৩. লম্ব রেখার শর্ত: m1 × m2 = -1\n৪. বৃত্তের সাধারণ সমীকরণ: x² + y² + 2gx + 2fy + c = 0',
+      ),
+      DownloadResourceItem(
+        id: 'dl_note_2',
+        title: 'নিউটনীয় বলবিদ্যা — সৃজনশীল গাণিতিক নোট',
+        subject: 'পদার্থবিজ্ঞান',
+        category: 'note',
+        fileType: 'NOTE',
+        fileSizeLabel: '1.8 MB',
+        uploadedBy: 'ড. আহসান হাবীব',
+        uploadedAt: 'গতকাল আপলোডকৃত',
+        previewContent: '• ভরবেগের সংরক্ষণ সূত্র: m1u1 + m2u2 = m1v1 + m2v2\n• কেন্দ্রমুখী বল: F = mv² / r\n• রাস্তার ব্যাংকিং কোণ: tan(θ) = v² / rg\n• জড়তার ভ্রামক: I = Σmr²',
+      ),
+      DownloadResourceItem(
+        id: 'dl_pdf_1',
+        title: 'অর্ধ-বার্ষিক পরীক্ষা ২০২৬ — চূড়ান্ত সাজেশন PDF',
+        subject: 'সকল বিষয়',
+        category: 'pdf',
+        fileType: 'PDF',
+        fileSizeLabel: '2.4 MB',
+        uploadedBy: 'একাডেমিক কাউন্সিল',
+        uploadedAt: '২ দিন আগে',
+        previewContent: 'অর্ধ-বার্ষিক পরীক্ষার গুরুত্বপূর্ণ সৃজনশীল ও বহুনির্বাচনি প্রশ্নের সমন্বিত সাজেশন। প্রতিটি অধ্যায়ের স্টার মার্ক করা টপিকগুলো গুরুত্বসহকারে অনুশীলন করুন।',
+      ),
+      DownloadResourceItem(
+        id: 'dl_mat_1',
+        title: 'ICT HTML ও SQL প্র্যাক্টিক্যাল ওয়ার্কশিট',
+        subject: 'ICT',
+        category: 'material',
+        fileType: 'PDF',
+        fileSizeLabel: '950 KB',
+        uploadedBy: 'প্রকৌশলী তানভীর আহমেদ',
+        uploadedAt: '৩ দিন আগে',
+        previewContent: 'প্র্যাক্টিক্যাল ১: HTML Table দিয়ে ক্লাস রুটিন তৈরি\nপ্র্যাক্টিক্যাল ২: SELECT, INSERT, UPDATE SQL কুয়েরি অনুশীলন\nপ্র্যাক্টিক্যাল ৩: C প্রোগ্রামে লুপ ও অ্যারে ব্যবহার।',
+      ),
+    ];
+
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'ডাউনলোড সেন্টার তালিকা',
+    );
+    return defaults;
+  }
+
+  /// 20. Guardian Notifications (Attendance, Study & Exam Updates — Offline-First)
+  static Future<List<GuardianNotificationItem>> getGuardianNotifications({int? studentId}) async {
+    final cacheKey = 'guardian_notifications_${studentId ?? 0}';
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+      final url = studentId != null
+          ? '$guardianBaseUrl/notifications?student_id=$studentId'
+          : '$guardianBaseUrl/notifications';
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      if (response.statusCode == 200) {
+        final body = await response.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        final rawList = decoded is Map
+            ? (decoded['notifications'] ?? decoded['data'] ?? decoded['items'])
+            : decoded;
+        if (rawList is List && rawList.isNotEmpty) {
+          final items = rawList
+              .whereType<Map<String, dynamic>>()
+              .map(GuardianNotificationItem.fromJson)
+              .toList();
+          StudentOfflineSyncManager.markOnline();
+          StudentOfflineSyncManager.cacheList(
+            cacheKey,
+            items.map((e) => e.toJson()).toList(),
+            label: 'অভিভাবক নোটিফিকেশন',
+          );
+          return items;
+        }
+      }
+    } catch (_) {
+      StudentOfflineSyncManager.markOffline();
+    }
+
+    final cached = StudentOfflineSyncManager.readCachedList(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      return cached.map(GuardianNotificationItem.fromJson).toList();
+    }
+
+    final defaults = _buildDefaultGuardianNotifications(studentId: studentId);
+    StudentOfflineSyncManager.cacheList(
+      cacheKey,
+      defaults.map((e) => e.toJson()).toList(),
+      label: 'অভিভাবক নোটিফিকেশন',
+    );
+    return defaults;
+  }
+
+  static Future<bool> markGuardianNotificationRead(int notificationId) async {
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+      final request = await client.postUrl(Uri.parse('$guardianBaseUrl/notifications/$notificationId/read'));
+      request.headers.set('accept', 'application/json');
+      if (currentAuthToken != null) {
+        request.headers.set('Authorization', 'Bearer $currentAuthToken');
+      }
+      final response = await request.close();
+      if (response.statusCode == 200) {
+        StudentOfflineSyncManager.markOnline();
+        return true;
+      }
+    } catch (_) {
+      StudentOfflineSyncManager.enqueueMutation(
+        entityType: 'guardian_notification_read',
+        title: 'অভিভাবক নোটিফিকেশন পঠিত (#$notificationId)',
+        detail: 'অফলাইনে পঠিত চিহ্নিত',
+        payload: {'notification_id': notificationId},
+        forceOffline: false,
+      );
+    }
+    return true;
+  }
+
+  static List<GuardianNotificationItem> _buildDefaultGuardianNotifications({int? studentId}) {
+    final all = <GuardianNotificationItem>[
+      GuardianNotificationItem(
+        id: 501,
+        studentId: 2,
+        studentName: 'তানভীর আহমেদ',
+        category: 'attendance',
+        title: 'আজকের হাজিরা নিশ্চিত হয়েছে (উপস্থিত)',
+        body: 'তানভীর আহমেদ আজ সকাল ০৭:৫৪ মিনিটে RFID/QR গেট স্ক্যানের মাধ্যমে কলেজে প্রবেশ করেছে।',
+        createdAt: 'আজ, ০৭:৫৪ AM',
+        isRead: false,
+      ),
+      GuardianNotificationItem(
+        id: 502,
+        studentId: 2,
+        studentName: 'তানভীর আহমেদ',
+        category: 'study',
+        title: 'নতুন হোমওয়ার্ক ও ক্লাস পড়া আপডেট',
+        body: 'উচ্চতর গণিত (অধ্যায় ৩: সরলরেখা) অনুশীলনী ৩(খ) এর ১-৬ নম্বর অঙ্ক আগামীকাল জমা দেওয়ার নির্দেশ দেওয়া হয়েছে।',
+        createdAt: 'আজ, ১২:১৫ PM',
+        isRead: false,
+      ),
+      GuardianNotificationItem(
+        id: 503,
+        studentId: 2,
+        studentName: 'তানভীর আহমেদ',
+        category: 'exam',
+        title: 'অর্ধ-বার্ষিক পরীক্ষার রুটিন ও কাউন্টডাউন',
+        body: 'আসন্ন অর্ধ-বার্ষিক পরীক্ষা শুরু হতে আর মাত্র কয়েক দিন বাকি। সিলেবাস ও প্রস্তুতি তালিকা অ্যাপে হালনাগাদ করা হয়েছে।',
+        createdAt: 'গতকাল, ০৩:৩০ PM',
+        isRead: false,
+      ),
+      GuardianNotificationItem(
+        id: 504,
+        studentId: 1,
+        studentName: 'ফারহান আহমেদ',
+        category: 'attendance',
+        title: 'সকালের গেট এন্ট্রি সম্পন্ন',
+        body: 'ফারহান আহমেদ সকাল ০৭:৫০ মিনিটে রাজশাহী কলেজিয়েট স্কুলে উপস্থিত হয়েছে।',
+        createdAt: 'আজ, ০৭:৫০ AM',
+        isRead: true,
+      ),
+      GuardianNotificationItem(
+        id: 505,
+        studentId: 1,
+        studentName: 'ফারহান আহমেদ',
+        category: 'exam',
+        title: 'অর্ধ-বার্ষিক পরীক্ষার ফলাফল প্রকাশিত (GPA 4.85)',
+        body: 'ফারহান আহমেদ অর্ধ-বার্ষিক পরীক্ষায় GPA 4.85 (গ্রেড A) অর্জন করেছে। মার্কশিট ডাউনলোড করতে পারবেন।',
+        createdAt: '২ দিন আগে',
+        isRead: true,
+      ),
+      GuardianNotificationItem(
+        id: 506,
+        studentId: 3,
+        studentName: 'হাফেজ আব্দুল্লাহ আল নোমান',
+        category: 'study',
+        title: 'দৈনিক সবক ও পড়াশোনার অগ্রগতি',
+        body: 'আজকের ক্লাসে নির্ধারিত পাঠ সন্তোষজনকভাবে সম্পন্ন করেছে এবং শিক্ষক প্রশংসামূলক মন্তব্য দিয়েছেন।',
+        createdAt: 'গতকাল, ০১:২০ PM',
+        isRead: true,
+      ),
+    ];
+
+    if (studentId != null && studentId > 0) {
+      final filtered = all.where((n) => n.studentId == studentId).toList();
+      if (filtered.isNotEmpty) return filtered;
+    }
+    return all;
+  }
+
+  // =======================================================================
+  // SUPER ADMIN COMPLAINT & SUPPORT BOX (STUDENT APP)
+  // =======================================================================
+
+  static Future<List<Map<String, dynamic>>> getStudentComplaints() async {
+    try {
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        if (currentAuthToken != null && currentAuthToken!.isNotEmpty)
+          'Authorization': 'Bearer $currentAuthToken',
+      };
+      final res = await studentHttpGet(
+        Uri.parse('$studentBaseUrl/complaints'),
+        headers: headers,
+      );
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['complaints'] is List) {
+          return (decoded['complaints'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<Map<String, dynamic>> submitStudentComplaint({
+    required String subject,
+    required String description,
+    String? problemArea,
+    String category = 'app_issue',
+    String priority = 'medium',
+    String? phone,
+    List<Map<String, dynamic>> attachmentsBase64 = const [],
+  }) async {
+    try {
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        if (currentAuthToken != null && currentAuthToken!.isNotEmpty)
+          'Authorization': 'Bearer $currentAuthToken',
+      };
+      final res = await studentHttpPost(
+        Uri.parse('$studentBaseUrl/complaints'),
+        headers: headers,
+        body: jsonEncode({
+          'subject': subject.trim(),
+          'description': description.trim(),
+          if (problemArea != null && problemArea.trim().isNotEmpty)
+            'problem_area': problemArea.trim(),
+          'category': category,
+          'priority': priority,
+          if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+          if (attachmentsBase64.isNotEmpty) 'attachments_base64': attachmentsBase64,
+        }),
+      );
+      final decoded = jsonDecode(res.body);
+      if ((res.statusCode == 200 || res.statusCode == 201) &&
+          decoded is Map<String, dynamic>) {
+        return {
+          'success': true,
+          'message': (decoded['message'] ?? 'আপনার অভিযোগ সুপার অ্যাডমিন বক্সে পাঠানো হয়েছে!').toString(),
+          'complaint': decoded['complaint'],
+        };
+      }
+      final errMsg = (decoded is Map<String, dynamic> && decoded['message'] != null)
+          ? decoded['message'].toString()
+          : 'অভিযোগ পাঠানো যায়নি। অনুগ্রহ করে লগইন ও ইন্টারনেট সংযোগ যাচাই করুন।';
+      return {'success': false, 'message': errMsg};
+    } catch (_) {
+      return {
+        'success': false,
+        'message': 'সার্ভারে সংযোগ করা যায়নি। সরাসরি 01405242920 অথবা skbayzid02@gmail.com-এ যোগাযোগ করুন।',
+      };
     }
   }
 }

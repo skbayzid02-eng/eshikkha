@@ -30,6 +30,7 @@ class Institution extends Model
         'email',
         'website',
         'logo',
+        'id_card_settings',
         'documents_path',
         'documents_original_name',
         'documents_verified',
@@ -42,6 +43,7 @@ class Institution extends Model
         'activated_at',
         'status',
         'student_app_enabled',
+        'has_hostel',
         'student_app_price_per_device',
         'subscription_plan',
         'student_capacity',
@@ -60,13 +62,83 @@ class Institution extends Model
         return [
             'admin_initial_password' => 'encrypted',
             'student_app_enabled' => 'boolean',
+            'has_hostel' => 'boolean',
             'student_app_price_per_device' => 'integer',
             'documents_verified' => 'boolean',
             'eiin_verified' => 'boolean',
             'code_verified' => 'boolean',
             'reviewed_at' => 'datetime',
             'activated_at' => 'datetime',
+            'id_card_settings' => 'array',
         ];
+    }
+
+    /**
+     * Default customizable ID card design settings for an institution.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaultIdCardSettings(?string $yearLabel = null): array
+    {
+        return [
+            'design_style' => 'classic', // classic, wave, ribbon, minimal, badge_gold
+            'template' => 'classic_emerald',
+            'primary_color' => '#059669',
+            'secondary_color' => '#0f766e',
+            'card_bg_color' => '#ffffff',
+            'orientation' => 'portrait', // portrait, landscape
+            'photo_shape' => 'rounded', // rounded, circle, square
+            'bg_pattern' => 'none', // none, dots, grid, watermark
+            'student_card_title' => 'STUDENT IDENTITY CARD',
+            'teacher_card_title' => 'FACULTY & STAFF ID CARD',
+            'valid_until' => '৩১ ডিসেম্বর, '.($yearLabel ?: date('Y')),
+            'principal_label' => 'অধ্যক্ষ / প্রধান শিক্ষক',
+            'back_note' => null,
+            'footer_text' => null,
+            'show_back' => true,
+            'show_qr' => true,
+            'show_blood_group' => true,
+            'show_phone' => true,
+            'show_eiin' => true,
+            'show_logo' => true,
+            'show_signature' => true,
+            'logo_path' => null,
+            'signature_path' => null,
+        ];
+    }
+
+    /**
+     * Merge saved institution ID card customization settings with defaults and resolve asset URLs.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolvedIdCardSettings(?AcademicYear $activeYear = null): array
+    {
+        $defaults = self::defaultIdCardSettings($activeYear?->name);
+        $saved = is_array($this->id_card_settings) ? $this->id_card_settings : [];
+        $merged = array_merge($defaults, $saved);
+
+        $logoPath = $merged['logo_path'] ?: $this->logo;
+        $signaturePath = $merged['signature_path'] ?: null;
+
+        $merged['logo_url'] = $this->resolvePublicAssetUrl($logoPath);
+        $merged['signature_url'] = $this->resolvePublicAssetUrl($signaturePath);
+
+        return $merged;
+    }
+
+    private function resolvePublicAssetUrl(?string $path): ?string
+    {
+        if (! is_string($path) || trim($path) === '') {
+            return null;
+        }
+
+        $trimmed = trim($path);
+        if (str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://')) {
+            return $trimmed;
+        }
+
+        return asset('storage/'.ltrim($trimmed, '/'));
     }
 
     protected static function booted(): void

@@ -198,7 +198,6 @@
                     <th>ক্রম</th>
                     <th>রোল</th>
                     <th class="left">শিক্ষার্থীর নাম</th>
-                    <th>শাখা</th>
                     @foreach($report['subjects'] as $sub)
                     <th>
                         {{ $sub['name'] }}
@@ -218,7 +217,6 @@
                     <td><strong>#{{ $row['class_merit_rank'] }}</strong></td>
                     <td>{{ $row['roll_number'] }}</td>
                     <td class="left"><strong>{{ $row['student_name'] }}</strong></td>
-                    <td>{{ $row['section_name'] }}</td>
                     @foreach($report['subjects'] as $sub)
                     @php $cell = $row['marks_by_subject'][$sub['name']] ?? null; @endphp
                     <td>
@@ -274,10 +272,8 @@
             <thead>
                 <tr>
                     <th>মেধাক্রম</th>
-                    <th>শাখা ক্রম</th>
                     <th>রোল</th>
                     <th class="left">শিক্ষার্থীর নাম</th>
-                    <th>শাখা</th>
                     <th>মোট নম্বর</th>
                     <th>শতাংশ</th>
                     <th>GPA</th>
@@ -289,10 +285,8 @@
                 @forelse($report['rows'] as $row)
                 <tr>
                     <td><strong>#{{ $row['class_merit_rank'] }}</strong></td>
-                    <td>#{{ $row['section_merit_rank'] }}</td>
                     <td>{{ $row['roll_number'] }}</td>
                     <td class="left"><strong>{{ $row['student_name'] }}</strong></td>
-                    <td>{{ $row['section_name'] }}</td>
                     <td><strong>{{ $row['total_obtained'] }}</strong> / {{ $row['total_possible'] }}</td>
                     <td>{{ $row['percentage'] }}%</td>
                     <td><strong>{{ number_format($row['gpa'], 2) }}</strong></td>
@@ -326,7 +320,7 @@
         <div class="meta-bar">
             <div>
                 <div><strong>শিক্ষার্থীর নাম:</strong> {{ $row['student_name'] }}</div>
-                <div><strong>শ্রেণি ও শাখা:</strong> {{ $row['class_name'] }} ({{ $row['section_name'] }})</div>
+                <div><strong>শ্রেণি:</strong> {{ $row['class_name'] }}</div>
             </div>
             <div>
                 <div><strong>রোল নম্বর:</strong> {{ $row['roll_number'] }}</div>

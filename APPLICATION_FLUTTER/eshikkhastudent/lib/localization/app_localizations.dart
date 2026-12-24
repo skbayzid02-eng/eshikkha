@@ -1,19 +1,39 @@
 import 'package:flutter/foundation.dart';
 
+import '../services/student_offline_sync_manager.dart';
+
 class AppLanguage {
+  static const String _langCacheKey = 'app_language_pref_v1';
   static final ValueNotifier<String> current = ValueNotifier<String>('en');
 
   static bool get isEnglish => current.value == 'en';
   static bool get isBangla => current.value == 'bn';
 
-  static void changeLanguage(String langCode) {
-    if (current.value != langCode) {
-      current.value = langCode;
+  /// Shorthand bilingual helper: returns [bn] when Bangla is active, else [en].
+  static String t(String en, String bn) => isBangla ? bn : en;
+
+  static void loadSavedLanguage() {
+    final cached = StudentOfflineSyncManager.readCachedJson(_langCacheKey);
+    final saved = cached?['lang']?.toString();
+    if (saved == 'en' || saved == 'bn') {
+      current.value = saved!;
     }
   }
 
+  static void changeLanguage(String langCode) {
+    if (langCode != 'en' && langCode != 'bn') return;
+    if (current.value != langCode) {
+      current.value = langCode;
+    }
+    StudentOfflineSyncManager.cacheJson(
+      _langCacheKey,
+      {'lang': langCode},
+      label: langCode == 'bn' ? 'অ্যাপের ভাষা (বাংলা)' : 'App Language (English)',
+    );
+  }
+
   static void toggleLanguage() {
-    current.value = current.value == 'en' ? 'bn' : 'en';
+    changeLanguage(current.value == 'en' ? 'bn' : 'en');
   }
 }
 

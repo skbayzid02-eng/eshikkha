@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 import '../models/student_model.dart';
 import '../models/textbook_model.dart';
+import '../services/api_service.dart';
 import 'student_textbooks_section.dart';
 
 class StudentHomeTab extends StatelessWidget {
@@ -16,7 +17,18 @@ class StudentHomeTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback onOpenDrawer;
   final VoidCallback onOpenMessages;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenQrCode;
+  final VoidCallback? onOpenClassNotice;
+  final VoidCallback? onOpenFeesLedger;
+  final VoidCallback? onOpenExamCountdown;
+  final VoidCallback? onOpenExamPrep;
+  final VoidCallback? onOpenStudyProgress;
+  final VoidCallback? onOpenTeacherInfo;
+  final VoidCallback? onOpenClassDiscussion;
+  final VoidCallback? onOpenDownloadCenter;
+  final VoidCallback? onOpenSyncStatus;
+  final VoidCallback? onOpenGuardianNotifications;
   final void Function(int index) onNavigateToTab;
   final void Function(HomeworkItem hw)? onHomeworkTap;
 
@@ -33,7 +45,18 @@ class StudentHomeTab extends StatelessWidget {
     required this.onRefresh,
     required this.onOpenDrawer,
     required this.onOpenMessages,
+    this.onOpenSettings,
     this.onOpenQrCode,
+    this.onOpenClassNotice,
+    this.onOpenFeesLedger,
+    this.onOpenExamCountdown,
+    this.onOpenExamPrep,
+    this.onOpenStudyProgress,
+    this.onOpenTeacherInfo,
+    this.onOpenClassDiscussion,
+    this.onOpenDownloadCenter,
+    this.onOpenSyncStatus,
+    this.onOpenGuardianNotifications,
     required this.onNavigateToTab,
     this.onHomeworkTap,
   });
@@ -97,9 +120,15 @@ class StudentHomeTab extends StatelessWidget {
                 ),
                 if (onOpenQrCode != null)
                   IconButton(
-                    tooltip: 'আমার হাজিরা QR কোড',
+                    tooltip: AppLanguage.t('My Attendance QR Code', 'আমার হাজিরা QR কোড'),
                     icon: const Icon(Icons.qr_code_2_rounded, size: 25, color: Color(0xFF4F46E5)),
                     onPressed: onOpenQrCode,
+                  ),
+                if (onOpenSettings != null)
+                  IconButton(
+                    tooltip: AppStrings.tr('settings'),
+                    icon: const Icon(Icons.settings_outlined, size: 24, color: Color(0xFF1E293B)),
+                    onPressed: onOpenSettings,
                   ),
                 Stack(
                   children: [
@@ -154,24 +183,46 @@ class StudentHomeTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDBEAFE),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFBFDBFE), width: 2),
-                  ),
-                  child: Center(
-                    child: Text(
-                      studentName.isNotEmpty ? studentName[0] : 'T',
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1E40AF),
+                Builder(
+                  builder: (context) {
+                    final resolvedPhoto = ApiService.resolveMediaUrl(
+                      (profile?.photo.isNotEmpty == true)
+                          ? profile!.photo
+                          : (ApiService.currentStudentData?['photo_url'] ??
+                                  ApiService.currentStudentData?['photo'])
+                              ?.toString(),
+                    );
+                    final fallbackLetter = Center(
+                      child: Text(
+                        studentName.isNotEmpty ? studentName[0].toUpperCase() : 'S',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1E40AF),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                    return Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDBEAFE),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFFBFDBFE), width: 2),
+                      ),
+                      child: ClipOval(
+                        child: resolvedPhoto != null
+                            ? Image.network(
+                                resolvedPhoto,
+                                width: 52,
+                                height: 52,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => fallbackLetter,
+                              )
+                            : fallbackLetter,
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -262,6 +313,16 @@ class StudentHomeTab extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 18),
+
+            // Exam Countdown Quick Banner
+            if (onOpenExamCountdown != null) ...[
+              _buildExamCountdownMiniBanner(),
+              const SizedBox(height: 18),
+            ],
+
+            // Smart Student Hub Grid (Features 11-20)
+            _buildSmartFeaturesGrid(),
             const SizedBox(height: 22),
 
             // ==========================================
@@ -385,66 +446,70 @@ class StudentHomeTab extends StatelessWidget {
     required IconData icon,
     required Color iconColor,
   }) {
-    return Container(
-      width: 165,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            height: 48,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(12),
+    return InkWell(
+      onTap: () => onNavigateToTab(1),
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        width: 165,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.02),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
             ),
-            child: Center(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Icon(icon, size: 26, color: iconColor.withOpacity(0.4)),
-                  Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
-                      shape: BoxShape.circle,
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              height: 48,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Center(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(icon, size: 26, color: iconColor.withValues(alpha: 0.4)),
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.play_arrow_rounded, color: iconColor, size: 16),
                     ),
-                    child: Icon(Icons.play_arrow_rounded, color: iconColor, size: 16),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
-          ),
-        ],
+            const SizedBox(height: 6),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -462,7 +527,7 @@ class StudentHomeTab extends StatelessWidget {
         crossAxisCount: 2,
         crossAxisSpacing: 14,
         mainAxisSpacing: 14,
-        childAspectRatio: 1.35,
+        mainAxisExtent: 142,
       ),
       itemBuilder: (context, index) {
         final hw = homeworks[index];
@@ -506,7 +571,7 @@ class StudentHomeTab extends StatelessWidget {
       onTap: onHomeworkTap != null ? () => onHomeworkTap!(hw) : null,
       borderRadius: BorderRadius.circular(20),
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             colors: [bgGradient1, bgGradient2],
@@ -571,15 +636,50 @@ class StudentHomeTab extends StatelessWidget {
                     fontSize: 16,
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
-                  '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
+                  hw.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: Colors.white.withOpacity(0.85),
-                    fontSize: 10,
+                    color: Colors.white.withValues(alpha: 0.92),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
                   ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        hw.status == 'submitted' || hw.status == 'checked' || hw.status == 'graded'
+                            ? AppLanguage.t('View ✓', 'দেখুন ✓')
+                            : AppLanguage.t('Submit →', 'জমা দিন →'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -686,6 +786,148 @@ class StudentHomeTab extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildExamCountdownMiniBanner() {
+    return InkWell(
+      onTap: onOpenExamCountdown,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF1E1B4B), Color(0xFF4338CA)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    AppLanguage.t('12', '১২'),
+                    style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  Text(
+                    AppLanguage.t('Days Left', 'দিন বাকি'),
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    AppLanguage.t('Half-Yearly Exam Countdown', 'অর্ধ-বার্ষিক পরীক্ষা কাউন্টডাউন'),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    AppLanguage.t(
+                      'Tap to view syllabus & exam preparation checklist',
+                      'সিলেবাস ও প্রস্তুতির তালিকা দেখতে ট্যাপ করুন',
+                    ),
+                    style: const TextStyle(color: Color(0xFFC7D2FE), fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSmartFeaturesGrid() {
+    final items = <(String, IconData, Color, VoidCallback?)>[
+      (AppLanguage.t('Fees & Ledger', 'ফি ও লেনদেন'), Icons.payments_rounded, const Color(0xFF059669), onOpenFeesLedger),
+      (AppLanguage.t('Class Notice', 'শ্রেণির নোটিশ'), Icons.campaign_rounded, const Color(0xFF4F46E5), onOpenClassNotice),
+      (AppLanguage.t('Exam Countdown', 'পরীক্ষা কাউন্টডাউন'), Icons.timer_rounded, const Color(0xFFD97706), onOpenExamCountdown),
+      (AppLanguage.t('Exam Preparation', 'পরীক্ষার প্রস্তুতি'), Icons.checklist_rtl_rounded, const Color(0xFF059669), onOpenExamPrep),
+      (AppLanguage.t('Study Progress', 'পড়াশোনার অগ্রগতি'), Icons.auto_graph_rounded, const Color(0xFF0D9488), onOpenStudyProgress),
+      (AppLanguage.t('Teacher Info', 'শিক্ষক পরিচিতি'), Icons.people_alt_rounded, const Color(0xFF2563EB), onOpenTeacherInfo),
+      (AppLanguage.t('Class Discussion', 'ক্লাস আলোচনা'), Icons.forum_rounded, const Color(0xFF7C3AED), onOpenClassDiscussion),
+      (AppLanguage.t('Download Center', 'ডাউনলোড সেন্টার'), Icons.download_for_offline_rounded, const Color(0xFFDC2626), onOpenDownloadCenter),
+      (AppLanguage.t('Sync & Offline', 'সিঙ্ক ও অফলাইন'), Icons.sync_rounded, const Color(0xFF0284C7), onOpenSyncStatus),
+      (AppLanguage.t('Guardian Alerts', 'অভিভাবক আপডেট'), Icons.family_restroom_rounded, const Color(0xFF16A34A), onOpenGuardianNotifications),
+    ].where((e) => e.$4 != null).toList();
+
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          AppLanguage.t('Smart Academic & Offline Hub', 'স্মার্ট একাডেমিক ও অফলাইন সেবা'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        ),
+        const SizedBox(height: 10),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: items.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.05,
+          ),
+          itemBuilder: (_, idx) {
+            final item = items[idx];
+            return InkWell(
+              onTap: item.$4,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: item.$3.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(item.$2, color: item.$3, size: 22),
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      item.$1,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E293B),
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }

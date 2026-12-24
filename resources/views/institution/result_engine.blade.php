@@ -104,7 +104,7 @@
     },
 
     downloadMarksTemplate() {
-        const header = ['student_id', 'রোল', 'নাম', 'শাখা', 'তত্ত্বীয় (CQ)', 'ব্যবহারিক', 'অভ্যন্তরীণ/MCQ', 'মোট প্রাপ্ত নম্বর'];
+        const header = ['student_id', 'রোল', 'নাম', 'তত্ত্বীয় (CQ)', 'ব্যবহারিক', 'অভ্যন্তরীণ/MCQ', 'মোট প্রাপ্ত নম্বর'];
         const lines = [header.map(h => this.csvCell(h)).join(',')];
         this.bulkRows.forEach(row => {
             lines.push([
@@ -359,7 +359,7 @@
             <div class="flex items-center justify-between">
                 <span class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                     <i class="fa-solid fa-filter text-emerald-600"></i>
-                    <span>পরীক্ষা ও শাখা নির্বাচন</span>
+                    <span>পরীক্ষা নির্বাচন</span>
                 </span>
                 @if($selectedExam?->resultEngineSetting?->last_processed_at)
                 <span class="text-[11px] text-slate-400">
@@ -380,17 +380,7 @@
                     </select>
                 </div>
 
-                <div>
-                    <label class="block text-[11px] font-semibold text-slate-500 mb-1">শাখা ফিল্টার</label>
-                    <select name="section_id" onchange="this.form.submit()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:ring-2 focus:ring-emerald-500">
-                        <option value="">সকল শাখা</option>
-                        @foreach($examSections as $sec)
-                        <option value="{{ $sec->id }}" {{ (int) $sectionId === (int) $sec->id ? 'selected' : '' }}>
-                            শাখা: {{ $sec->name }}
-                        </option>
-                        @endforeach
-                    </select>
-                </div>
+                <input type="hidden" name="section_id" value="">
 
                 <div>
                     <label class="block text-[11px] font-semibold text-slate-500 mb-1">ফলাফলের অবস্থা</label>
@@ -578,7 +568,7 @@
                         <i class="fa-solid fa-medal"></i> {{ $medalColors['label'] }}
                     </span>
                     <div class="font-black text-slate-900 text-base mt-2 truncate">{{ $topper['student_name'] }}</div>
-                    <div class="text-xs text-slate-500">রোল: {{ $topper['roll_number'] }} • শাখা: {{ $topper['section_name'] }}</div>
+                    <div class="text-xs text-slate-500">রোল: {{ $topper['roll_number'] }}</div>
                 </div>
                 <div class="text-right shrink-0">
                     <div class="text-xl font-black text-emerald-700">{{ number_format($topper['gpa'], 2) }}</div>
@@ -598,7 +588,7 @@
                 </div>
                 <div class="relative w-full sm:w-64">
                     <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
-                    <input type="text" x-model="searchQuery" placeholder="শিক্ষার্থীর নাম, রোল বা শাখা..."
+                    <input type="text" x-model="searchQuery" placeholder="শিক্ষার্থীর নাম বা রোল..."
                            class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500">
                 </div>
             </div>
@@ -617,9 +607,8 @@
                     <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                         <tr>
                             <th class="px-4 py-3 text-center">মেধাক্রম</th>
-                            <th class="px-4 py-3 text-center">শাখা ক্রম</th>
                             <th class="px-4 py-3">রোল</th>
-                            <th class="px-4 py-3">শিক্ষার্থীর নাম ও শাখা</th>
+                            <th class="px-4 py-3">শিক্ষার্থীর নাম</th>
                             <th class="px-4 py-3 text-center">বিষয়</th>
                             <th class="px-4 py-3 text-right">মোট নম্বর</th>
                             <th class="px-4 py-3 text-center">শতাংশ</th>
@@ -638,11 +627,9 @@
                                     #{{ $row['class_merit_rank'] }}
                                 </span>
                             </td>
-                            <td class="px-4 py-3 text-center font-semibold text-slate-600">#{{ $row['section_merit_rank'] }}</td>
                             <td class="px-4 py-3 font-mono font-bold text-slate-800">{{ $row['roll_number'] }}</td>
                             <td class="px-4 py-3">
                                 <div class="font-bold text-slate-900">{{ $row['student_name'] }}</div>
-                                <div class="text-[11px] text-slate-400">শাখা: {{ $row['section_name'] }}</div>
                             </td>
                             <td class="px-4 py-3 text-center text-slate-600 font-semibold">{{ $row['subjects_count'] }}</td>
                             <td class="px-4 py-3 text-right font-bold text-slate-900">
@@ -875,7 +862,7 @@
                     <thead class="bg-slate-100 text-slate-600 font-bold border-b border-slate-200">
                         <tr>
                             <th class="px-4 py-3 w-20">রোল</th>
-                            <th class="px-4 py-3">শিক্ষার্থীর নাম ও শাখা</th>
+                            <th class="px-4 py-3">শিক্ষার্থীর নাম</th>
                             <th class="px-3 py-3 text-center w-28">তত্ত্বীয় (CQ)</th>
                             <th class="px-3 py-3 text-center w-28">ব্যবহারিক</th>
                             <th class="px-3 py-3 text-center w-28">অভ্যন্তরীণ/MCQ</th>
@@ -893,7 +880,6 @@
                                 </td>
                                 <td class="px-4 py-2.5">
                                     <div class="font-bold text-slate-900" x-text="row.name"></div>
-                                    <div class="text-[10px] text-slate-400" x-text="'শাখা: ' + row.section_name"></div>
                                 </td>
                                 <td class="px-2 py-2">
                                     <input type="number" step="0.5" min="0" :max="bulkTotalMarks"

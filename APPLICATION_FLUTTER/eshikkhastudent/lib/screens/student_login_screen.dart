@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 import '../services/api_service.dart';
-import 'guardian_home_screen.dart';
 import 'student_dashboard_screen.dart';
 import 'student_register_screen.dart';
 
@@ -16,7 +15,7 @@ class StudentLoginScreen extends StatefulWidget {
 
 class _StudentLoginScreenState extends State<StudentLoginScreen> {
   late final TextEditingController _idController;
-  final _passwordController = TextEditingController(text: 'password');
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
@@ -25,11 +24,8 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
   void initState() {
     super.initState();
     _idController = TextEditingController(
-      text: widget.prefilledEmail ?? 'DRMC-ADM-2024-001',
+      text: widget.prefilledEmail ?? '',
     );
-    if (widget.prefilledEmail != null) {
-      _passwordController.clear();
-    }
   }
 
   @override
@@ -73,11 +69,89 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
     } else {
       setState(() {
         _isLoading = false;
-        _errorMessage = AppLanguage.isBangla
-            ? 'আইডি অথবা পাসওয়ার্ড সঠিক নয়। পুনরায় চেষ্টা করুন।'
-            : 'Invalid credentials. Please try again.';
+        _errorMessage = ApiService.lastLoginError ??
+            (AppLanguage.isBangla
+                ? 'স্কুলের দেওয়া ইমেইল/আইডি অথবা পাসওয়ার্ড সঠিক নয়। পুনরায় চেষ্টা করুন।'
+                : 'Invalid school email/ID or password. Please try again.');
       });
     }
+  }
+
+  void _openServerConfigDialog() {
+    final urlCtrl = TextEditingController(text: ApiService.serverOrigin);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.dns_outlined, color: Color(0xFF5B4DF6)),
+            SizedBox(width: 8),
+            Text('সার্ভার সেটিংস', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'স্কুলের সার্ভার ঠিকানা (URL/IP) নির্ধারণ করুন:',
+              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: urlCtrl,
+              decoration: InputDecoration(
+                labelText: 'Server URL',
+                hintText: 'http://192.168.0.7/eshikkha/public',
+                prefixIcon: const Icon(Icons.link),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in const [
+                  'http://192.168.0.7/eshikkha/public',
+                  'http://192.168.42.113/eshikkha/public',
+                  'http://eshikkha.test',
+                  'http://localhost:8000',
+                ])
+                  ActionChip(
+                    label: Text(preset.replaceFirst('http://', ''), style: const TextStyle(fontSize: 11)),
+                    onPressed: () => urlCtrl.text = preset,
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('বাতিল'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              ApiService.setServerOrigin(urlCtrl.text);
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text('সার্ভার সেট হয়েছে: ${ApiService.serverOrigin}'),
+                ),
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF5B4DF6),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('সংরক্ষণ'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -91,6 +165,11 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
             backgroundColor: Colors.transparent,
             elevation: 0,
             actions: [
+              IconButton(
+                tooltip: 'সার্ভার সেটিংস',
+                icon: const Icon(Icons.dns_outlined, size: 20, color: Color(0xFF5B4DF6)),
+                onPressed: _openServerConfigDialog,
+              ),
               TextButton.icon(
                 onPressed: () {
                   AppLanguage.changeLanguage(AppLanguage.isBangla ? 'en' : 'bn');
@@ -116,24 +195,28 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
                     // Brand Logo & Badge
                     Center(
                       child: Container(
-                        width: 80,
-                        height: 80,
+                        width: 104,
+                        height: 104,
+                        padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF5B4DF6), Color(0xFF8B5CF6)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(24),
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.5),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF5B4DF6).withValues(alpha: 0.3),
-                              blurRadius: 16,
+                              color: const Color(0xFF2563EB).withValues(alpha: 0.18),
+                              blurRadius: 18,
                               offset: const Offset(0, 8),
                             ),
                           ],
                         ),
-                        child: const Icon(Icons.school_rounded, color: Colors.white, size: 42),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Image.asset(
+                            'assets/images/student_app_logo.png',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -228,14 +311,18 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            AppLanguage.isBangla ? 'ইমেইল অথবা স্টুডেন্ট আইডি' : 'Email or Student ID',
+                            AppLanguage.isBangla
+                                ? 'স্কুলের দেওয়া Gmail অথবা আইডি কার্ড নম্বর'
+                                : 'School Gmail or ID Card Number',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155)),
                           ),
                           const SizedBox(height: 8),
                           TextField(
                             controller: _idController,
                             decoration: InputDecoration(
-                              hintText: 'e.g. student@eshikkha.edu.bd or DRMC-ADM-2024-001',
+                              hintText: AppLanguage.isBangla
+                                  ? 'ভর্তির সময় দেওয়া Gmail বা আইডি কার্ডের নম্বর লিখুন'
+                                  : 'Enter school-registered Gmail or ID card no',
                               prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFF5B4DF6)),
                               filled: true,
                               fillColor: const Color(0xFFF8FAFC),
@@ -345,52 +432,6 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Demo Credentials Tip
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFBFDBFE)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.info_outline, color: Color(0xFF2563EB), size: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              AppLanguage.isBangla
-                                  ? 'ডেমো আইডি: DRMC-ADM-2024-001 • পাসওয়ার্ড: password'
-                                  : 'Demo ID: DRMC-ADM-2024-001 • Password: password',
-                              style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Switch to Guardian Portal
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(builder: (_) => const GuardianHomeScreen()),
-                        );
-                      },
-                      icon: const Icon(Icons.family_restroom, color: Color(0xFF10B981), size: 20),
-                      label: Text(
-                        AppStrings.tr('guardian_view'),
-                        style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        side: const BorderSide(color: Color(0xFF10B981)),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
                     ),
                   ],
                 ),

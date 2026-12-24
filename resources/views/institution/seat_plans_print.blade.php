@@ -365,8 +365,8 @@
                         </div>
                         <div class="slip-body">
                             <div class="slip-photo">
-                                @if($stu->user?->avatar)
-                                    <img src="{{ asset('storage/' . $stu->user->avatar) }}" alt="{{ $stu->name }}">
+                                @if($stu->photo_url)
+                                    <img src="{{ $stu->photo_url }}" alt="{{ $stu->name }}">
                                 @else
                                     <span>{{ mb_substr($stu->name, 0, 1) }}</span>
                                 @endif
@@ -453,7 +453,6 @@
                 <thead>
                     <tr>
                         <th>শ্রেণি</th>
-                        <th>শাখা</th>
                         <th>পরীক্ষার্থী সংখ্যা</th>
                         <th>রোল সীমা</th>
                     </tr>
@@ -467,7 +466,6 @@
                     @endphp
                     <tr>
                         <td><strong>{{ $sum['class_name'] }}</strong></td>
-                        <td>{{ $sum['section_name'] }}</td>
                         <td>{{ $sum['count'] }} জন</td>
                         <td>{{ $range }}</td>
                     </tr>
@@ -527,8 +525,8 @@
                     </div>
                     <div class="slip-body">
                         <div class="slip-photo">
-                            @if($alloc->student->user?->avatar)
-                                <img src="{{ asset('storage/' . $alloc->student->user->avatar) }}" alt="{{ $alloc->student->name }}">
+                            @if($alloc->student->photo_url)
+                                <img src="{{ $alloc->student->photo_url }}" alt="{{ $alloc->student->name }}">
                             @else
                                 <span>{{ mb_substr($alloc->student->name, 0, 1) }}</span>
                             @endif

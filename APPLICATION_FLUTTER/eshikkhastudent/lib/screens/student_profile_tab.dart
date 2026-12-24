@@ -5,6 +5,7 @@ import '../services/api_service.dart';
 import 'student_login_screen.dart';
 import 'guardian_home_screen.dart';
 import 'student_qr_code_screen.dart';
+import '../widgets/qr_code_widget.dart';
 
 class StudentProfileTab extends StatefulWidget {
   final StudentProfile? profile;
@@ -69,22 +70,28 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
   @override
   Widget build(BuildContext context) {
     final studentData = (_profileHub?['student'] as Map<String, dynamic>?) ?? {};
-    final idCardData = (_profileHub?['student_id_card'] as Map<String, dynamic>?) ?? {};
-    final instData = (_profileHub?['institution'] as Map<String, dynamic>?) ?? {};
-    final guardianData = (_profileHub?['guardian'] as Map<String, dynamic>?) ?? {};
+    final idCardData = (_profileHub?['student_id_card'] as Map<String, dynamic>?) ??
+        (_profileHub?['student_id'] as Map<String, dynamic>?) ??
+        {};
+    final instData = (_profileHub?['institution_info'] as Map<String, dynamic>?) ??
+        (_profileHub?['institution'] as Map<String, dynamic>?) ??
+        {};
+    final guardianData = (_profileHub?['guardian_info'] as Map<String, dynamic>?) ??
+        (_profileHub?['guardian'] as Map<String, dynamic>?) ??
+        {};
     final feesData = (_profileHub?['fees_and_payments'] as Map<String, dynamic>?) ?? {};
     final notifData = (_profileHub?['notifications'] as Map<String, dynamic>?) ?? {};
     final msgData = (_profileHub?['messages'] as Map<String, dynamic>?) ?? {};
     final supportData = (_profileHub?['support'] as Map<String, dynamic>?) ?? {};
 
-    final studentName = studentData['name'] ?? _profile?.name ?? 'তানভীর আহমেদ (Tanvir Ahmed)';
-    final studentFather = studentData['father_name'] ?? guardianData['father_name'] ?? _profile?.fatherName ?? (_isClass1 ? 'মাহমুদুল হাসান (Mahmudul Hasan)' : 'মোঃ রফিকুল ইসলাম (Md. Rafiqul Islam)');
-    final studentMother = studentData['mother_name'] ?? guardianData['mother_name'] ?? _profile?.motherName ?? (_isClass1 ? 'আমিনা বেগম (Amina Begum)' : 'আমিনা বেগম (Amina Begum)');
-    final studentAdm = studentData['admission_number'] ?? _profile?.admissionNumber ?? 'DRMC-2024-0801';
-    final studentRoll = studentData['roll_number'] ?? (_profile != null ? '${_profile!.rollNumber}' : '05');
-    final studentClass = studentData['class_name'] ?? _profile?.className ?? 'দশম শ্রেণি (Class 10)';
-    final studentSection = studentData['section_name'] ?? _profile?.sectionName ?? 'বিজ্ঞান - ক (Science A)';
-    final studentBlood = studentData['blood_group'] ?? _profile?.bloodGroup ?? 'B+';
+    final studentName = studentData['name'] ?? _profile?.name ?? '—';
+    final studentFather = studentData['father_name'] ?? guardianData['father_name'] ?? _profile?.fatherName ?? '—';
+    final studentMother = studentData['mother_name'] ?? guardianData['mother_name'] ?? _profile?.motherName ?? '—';
+    final studentAdm = studentData['admission_number'] ?? _profile?.admissionNumber ?? '—';
+    final studentRoll = studentData['roll_number'] ?? (_profile != null ? '${_profile!.rollNumber}' : '—');
+    final studentClass = studentData['class_name'] ?? _profile?.className ?? '—';
+    final studentSection = studentData['section_name'] ?? _profile?.sectionName ?? '';
+    final studentBlood = studentData['blood_group'] ?? _profile?.bloodGroup ?? '—';
     final totalFees = (feesData['total_fees'] as num?)?.toDouble() ?? 12500.0;
     final paidFees = (feesData['paid_amount'] as num?)?.toDouble() ?? 9000.0;
     final notificationsList = (notifData['items'] as List?) ?? _notices;
@@ -177,12 +184,17 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                       child: CircleAvatar(
                         radius: 33,
                         backgroundColor: const Color(0xFFEEF2FF),
-                        child: Text(
-                          studentName.isNotEmpty ? studentName[0] : 'T',
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF4F46E5),
+                        child: _buildPhotoOrFallback(
+                          width: 66,
+                          height: 66,
+                          borderRadius: BorderRadius.circular(33),
+                          fallback: Text(
+                            studentName.isNotEmpty ? studentName[0].toUpperCase() : 'S',
+                            style: const TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF4F46E5),
+                            ),
                           ),
                         ),
                       ),
@@ -354,7 +366,12 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                             ),
-                            child: const Icon(Icons.person, size: 38, color: Colors.white70),
+                            child: _buildPhotoOrFallback(
+                              width: 60,
+                              height: 60,
+                              borderRadius: BorderRadius.circular(11),
+                              fallback: const Icon(Icons.person, size: 38, color: Colors.white70),
+                            ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -381,19 +398,17 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                               ],
                             ),
                           ),
-                          // Live Attendance QR Code shortcut
+                          // Live Attendance QR Code shortcut (Real scannable QR)
                           InkWell(
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const StudentQrCodeScreen()),
                             ),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Color(0xFF0F172A)),
+                            borderRadius: BorderRadius.circular(10),
+                            child: QrCodeWidget(
+                              data: (idCardData['qr_data']?.toString().trim().isNotEmpty == true)
+                                  ? idCardData['qr_data'].toString().trim()
+                                  : 'ESHIKKHA:STUDENT:${widget.studentId}:${idCardData['card_no'] ?? widget.profile?.admissionNumber ?? 'SID-8801202405'}',
+                              size: 62,
                             ),
                           ),
                         ],
@@ -451,15 +466,20 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildInfoRow(AppLanguage.isBangla ? 'প্রতিষ্ঠানের নাম' : 'Institution Name', instData['name'] ?? _profile?.institutionName ?? 'ঢাকা রেসিডেনসিয়াল মডেল কলেজ (DRMC)'),
-                _buildInfoRow(AppLanguage.isBangla ? 'EIIN নম্বর' : 'EIIN Number', instData['eiin'] ?? _profile?.institutionEiin ?? '107980'),
-                _buildInfoRow(AppLanguage.isBangla ? 'প্রতিষ্ঠান কোড' : 'Institute Code', instData['institution_code'] ?? _profile?.institutionCode ?? 'DRMC-01'),
-                _buildInfoRow(AppLanguage.isBangla ? 'ক্যাম্পাস ও অবস্থান' : 'Campus', instData['campus'] ?? 'মেইন ক্যাম্পাস, মিরপুর রোড, মোহাম্মদপুর, ঢাকা'),
-                _buildInfoRow(AppLanguage.isBangla ? 'প্রধান শিক্ষক / অধ্যক্ষ' : 'Principal / Head', instData['principal'] ?? 'ব্রিগেডিয়ার জেনারেল ড. কাজী শামীম'),
-                _buildInfoRow(AppLanguage.isBangla ? 'হেল্পলাইন ফোন' : 'Contact Phone', instData['phone'] ?? '+880 2-9114705'),
-                _buildInfoRow(AppLanguage.isBangla ? 'অফিসিয়াল ইমেইল' : 'Official Email', instData['email'] ?? 'info@drmc.edu.bd'),
-                _buildInfoRow(AppLanguage.isBangla ? 'ওয়েবসাইট' : 'Website', instData['website'] ?? 'https://drmc.edu.bd'),
-                _buildInfoRow(AppLanguage.isBangla ? 'শ্রেণিকক্ষ' : 'Classroom', _profile?.roomNumber ?? 'Room 301, Academic Building 2'),
+                _buildInfoRow(AppLanguage.isBangla ? 'প্রতিষ্ঠানের নাম' : 'Institution Name', instData['name'] ?? _profile?.institutionName ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'EIIN নম্বর' : 'EIIN Number', instData['eiin'] ?? _profile?.institutionEiin ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'প্রতিষ্ঠান কোড' : 'Institute Code', instData['institution_code'] ?? instData['code'] ?? _profile?.institutionCode ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'ক্যাম্পাস ও অবস্থান' : 'Campus', instData['campus'] ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'হেল্পলাইন ফোন' : 'Contact Phone', instData['phone'] ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'অফিসিয়াল ইমেইল' : 'Official Email', instData['email'] ?? '—'),
+                if (instData['website'] != null && instData['website'].toString().trim().isNotEmpty && instData['website'].toString() != '—')
+                  _buildInfoRow(AppLanguage.isBangla ? 'ওয়েবসাইট' : 'Website', instData['website'].toString()),
+                if (instData['has_hostel'] == true || _profile?.hasHostel == true)
+                  _buildInfoRow(
+                    AppLanguage.isBangla ? 'আবাসিক ব্যবস্থাপনা' : 'Residential / Hostel',
+                    AppLanguage.isBangla ? 'সক্রিয় (আবাসিক সুবিধা আছে)' : 'Available',
+                  ),
+                _buildInfoRow(AppLanguage.isBangla ? 'শ্রেণিকক্ষ' : 'Classroom', _profile?.roomNumber ?? '—'),
               ],
             ),
           ),
@@ -475,24 +495,26 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildInfoRow(AppLanguage.isBangla ? 'নিবন্ধিত অভিভাবক' : 'Guardian Name', guardianData['name'] ?? _profile?.guardianName ?? 'মো. রফিকুল ইসলাম চৌধুরী'),
-                _buildInfoRow(AppLanguage.isBangla ? 'পিতার নাম' : "Father's Name", guardianData['father_name'] ?? 'মো. রফিকুল ইসলাম চৌধুরী'),
-                _buildInfoRow(AppLanguage.isBangla ? 'মাতার নাম' : "Mother's Name", guardianData['mother_name'] ?? 'রোকেয়া বেগম (Rokeya Begum)'),
-                _buildInfoRow(AppLanguage.isBangla ? 'সম্পর্ক' : 'Relation', guardianData['relation'] ?? _profile?.guardianRelation ?? 'পিতা (Father)'),
-                _buildInfoRow(AppLanguage.isBangla ? 'পেশা' : 'Occupation', guardianData['occupation'] ?? 'সরকারি চাকরিজীবী (Govt. Official)'),
-                _buildInfoRow(AppLanguage.isBangla ? 'যোগাযোগ ফোন' : 'Guardian Mobile', guardianData['phone'] ?? _profile?.guardianPhone ?? '+880 1812-987654'),
-                _buildInfoRow(AppLanguage.isBangla ? 'ঠিকানা' : 'Address', guardianData['address'] ?? 'মোহাম্মদপুর, ঢাকা - ১২০৭'),
+                _buildInfoRow(AppLanguage.isBangla ? 'নিবন্ধিত অভিভাবক' : 'Guardian Name', guardianData['name'] ?? _profile?.guardianName ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'পিতার নাম' : "Father's Name", guardianData['father_name'] ?? _profile?.fatherName ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'মাতার নাম' : "Mother's Name", guardianData['mother_name'] ?? _profile?.motherName ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'সম্পর্ক' : 'Relation', guardianData['relation'] ?? _profile?.guardianRelation ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'যোগাযোগ ফোন' : 'Guardian Mobile', guardianData['phone'] ?? _profile?.guardianPhone ?? '—'),
+                _buildInfoRow(AppLanguage.isBangla ? 'বর্তমান ঠিকানা' : 'Present Address', guardianData['address'] ?? _profile?.address ?? '—'),
+                if (guardianData['permanent_address'] != null && guardianData['permanent_address'].toString().trim().isNotEmpty && guardianData['permanent_address'].toString() != '—')
+                  _buildInfoRow(AppLanguage.isBangla ? 'স্থায়ী ঠিকানা' : 'Permanent Address', guardianData['permanent_address'].toString()),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: () {
+                      final phone = (guardianData['phone'] ?? _profile?.guardianPhone ?? '—').toString();
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
                             AppLanguage.isBangla
-                                ? 'জরুরি কল ডায়াল করা হচ্ছে: ${guardianData['phone'] ?? '+880 1812-987654'}'
-                                : 'Calling guardian emergency: ${guardianData['phone'] ?? '+880 1812-987654'}',
+                                ? 'জরুরি কল ডায়াল করা হচ্ছে: $phone'
+                                : 'Calling guardian emergency: $phone',
                           ),
                           backgroundColor: const Color(0xFF059669),
                         ),
@@ -1472,7 +1494,12 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: Colors.white30),
                           ),
-                          child: const Icon(Icons.person, size: 50, color: Colors.white70),
+                          child: _buildPhotoOrFallback(
+                            width: 80,
+                            height: 90,
+                            borderRadius: BorderRadius.circular(11),
+                            fallback: const Icon(Icons.person, size: 50, color: Colors.white70),
+                          ),
                         ),
                         const SizedBox(width: 16),
                         Expanded(
@@ -1514,13 +1541,11 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
                             Text(validUntil, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
                           ],
                         ),
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Color(0xFF0F172A)),
+                        QrCodeWidget(
+                          data: (idCardData['qr_data']?.toString().trim().isNotEmpty == true)
+                              ? idCardData['qr_data'].toString().trim()
+                              : 'ESHIKKHA:STUDENT:${widget.studentId}:${idCardData['card_no'] ?? widget.profile?.admissionNumber ?? 'SID-8801202405'}',
+                          size: 76,
                         ),
                       ],
                     ),
@@ -1926,6 +1951,45 @@ class _StudentProfileTabState extends State<StudentProfileTab> {
           ],
         );
       },
+    );
+  }
+
+  String? _resolveStudentPhotoUrl() {
+    final personal = (_profileHub?['personal_info'] as Map<String, dynamic>?) ?? const {};
+    final studentMap = (_profileHub?['student'] as Map<String, dynamic>?) ?? const {};
+    final idCardMap = (_profileHub?['student_id'] as Map<String, dynamic>?) ?? const {};
+    final candidates = <String?>[
+      personal['photo']?.toString(),
+      studentMap['photo']?.toString(),
+      idCardMap['photo']?.toString(),
+      _profile?.photo,
+      ApiService.currentStudentData?['photo_url']?.toString(),
+      ApiService.currentStudentData?['photo']?.toString(),
+    ];
+    for (final raw in candidates) {
+      final resolved = ApiService.resolveMediaUrl(raw);
+      if (resolved != null) return resolved;
+    }
+    return null;
+  }
+
+  Widget _buildPhotoOrFallback({
+    required double width,
+    required double height,
+    required BorderRadius borderRadius,
+    required Widget fallback,
+  }) {
+    final photoUrl = _resolveStudentPhotoUrl();
+    if (photoUrl == null) return fallback;
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: Image.network(
+        photoUrl,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback,
+      ),
     );
   }
 

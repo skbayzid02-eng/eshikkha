@@ -703,4 +703,115 @@ class TeacherApiTest extends TestCase
             ->assertJsonPath('summary.pending_count', 1)
             ->assertJsonFragment(['title' => 'পারিবারিক জরুরি কাজ']);
     }
+
+    public function test_teacher_can_create_homework_and_class_report_with_chapter_and_page_details(): void
+    {
+        $this->actingAs($this->teacherUser, 'sanctum');
+        $today = now()->toDateString();
+        $academicClass = AcademicClass::where('institution_id', $this->teacher->institution_id)->firstOrFail();
+        $section = Section::where('academic_class_id', $academicClass->id)->first();
+
+        $this->postJson('/api/teacher/homework', [
+            'academic_class_id' => $academicClass->id,
+            'section_id' => $section?->id,
+            'subject' => 'বাংলা ১ম পত্র',
+            'book_name' => 'সাহিত্যপাঠ',
+            'chapter_name' => 'অধ্যায় ৪: বিলাসী',
+            'page_number' => '১২-১৬',
+            'title' => 'বিলাসী গল্পের সৃজনশীল প্রশ্ন',
+            'description' => 'প্রশ্ন ১ ও ২ খাতায় লিখে আনতে হবে।',
+            'assigned_date' => $today,
+            'due_date' => now()->addDays(2)->toDateString(),
+            'total_marks' => 20,
+        ])->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'homework' => [
+                    'subject' => 'বাংলা ১ম পত্র',
+                    'book_name' => 'সাহিত্যপাঠ',
+                    'chapter_name' => 'অধ্যায় ৪: বিলাসী',
+                    'page_number' => '১২-১৬',
+                ],
+            ]);
+
+        $this->postJson('/api/teacher/class-reports', [
+            'academic_class_id' => $academicClass->id,
+            'section_id' => $section?->id,
+            'subject_name' => 'উচ্চতর গণিত',
+            'book_name' => 'উচ্চতর গণিত ১ম পত্র',
+            'chapter_name' => 'অধ্যায় ৩: সরলরেখা',
+            'page_number' => '৬৪-৬৮',
+            'period_number' => 2,
+            'date' => $today,
+            'class_conducted' => true,
+            'topics_covered' => 'দূরত্ব ও অন্তর্বিভক্তিকরণ সূত্র।',
+            'homework_assigned' => 'অনুশীলনী ৩(খ) ১-৫',
+            'next_class_plan' => 'সরলরেখার ঢাল',
+        ])->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'report' => [
+                    'subject_name' => 'উচ্চতর গণিত',
+                    'book_name' => 'উচ্চতর গণিত ১ম পত্র',
+                    'chapter_name' => 'অধ্যায় ৩: সরলরেখা',
+                    'page_number' => '৬৪-৬৮',
+                ],
+            ]);
+    }
+
+    public function test_student_can_submit_assignment_and_teacher_can_check_and_give_feedback(): void
+    {
+        $student = Student::where('institution_id', $this->teacher->institution_id)->firstOrFail();
+        $studentUser = User::findOrFail($student->user_id);
+
+        $this->actingAs($this->teacherUser, 'sanctum');
+        $hwRes = $this->postJson('/api/teacher/homework', [
+            'academic_class_id' => $student->academic_class_id,
+            'section_id' => $student->section_id,
+            'subject' => 'পদার্থবিজ্ঞান',
+            'title' => 'নিউটনীয় বলবিদ্যা অ্যাসাইনমেন্ট',
+            'description' => 'সৃজনশীল ১ ও ২ সমাধান করে জমা দাও।',
+            'due_date' => now()->addDays(2)->toDateString(),
+            'total_marks' => 25,
+        ])->assertStatus(200);
+
+        $homeworkId = $hwRes->json('homework.id');
+
+        // Student submits written answer + attachment metadata
+        $this->actingAs($studentUser, 'sanctum');
+        $submitRes = $this->postJson("/api/student/homework/{$homeworkId}/submit", [
+            'answer_text' => 'ভরবেগের সংরক্ষণ সূত্র প্রমাণসহ লেখা হয়েছে।',
+            'attachment_type' => 'pdf',
+            'attachment_name' => 'physics_ch4.pdf',
+        ])->assertStatus(200)
+            ->assertJsonPath('submission.status', 'submitted')
+            ->assertJsonPath('submission.attachment_name', 'physics_ch4.pdf');
+
+        $submissionId = $submitRes->json('submission.id');
+
+        // Teacher views submissions & grades with marks + feedback
+        $this->actingAs($this->teacherUser, 'sanctum');
+        $this->getJson("/api/teacher/homework/{$homeworkId}/submissions")
+            ->assertStatus(200)
+            ->assertJsonPath('summary.submitted_count', 1)
+            ->assertJsonPath('submissions.0.id', $submissionId);
+
+        $this->postJson("/api/teacher/homework-submissions/{$submissionId}/grade", [
+            'marks_obtained' => 23,
+            'teacher_feedback' => 'চমৎকার উপস্থাপনা! চিত্রগুলো আরও পরিষ্কার হতে পারত।',
+        ])->assertStatus(200)
+            ->assertJsonPath('submission.status', 'graded')
+            ->assertJsonPath('submission.marks_obtained', 23);
+
+        // Student sees teacher's marks & feedback in their homework list
+        $this->actingAs($studentUser, 'sanctum');
+        $this->getJson('/api/student/homework')
+            ->assertStatus(200)
+            ->assertJsonFragment([
+                'id' => $homeworkId,
+                'status' => 'graded',
+                'marks_obtained' => 23,
+                'teacher_feedback' => 'চমৎকার উপস্থাপনা! চিত্রগুলো আরও পরিষ্কার হতে পারত।',
+            ]);
+    }
 }

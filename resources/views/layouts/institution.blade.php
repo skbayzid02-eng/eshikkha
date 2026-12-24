@@ -195,10 +195,12 @@
                     <span>{{ __('institution.nav.auto_bell') }}</span>
                 </a>
 
+                @if($institution->has_hostel)
                 <a href="{{ route('institution.hostel') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.hostel*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bed w-5"></i>
                     <span>{{ __('institution.nav.hostel') }}</span>
                 </a>
+                @endif
 
                 <a href="{{ route('institution.library') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.library*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-book-bookmark w-5"></i>
@@ -248,6 +250,11 @@
                 <a href="{{ route('institution.push-notifications') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.push-notifications*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-paper-plane w-5"></i>
                     <span>{{ __('institution.nav.push_notifications') }}</span>
+                </a>
+
+                <a href="{{ route('institution.complaints') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.complaints*') ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-700 bg-rose-50/60 hover:bg-rose-100' }}">
+                    <i class="fa-solid fa-headset w-5"></i>
+                    <span>{{ __('institution.nav.complaints') }}</span>
                 </a>
 
                 <div class="pt-4 border-t border-slate-200 mt-4">
@@ -395,12 +402,12 @@
 
                     @if(isset($layoutAcademicYears) && $layoutAcademicYears->isNotEmpty())
                     <div class="relative" x-data="{ openYearDropdown: false }">
-                        <button @click="openYearDropdown = !openYearDropdown" type="button" class="text-xs bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition">
+                        <button @click="openYearDropdown = !openYearDropdown" type="button" class="text-xs bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition cursor-pointer">
                             <i class="fa-solid fa-graduation-cap text-indigo-600"></i>
                             <span>{{ __('institution.year_dropdown.label') }}: {{ $layoutActiveYear?->name ?? (app()->getLocale() === 'en' ? '2026' : '২০২৬') }}</span>
                             <i class="fa-solid fa-chevron-down text-[10px] ml-0.5"></i>
                         </button>
-                        <div x-show="openYearDropdown" @click.away="openYearDropdown = false" class="absolute right-0 mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs" style="display: none;">
+                        <div x-show="openYearDropdown" @click.away="openYearDropdown = false" class="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-xs" style="display: none;">
                             <div class="px-3 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider">{{ __('institution.year_dropdown.switch_heading') }}</div>
                             @foreach($layoutAcademicYears as $ay)
                             <a href="{{ route('institution.academic-years.switch', $ay->id) }}" class="flex items-center justify-between px-3 py-2 hover:bg-indigo-50 transition {{ ($layoutActiveYear?->id === $ay->id) ? 'font-bold text-indigo-600 bg-indigo-50/50' : 'text-slate-700' }}">
@@ -411,6 +418,10 @@
                             </a>
                             @endforeach
                             <div class="border-t border-slate-100 mt-1 pt-1">
+                                <button type="button" @click="openYearDropdown = false; $dispatch('open-quick-year-modal')" class="w-full text-left flex items-center gap-1.5 px-3 py-1.5 text-emerald-700 hover:bg-emerald-50 font-bold transition text-[11px] cursor-pointer">
+                                    <i class="fa-solid fa-plus"></i>
+                                    <span>{{ app()->getLocale() === 'en' ? 'Add New Academic Year' : 'নতুন শিক্ষাবর্ষ যুক্ত করুন' }}</span>
+                                </button>
                                 <a href="{{ route('institution.academic-years') }}" class="flex items-center gap-1.5 px-3 py-1.5 text-slate-500 hover:text-indigo-600 transition text-[11px]">
                                     <i class="fa-solid fa-gear"></i>
                                     <span>{{ __('institution.year_dropdown.manage') }}</span>
@@ -422,6 +433,74 @@
 
                 </div>
             </header>
+
+            <!-- Unified Global Academic Year Bar (Synced Across ALL Institution Admin Panel Pages) -->
+            @if(isset($layoutAcademicYears) && $layoutAcademicYears->isNotEmpty())
+            <div x-data="{ quickYearModal: false, quickYearName: '{{ ((int) ($layoutAcademicYears->max('name') ?: 2026)) + 1 }}' }"
+                 @open-quick-year-modal.window="quickYearModal = true"
+                 @keydown.escape.window="quickYearModal = false"
+                 class="bg-indigo-50/80 border-b border-indigo-200/80 px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="inline-flex items-center gap-1.5 font-bold text-indigo-900">
+                        <i class="fa-solid fa-calendar-check text-indigo-600"></i>
+                        <span>{{ app()->getLocale() === 'en' ? 'Active Academic Year:' : 'সক্রিয় শিক্ষাবর্ষ:' }}</span>
+                    </span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white font-mono font-black text-xs shadow-2xs">
+                        {{ $layoutActiveYear?->name ?? '2026' }}
+                    </span>
+                    <span class="text-[11px] text-slate-500 hidden md:inline">
+                        {{ app()->getLocale() === 'en' ? '• Any year added here syncs across all modules' : '• যেকোনো পেজ থেকে সাল যুক্ত বা পরিবর্তন করলে সকল মডিউলে স্বয়ংক্রিয়ভাবে যুক্ত হবে' }}
+                    </span>
+                </div>
+
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    @foreach($layoutAcademicYears as $ay)
+                    <a href="{{ route('institution.academic-years.switch', $ay->id) }}"
+                       class="px-2.5 py-1 rounded-lg font-mono font-bold text-xs transition {{ ($layoutActiveYear?->id === $ay->id) ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-white hover:bg-indigo-100 text-slate-700 border border-indigo-200/80' }}">
+                        {{ $ay->name }}
+                    </a>
+                    @endforeach
+                    <button type="button" @click="quickYearModal = true"
+                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 shadow-2xs transition cursor-pointer">
+                        <i class="fa-solid fa-plus text-[10px]"></i>
+                        <span>{{ app()->getLocale() === 'en' ? 'Add Year' : 'নতুন সাল' }}</span>
+                    </button>
+                </div>
+
+                <!-- Quick Add Academic Year Modal -->
+                <div x-show="quickYearModal" x-cloak @click.self="quickYearModal = false" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+                        <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+                            <h3 class="text-base font-black text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-calendar-plus text-emerald-600"></i>
+                                <span>{{ app()->getLocale() === 'en' ? 'Add New Academic Year' : 'নতুন শিক্ষাবর্ষ (সাল) যুক্ত করুন' }}</span>
+                            </h3>
+                            <button type="button" @click="quickYearModal = false" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <form method="POST" action="{{ route('institution.academic-years.store') }}" class="p-5 space-y-3.5 text-xs">
+                            @csrf
+                            <input type="hidden" name="switch_immediately" value="1">
+                            <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-[11px] font-medium">
+                                {{ app()->getLocale() === 'en' ? 'Adding a year here makes it immediately available across every module in this institution panel.' : 'এখানে নতুন সাল যুক্ত করলে ড্যাশবোর্ড, শিক্ষার্থী, ফি ও অ্যাকাউন্টস, পরিবহন, ছুটি, আইডি কার্ড, অটো ঘন্টাসহ প্রতিষ্ঠানের সকল পেজে স্বয়ংক্রিয়ভাবে যুক্ত হয়ে যাবে।' }}
+                            </div>
+                            <div>
+                                <label class="block font-bold text-slate-700 mb-1">{{ app()->getLocale() === 'en' ? 'Academic Year (e.g. 2027, 2028, 2029) *' : 'শিক্ষাবর্ষ / সাল (যেমন: 2027, 2028, 2029) *' }}</label>
+                                <input type="text" name="name" x-model="quickYearName" required placeholder="2027"
+                                       class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold text-slate-900">
+                            </div>
+                            <label class="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
+                                <input type="checkbox" name="is_current" value="1" class="rounded border-slate-300 text-emerald-600">
+                                <span>{{ app()->getLocale() === 'en' ? 'Set as default active year for institution' : 'প্রতিষ্ঠানের বর্তমান মূল শিক্ষাবর্ষ হিসেবে সেট করুন' }}</span>
+                            </label>
+                            <div class="flex justify-end gap-2 pt-2">
+                                <button type="button" @click="quickYearModal = false" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-pointer">{{ app()->getLocale() === 'en' ? 'Cancel' : 'বাতিল' }}</button>
+                                <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">{{ app()->getLocale() === 'en' ? 'Save & Sync Everywhere' : 'সংরক্ষণ করুন' }}</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            @endif
 
             <!-- Page Body -->
             <main class="flex-1 overflow-y-auto p-6 md:p-8">

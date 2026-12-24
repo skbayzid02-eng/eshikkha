@@ -798,6 +798,8 @@ class TeacherApiService {
   static Future<ApiResult<Map<String, dynamic>>> scanQrAttendance({
     required String qrData,
     String? date,
+    DateTime? scannedAt,
+    String? scannedTime,
     int? classId,
     int? sectionId,
     int periodNumber = 1,
@@ -805,6 +807,7 @@ class TeacherApiService {
     String statusOverride = 'auto',
   }) async {
     try {
+      final scanTs = (scannedAt ?? DateTime.now()).toIso8601String();
       final res = await sendHttpRequest(
         method: 'POST',
         uri: Uri.parse('$baseUrl/qr-attendance/scan'),
@@ -812,6 +815,8 @@ class TeacherApiService {
         body: jsonEncode({
           'qr_data': qrData.trim(),
           if (date != null && date.isNotEmpty) 'date': date,
+          'scanned_at': scanTs,
+          if (scannedTime != null && scannedTime.isNotEmpty) 'scanned_time': scannedTime,
           if (classId != null) 'class_id': classId,
           if (sectionId != null) 'section_id': sectionId,
           'period_number': periodNumber,
@@ -959,6 +964,9 @@ class TeacherApiService {
     int? sectionId,
     int? subjectId,
     required String subjectName,
+    String? bookName,
+    String? chapterName,
+    String? pageNumber,
     required String date,
     int periodNumber = 1,
     required bool classConducted,
@@ -980,6 +988,9 @@ class TeacherApiService {
           if (sectionId != null) 'section_id': sectionId,
           if (subjectId != null) 'subject_id': subjectId,
           'subject_name': subjectName,
+          if (bookName != null && bookName.isNotEmpty) 'book_name': bookName,
+          if (chapterName != null && chapterName.isNotEmpty) 'chapter_name': chapterName,
+          if (pageNumber != null && pageNumber.isNotEmpty) 'page_number': pageNumber,
           'date': date,
           'period_number': periodNumber,
           'class_conducted': classConducted,
@@ -1012,6 +1023,9 @@ class TeacherApiService {
   static Future<ApiResult<ClassReportModel>> updateClassReport({
     required int reportId,
     required String subjectName,
+    String? bookName,
+    String? chapterName,
+    String? pageNumber,
     required String date,
     int periodNumber = 1,
     required bool classConducted,
@@ -1030,6 +1044,9 @@ class TeacherApiService {
         headers: _headers(),
         body: jsonEncode({
           'subject_name': subjectName,
+          if (bookName != null && bookName.isNotEmpty) 'book_name': bookName,
+          if (chapterName != null && chapterName.isNotEmpty) 'chapter_name': chapterName,
+          if (pageNumber != null && pageNumber.isNotEmpty) 'page_number': pageNumber,
           'date': date,
           'period_number': periodNumber,
           'class_conducted': classConducted,
@@ -1094,6 +1111,9 @@ class TeacherApiService {
     required int academicClassId,
     int? sectionId,
     required String subject,
+    String? bookName,
+    String? chapterName,
+    String? pageNumber,
     required String title,
     required String description,
     required String assignedDate,
@@ -1109,6 +1129,9 @@ class TeacherApiService {
           'academic_class_id': academicClassId,
           if (sectionId != null) 'section_id': sectionId,
           'subject': subject,
+          if (bookName != null && bookName.isNotEmpty) 'book_name': bookName,
+          if (chapterName != null && chapterName.isNotEmpty) 'chapter_name': chapterName,
+          if (pageNumber != null && pageNumber.isNotEmpty) 'page_number': pageNumber,
           'title': title,
           'description': description,
           'assigned_date': assignedDate,
@@ -1131,9 +1154,68 @@ class TeacherApiService {
     }
   }
 
+  static Future<ApiResult<List<HomeworkSubmissionModel>>> getHomeworkSubmissions(int homeworkId) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$baseUrl/homework/$homeworkId/submissions'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      final list = ok && data['submissions'] is List
+          ? (data['submissions'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(HomeworkSubmissionModel.fromJson)
+              .toList()
+          : <HomeworkSubmissionModel>[];
+      return ApiResult(
+        success: ok,
+        message: _extractMessage(data, ok ? 'সফল' : 'জমা তালিকা লোড করা যায়নি।'),
+        data: list,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: 'নেটওয়ার্ক ত্রুটি: $e');
+    }
+  }
+
+  static Future<ApiResult<HomeworkSubmissionModel>> gradeHomeworkSubmission({
+    required int submissionId,
+    int? marksObtained,
+    String? teacherFeedback,
+    String? status,
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/homework-submissions/$submissionId/grade'),
+        headers: _headers(),
+        body: jsonEncode({
+          if (marksObtained != null) 'marks_obtained': marksObtained,
+          if (teacherFeedback != null) 'teacher_feedback': teacherFeedback,
+          if (status != null) 'status': status,
+        }),
+      );
+      final data = _decodeJson(res.body);
+      final ok = res.statusCode == 200 && data['success'] == true;
+      return ApiResult(
+        success: ok,
+        message: _extractMessage(data, ok ? 'মূল্যায়ন সংরক্ষিত হয়েছে!' : 'মূল্যায়ন ব্যর্থ হয়েছে।'),
+        data: ok && data['submission'] is Map<String, dynamic>
+            ? HomeworkSubmissionModel.fromJson(data['submission'] as Map<String, dynamic>)
+            : null,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: 'নেটওয়ার্ক ত্রুটি: $e');
+    }
+  }
+
   static Future<ApiResult<HomeworkModel>> updateHomework({
     required int homeworkId,
     required String subject,
+    String? bookName,
+    String? chapterName,
+    String? pageNumber,
     required String title,
     required String description,
     required String assignedDate,
@@ -1147,6 +1229,9 @@ class TeacherApiService {
         headers: _headers(),
         body: jsonEncode({
           'subject': subject,
+          if (bookName != null && bookName.isNotEmpty) 'book_name': bookName,
+          if (chapterName != null && chapterName.isNotEmpty) 'chapter_name': chapterName,
+          if (pageNumber != null && pageNumber.isNotEmpty) 'page_number': pageNumber,
           'title': title,
           'description': description,
           'assigned_date': assignedDate,
@@ -1398,6 +1483,218 @@ class TeacherApiService {
       return ApiResult(
         success: false,
         message: _extractMessage(data, 'বেতন-ভাতা তথ্য লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> getStudentFees({
+    int? classId,
+    String? search,
+    String? balanceStatus,
+  }) async {
+    try {
+      final query = <String, String>{
+        if (classId != null) 'class_id': classId.toString(),
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (balanceStatus != null && balanceStatus.isNotEmpty) 'balance_status': balanceStatus,
+      };
+      final uri = Uri.parse('$baseUrl/student-fees')
+          .replace(queryParameters: query.isEmpty ? null : query);
+      final res = await sendHttpRequest(method: 'GET', uri: uri, headers: _headers());
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(success: true, message: 'OK', data: data, statusCode: res.statusCode);
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'শিক্ষার্থীদের ফি তালিকা লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> getStudentFeeLedger(int studentId) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$baseUrl/student-fees/$studentId'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        return ApiResult(success: true, message: 'OK', data: data, statusCode: res.statusCode);
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'শিক্ষার্থীর ফি লেজার লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> collectStudentFee({
+    required int studentId,
+    int? feeId,
+    String? category,
+    String? title,
+    double? billAmount,
+    required double receivedAmount,
+    String paymentMethod = 'Cash',
+    String? notes,
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/student-fees/$studentId/collect'),
+        headers: _headers(),
+        body: jsonEncode({
+          if (feeId != null) 'fee_id': feeId,
+          if (category != null && category.isNotEmpty) 'category': category,
+          if (title != null && title.isNotEmpty) 'title': title,
+          if (billAmount != null && billAmount > 0) 'bill_amount': billAmount,
+          'received_amount': receivedAmount,
+          'payment_method': paymentMethod,
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+        }),
+      );
+      final data = _decodeJson(res.body);
+      if ((res.statusCode == 200 || res.statusCode == 201) && data['success'] == true) {
+        return ApiResult(
+          success: true,
+          message: _extractMessage(data, 'ফি সফলভাবে জমা হয়েছে!'),
+          data: data,
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'ফি জমা দেওয়া যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> createStudentFeeCharge({
+    required int studentId,
+    required String category,
+    required String title,
+    required double amount,
+    String? dueDate,
+    String? notes,
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/student-fees/$studentId/charge'),
+        headers: _headers(),
+        body: jsonEncode({
+          'category': category,
+          'title': title,
+          'amount': amount,
+          if (dueDate != null && dueDate.isNotEmpty) 'due_date': dueDate,
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+        }),
+      );
+      final data = _decodeJson(res.body);
+      if ((res.statusCode == 200 || res.statusCode == 201) && data['success'] == true) {
+        return ApiResult(
+          success: true,
+          message: _extractMessage(data, 'নতুন ফি সফলভাবে যোগ হয়েছে!'),
+          data: data,
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'নতুন ফি যোগ করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  // =======================================================================
+  // SUPER ADMIN COMPLAINT & SUPPORT BOX
+  // =======================================================================
+
+  static Future<ApiResult<List<Map<String, dynamic>>>> getComplaints() async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'GET',
+        uri: Uri.parse('$baseUrl/complaints'),
+        headers: _headers(),
+      );
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200) {
+        final rawList = (data['complaints'] as List?) ?? [];
+        final list = rawList
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        return ApiResult(
+          success: true,
+          message: 'অভিযোগ তালিকা লোড হয়েছে।',
+          data: list,
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'অভিযোগ তালিকা লোড করা যায়নি।'),
+        statusCode: res.statusCode,
+      );
+    } catch (e) {
+      return ApiResult(success: false, message: _friendlyError(e));
+    }
+  }
+
+  static Future<ApiResult<Map<String, dynamic>>> submitComplaint({
+    required String subject,
+    required String description,
+    String? problemArea,
+    String category = 'app_issue',
+    String priority = 'medium',
+    String? phone,
+    List<Map<String, dynamic>> attachmentsBase64 = const [],
+  }) async {
+    try {
+      final res = await sendHttpRequest(
+        method: 'POST',
+        uri: Uri.parse('$baseUrl/complaints'),
+        headers: _headers(),
+        timeout: const Duration(seconds: 30),
+        body: jsonEncode({
+          'subject': subject.trim(),
+          'description': description.trim(),
+          if (problemArea != null && problemArea.trim().isNotEmpty) 'problem_area': problemArea.trim(),
+          'category': category,
+          'priority': priority,
+          if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+          if (attachmentsBase64.isNotEmpty) 'attachments_base64': attachmentsBase64,
+        }),
+      );
+      final data = _decodeJson(res.body);
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        return ApiResult(
+          success: true,
+          message: _extractMessage(data, 'আপনার অভিযোগ সুপার অ্যাডমিন প্যানেলে পাঠানো হয়েছে!'),
+          data: data,
+          statusCode: res.statusCode,
+        );
+      }
+      return ApiResult(
+        success: false,
+        message: _extractMessage(data, 'অভিযোগ পাঠানো যায়নি।'),
         statusCode: res.statusCode,
       );
     } catch (e) {

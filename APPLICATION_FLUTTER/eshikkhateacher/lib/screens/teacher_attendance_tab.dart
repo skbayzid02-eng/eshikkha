@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
 import '../models/academic_models.dart';
 import '../models/yearly_attendance_model.dart';
 import '../services/teacher_api_service.dart';
+import 'attendance_calendar_screen.dart';
 import 'qr_attendance_screen.dart';
 
 class TeacherAttendanceTab extends StatefulWidget {
@@ -504,6 +506,28 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
     );
   }
 
+  void _openAttendanceCalendar() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AttendanceCalendarScreen(
+          classes: widget.classes,
+          initialClassId: _selectedClassId,
+          initialSectionId: _selectedSectionId,
+          onOpenDateForTaking: (date, classId, sectionId) {
+            Navigator.of(context).pop();
+            setState(() {
+              _view = 'daily';
+              _selectedDate = date;
+              if (classId != null) _selectedClassId = classId;
+              _selectedSectionId = sectionId;
+            });
+            _loadStudents();
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sections = _currentClass?.sections ?? const <SectionModel>[];
@@ -517,13 +541,18 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'হাজিরা ও ১২ মাসের রিপোর্ট',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          TeacherLanguage.t('Attendance & 12-Month Report', 'হাজিরা ও ১২ মাসের রিপোর্ট'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
           IconButton(
-            tooltip: 'QR স্ক্যান হাজিরা',
+            tooltip: TeacherLanguage.t('Monthly Calendar', 'মাসভিত্তিক ক্যালেন্ডার'),
+            icon: const Icon(Icons.calendar_month_rounded, color: Color(0xFF059669)),
+            onPressed: _openAttendanceCalendar,
+          ),
+          IconButton(
+            tooltip: TeacherLanguage.t('QR Scan Attendance', 'QR স্ক্যান হাজিরা'),
             icon: const Icon(Icons.qr_code_scanner, color: Color(0xFF4F46E5)),
             onPressed: () {
               Navigator.of(context).push(
@@ -581,16 +610,16 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SegmentedButton<String>(
-                      segments: const [
+                      segments: [
                         ButtonSegment(
                           value: 'daily',
-                          icon: Icon(Icons.how_to_reg_outlined, size: 18),
-                          label: Text('দৈনিক হাজিরা'),
+                          icon: const Icon(Icons.how_to_reg_outlined, size: 18),
+                          label: Text(TeacherLanguage.t('Daily Attendance', 'দৈনিক হাজিরা')),
                         ),
                         ButtonSegment(
                           value: 'yearly',
-                          icon: Icon(Icons.calendar_month_outlined, size: 18),
-                          label: Text('১২ মাসের রিপোর্ট (জানু–ডিসে)'),
+                          icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                          label: Text(TeacherLanguage.t('12-Month Report', '১২ মাসের রিপোর্ট (জানু–ডিসে)')),
                         ),
                       ],
                       selected: {_view},

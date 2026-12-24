@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Middleware\BlockMaliciousPayloads;
 use App\Http\Middleware\CheckPlatformMaintenance;
 use App\Http\Middleware\EnforceHttps;
+use App\Http\Middleware\EnsureApiRole;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -18,9 +20,14 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
 
+        $middleware->alias([
+            'api.role' => EnsureApiRole::class,
+        ]);
+
         $middleware->append([
             EnforceHttps::class,
             SecurityHeaders::class,
+            BlockMaliciousPayloads::class,
             CheckPlatformMaintenance::class,
         ]);
     })

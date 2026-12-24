@@ -20,6 +20,39 @@ class AcademicClass extends Model
         'medium',
     ];
 
+    /**
+     * Only classes 9 and above support academic groups (Science, Arts, Commerce).
+     * Classes 1 to 8 have no groups or sections.
+     */
+    public function supportsGroups(): bool
+    {
+        return (int) $this->numeric_level >= 9;
+    }
+
+    /**
+     * Available academic groups for classes 9+.
+     *
+     * @return array<string, string>
+     */
+    public static function groupOptions(): array
+    {
+        return [
+            'science' => 'বিজ্ঞান (Science)',
+            'humanities' => 'মানবিক (Arts)',
+            'business' => 'ব্যবসায় শিক্ষা (Commerce)',
+        ];
+    }
+
+    public static function groupLabel(?string $group): ?string
+    {
+        return match ($group) {
+            'science' => 'বিজ্ঞান (Science)',
+            'humanities' => 'মানবিক (Arts)',
+            'business' => 'ব্যবসায় শিক্ষা (Commerce)',
+            default => null,
+        };
+    }
+
     public function academicYear(): BelongsTo
     {
         return $this->belongsTo(AcademicYear::class);

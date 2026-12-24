@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
+use App\Models\Institution;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 
@@ -27,6 +30,61 @@ class AppServiceProvider extends ServiceProvider
         if (config('app.force_https')) {
             URL::forceScheme('https');
         }
+
+        // Share active & all Academic Years across EVERY page in the Institution Admin Panel
+        View::composer(['layouts.institution', 'institution.*'], function (\Illuminate\View\View $view): void {
+            $data = $view->getData();
+            $institution = $data['institution'] ?? null;
+
+            if (! $institution instanceof Institution) {
+                $user = Auth::user();
+                $institutionId = session('active_institution_id') ?: $user?->institution_id;
+                if ($institutionId) {
+                    $institution = Institution::find($institutionId);
+                }
+            }
+
+            if (! $institution instanceof Institution) {
+                return;
+            }
+
+            $allYears = $data['allAcademicYears']
+                ?? $institution->academicYears()->orderBy('name', 'desc')->get();
+
+            if ($allYears->isEmpty()) {
+                $defaultYear = $institution->academicYears()->create([
+                    'name' => '2026',
+                    'start_date' => '2026-01-01',
+                    'end_date' => '2026-12-31',
+                    'is_current' => true,
+                    'status' => 'active',
+                ]);
+                $allYears = collect([$defaultYear]);
+            }
+
+            $activeYear = $data['activeYear'] ?? null;
+            if (! $activeYear) {
+                $sessionYearId = session('active_academic_year_id');
+                if ($sessionYearId) {
+                    $activeYear = $allYears->firstWhere('id', (int) $sessionYearId);
+                }
+                if (! $activeYear) {
+                    $activeYear = $allYears->firstWhere('is_current', true) ?? $allYears->first();
+                }
+            }
+
+            $view->with([
+                'layoutAcademicYears' => $allYears,
+                'layoutActiveYear' => $activeYear,
+            ]);
+
+            if (! array_key_exists('activeYear', $data)) {
+                $view->with('activeYear', $activeYear);
+            }
+            if (! array_key_exists('allAcademicYears', $data)) {
+                $view->with('allAcademicYears', $allYears);
+            }
+        });
 
         // Brute-force protection for Web & API login endpoints (5 attempts/min per account + IP)
         RateLimiter::for('auth-login', function (Request $request) {

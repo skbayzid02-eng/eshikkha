@@ -24,7 +24,7 @@ return [
     'nav' => [
         'dashboard' => 'Dashboard',
         'academic_years' => 'Academic Years & Enrollment',
-        'classes' => 'Classes & Sections',
+        'classes' => 'Classes & Groups',
         'students' => 'Students & Admission',
         'admissions' => 'Admission Management',
         'student_leaves' => 'Student Leaves',
@@ -52,6 +52,7 @@ return [
         'testimonials' => 'Testimonials & Certificates',
         'notices' => 'Notices & SMS Alerts',
         'push_notifications' => 'Push Notifications',
+        'complaints' => 'Complaint & Support Box',
     ],
 
     'year_dropdown' => [

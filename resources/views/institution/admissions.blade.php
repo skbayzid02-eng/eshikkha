@@ -124,6 +124,48 @@
     </div>
     @endif
 
+    @if(session('generated_id_card'))
+    @php
+        $cardInfo = session('generated_id_card');
+    @endphp
+    <div class="bg-gradient-to-r from-emerald-50 via-teal-50 to-indigo-50 border border-emerald-200 p-4 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            @if(!empty($cardInfo['photo_url']))
+            <img src="{{ $cardInfo['photo_url'] }}" alt="{{ $cardInfo['name'] }}" class="w-14 h-16 rounded-xl object-cover border-2 border-emerald-500 shadow-xs shrink-0">
+            @else
+            <div class="w-14 h-16 rounded-xl bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center text-lg border-2 border-emerald-500 shrink-0">
+                <i class="fa-solid fa-id-card"></i>
+            </div>
+            @endif
+            <div class="space-y-0.5 text-xs">
+                <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <span>অটোমেটিক স্টুডেন্ট আইডি কার্ড তৈরি সম্পন্ন</span>
+                </div>
+                <div class="font-extrabold text-slate-900 text-sm">
+                    {{ $cardInfo['name'] }}
+                    @if(!empty($cardInfo['roll_number']))
+                    <span class="text-emerald-700 font-mono text-xs">(রোল #{{ $cardInfo['roll_number'] }})</span>
+                    @endif
+                </div>
+                <div class="text-slate-600">
+                    আইডি কার্ড নং: <span class="font-mono font-bold text-slate-800">{{ $cardInfo['card_number'] }}</span>
+                </div>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs shrink-0">
+            <a href="{{ $cardInfo['id_cards_url'] }}" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-indigo-600"></i>
+                <span>আইডি কার্ড দেখুন</span>
+            </a>
+            <a href="{{ $cardInfo['download_url'] }}" target="_blank" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm transition flex items-center gap-1.5">
+                <i class="fa-solid fa-download"></i>
+                <span>আইডি কার্ড ডাউনলোড করুন</span>
+            </a>
+        </div>
+    </div>
+    @endif
+
     <!-- ============================================================== -->
     <!-- TOP HEADER & QUICK ACTIONS                                     -->
     <!-- ============================================================== -->
@@ -885,8 +927,12 @@
                 <h3 class="text-lg font-black text-slate-900">নতুন ভর্তি আবেদন নথিভুক্ত করুন</h3>
                 <button type="button" @click="applicationModal = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <form method="POST" action="{{ route('institution.admissions.applications.store') }}" class="space-y-3 text-xs">
+            <form method="POST" action="{{ route('institution.admissions.applications.store') }}" enctype="multipart/form-data" class="space-y-3 text-xs">
                 @csrf
+                <div>
+                    <label class="font-bold text-slate-700 block mb-1">শিক্ষার্থীর ছবি (প্রোফাইল ও আইডি কার্ডের জন্য)</label>
+                    <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                         <label class="font-bold text-slate-700 block mb-1">ভর্তি সেশন</label>
@@ -1069,16 +1115,11 @@
         <div @click.away="confirmModal = false" class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl">
             <h3 class="text-lg font-black text-slate-900 mb-1">চূড়ান্ত ভর্তি সম্পন্ন করুন</h3>
             <p class="text-xs text-slate-500 mb-4" x-text="'শিক্ষার্থী: ' + confirmApplicantName + ' — সক্রিয় শিক্ষার্থী তালিকায় যুক্ত হবে।'"></p>
-            <form method="POST" :action="confirmFormAction" class="space-y-3 text-xs">
+            <form method="POST" :action="confirmFormAction" enctype="multipart/form-data" class="space-y-3 text-xs">
                 @csrf
                 <div>
-                    <label class="font-bold text-slate-700 block mb-1">শাখা (Section)</label>
-                    <select name="section_id" class="w-full rounded-xl border border-slate-300 px-3 py-2">
-                        <option value="">স্বয়ংক্রিয় শাখা নির্বাচন</option>
-                        <template x-for="sec in confirmSections" :key="sec.id">
-                            <option :value="sec.id" x-text="sec.name"></option>
-                        </template>
-                    </select>
+                    <label class="font-bold text-slate-700 block mb-1">শিক্ষার্থীর প্রোফাইল ও আইডি কার্ড ছবি (ঐচ্ছিক যদি আগে দেওয়া থাকে)</label>
+                    <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
                 </div>
                 <div>
                     <label class="font-bold text-slate-700 block mb-1">শ্রেণি রোল নম্বর (খালি রাখলে স্বয়ংক্রিয় হবে)</label>

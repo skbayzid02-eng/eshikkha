@@ -11,14 +11,17 @@ use App\Models\ExamResult;
 use App\Models\Fee;
 use App\Models\GateAttendance;
 use App\Models\GuardianStudent;
+use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\PushNotification;
 use App\Models\Student;
+use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
 use App\Models\StudentMessage;
 use App\Models\User;
 use App\Models\UserDeviceToken;
 use App\Services\NationalCommunicationService;
+use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,7 +96,7 @@ class GuardianApiController extends Controller
             }
 
             // 1. Photo / Avatar
-            $photo = $st->user?->avatar ?? 'https://ui-avatars.com/api/?name='.urlencode($st->name).'&background=2563EB&color=fff';
+            $photo = $st->photo_url ?? 'https://ui-avatars.com/api/?name='.urlencode($st->name).'&background=2563EB&color=fff';
 
             // 2. Name
             $name = $st->name;
@@ -531,33 +534,106 @@ class GuardianApiController extends Controller
     }
 
     /**
+     * Get complete fee ledger (summary, itemized fees, payment history) for a linked child.
+     */
+    public function childFees(Request $request, int $studentId): JsonResponse
+    {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
+
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json(['success' => false, 'message' => 'এই শিক্ষার্থীর সাথে আপনার কোনো অনুমোদিত অভিভাবক সংযোগ নেই।'], 403);
+        }
+
+        $student = Student::with(['academicClass:id,name', 'section:id,name'])->findOrFail($studentId);
+        $ledger = app(StudentFeeLedgerService::class)->buildStudentLedger($student);
+
+        return response()->json([
+            'success' => true,
+            'student' => [
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'class_name' => $student->academicClass?->name ?? '',
+                'section_name' => $student->section?->name ?? '',
+            ],
+            'categories' => StudentFeeLedgerService::categories(),
+            'summary' => $ledger['summary'],
+            'fees' => $ledger['fees'],
+            'payments' => $ledger['payments'],
+        ]);
+    }
+
+    /**
      * Pay fee online for a child via bKash / Nagad.
      */
     public function payChildFee(Request $request, int $studentId): JsonResponse
     {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
+
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json(['success' => false, 'message' => 'এই শিক্ষার্থীর সাথে আপনার কোনো অনুমোদিত অভিভাবক সংযোগ নেই।'], 403);
+        }
+
         $validated = $request->validate([
             'fee_id' => 'required|exists:fees,id',
             'payment_method' => 'required|in:bKash,Nagad,Rocket',
             'phone_number' => 'required|string',
+            'amount' => 'nullable|numeric|min:1|max:5000000',
         ]);
 
+        $student = Student::findOrFail($studentId);
         $fee = Fee::where('id', $validated['fee_id'])->where('student_id', $studentId)->firstOrFail();
 
         $trxId = strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(8));
+        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
+        $payAmount = isset($validated['amount']) ? (float) $validated['amount'] : ($remaining > 0 ? $remaining : (float) $fee->amount);
 
-        $fee->update([
-            'status' => 'paid',
-            'paid_amount' => $fee->amount,
-            'payment_method' => $validated['payment_method'],
-            'transaction_id' => $trxId,
-            'paid_at' => Carbon::now(),
-        ]);
+        $institution = Institution::findOrFail($student->institution_id);
+        $ledgerService = app(StudentFeeLedgerService::class);
+
+        $payment = $ledgerService->collectPayment(
+            $institution,
+            $student,
+            [
+                'fee_id' => $fee->id,
+                'received_amount' => $payAmount,
+                'payment_method' => $validated['payment_method'],
+                'transaction_id' => $trxId,
+                'notes' => 'অভিভাবক অ্যাপ থেকে পেমেন্ট ('.$validated['phone_number'].')',
+                'academic_year_id' => $fee->academic_year_id,
+            ],
+            $guardian,
+            StudentFeePayment::SOURCE_GUARDIAN_APP,
+            'guardian',
+            $guardian->name,
+        );
+
+        $fee->refresh();
+        $ledger = $ledgerService->buildStudentLedger($student);
 
         return response()->json([
             'success' => true,
-            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! ডিজিটাল ট্রানজ্যাকশন আইডি: {$trxId}",
+            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
             'transaction_id' => $trxId,
+            'receipt_no' => $payment->receipt_no,
             'fee' => $fee,
+            'summary' => $ledger['summary'],
         ]);
     }
 

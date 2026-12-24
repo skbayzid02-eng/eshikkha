@@ -10,10 +10,17 @@
             <p class="text-xs text-slate-500 mt-1">শিক্ষার্থীদের মাসিক বেতন, ভর্তি ফি, পরীক্ষার ফি ও bKash ট্রানজ্যাকশন রিপোর্ট</p>
         </div>
 
-        <button @click="addInvoiceModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition">
-            <i class="fa-solid fa-plus"></i>
-            <span>নতুন ইনভয়েস তৈরি</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('institution.fees-accounts', ['tab' => 'class_accounts']) }}" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition">
+                <i class="fa-solid fa-layer-group"></i>
+                <span>শ্রেণিভিত্তিক আলাদা হিসাবরক্ষণ</span>
+            </a>
+
+            <button @click="addInvoiceModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition">
+                <i class="fa-solid fa-plus"></i>
+                <span>নতুন ইনভয়েস তৈরি</span>
+            </button>
+        </div>
     </div>
 
     <!-- Active Academic Year Bar -->

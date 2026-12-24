@@ -121,6 +121,7 @@ Route::prefix('super-admin')->name('super-admin.')->middleware([EnsureSuperAdmin
 
     Route::middleware(EnsureSuperAdminAccess::class.':manage_finances')->group(function () {
         Route::get('/finance', [SuperAdminController::class, 'finance'])->name('finance');
+        Route::get('/student-fees', [SuperAdminController::class, 'studentFees'])->name('student-fees');
         Route::post('/finance/transactions', [SuperAdminController::class, 'storeFinanceTransaction'])->name('finance.store');
         Route::post('/finance/transactions/{transaction}/verify', [SuperAdminController::class, 'verifyFinancePayment'])->name('finance.verify');
         Route::post('/finance/transactions/{transaction}/reject', [SuperAdminController::class, 'rejectFinancePayment'])->name('finance.reject');
@@ -192,6 +193,8 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
     Route::delete('/sections/{id}', [InstitutionController::class, 'destroySection'])->name('sections.destroy');
     Route::get('/students', [InstitutionController::class, 'students'])->name('students');
     Route::post('/students', [InstitutionController::class, 'storeStudent'])->name('students.store');
+    Route::get('/students/{student}', [InstitutionController::class, 'showStudent'])->name('students.show');
+    Route::put('/students/{student}', [InstitutionController::class, 'updateStudent'])->name('students.update');
     Route::post('/students/{student}/send-report', [InstitutionController::class, 'sendStudentReport'])->name('students.send-report');
     Route::get('/students/{student}/report-history', [InstitutionController::class, 'getStudentReportHistory'])->name('students.report-history');
     Route::get('/teachers', [InstitutionController::class, 'teachers'])->name('teachers');
@@ -204,6 +207,7 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
     Route::post('/fees', [InstitutionController::class, 'storeFee'])->name('fees.store');
     Route::post('/fees/{fee}/pay', [InstitutionController::class, 'markFeePaid'])->name('fees.pay');
     Route::post('/subjects', [InstitutionController::class, 'storeSubject'])->name('subjects.store');
+    Route::delete('/subjects/{subject}', [InstitutionController::class, 'destroySubject'])->name('subjects.destroy');
     Route::post('/exam-types', [InstitutionController::class, 'storeExamType'])->name('exam-types.store');
     Route::get('/routines', [InstitutionController::class, 'routines'])->name('routines');
     Route::post('/routines', [InstitutionController::class, 'storeRoutine'])->name('routines.store');
@@ -231,6 +235,10 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
     Route::post('/notices', [InstitutionController::class, 'storeNotice'])->name('notices.store');
     Route::get('/push-notifications', [InstitutionController::class, 'pushNotifications'])->name('push-notifications');
     Route::post('/push-notifications/send', [InstitutionController::class, 'sendPushNotification'])->name('push-notifications.send');
+
+    // অভিযোগ ও সাপোর্ট বক্স (Institution Complaint Box -> Super Admin)
+    Route::get('/complaints', [InstitutionController::class, 'complaints'])->name('complaints');
+    Route::post('/complaints', [InstitutionController::class, 'storeComplaint'])->name('complaints.store');
     Route::get('/academic-years', [InstitutionController::class, 'academicYears'])->name('academic-years');
     Route::post('/academic-years', [InstitutionController::class, 'storeAcademicYear'])->name('academic-years.store');
     Route::get('/academic-years/switch/{id}', [InstitutionController::class, 'switchAcademicYear'])->name('academic-years.switch');
@@ -249,6 +257,8 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
 
     // আইডি কার্ড (ID Card)
     Route::get('/id-cards', [InstitutionController::class, 'idCards'])->name('id-cards');
+    Route::post('/id-cards/settings', [InstitutionController::class, 'saveIdCardSettings'])->name('id-cards.settings.save');
+    Route::post('/id-cards/settings/reset', [InstitutionController::class, 'resetIdCardSettings'])->name('id-cards.settings.reset');
     Route::get('/id-cards/print', [InstitutionController::class, 'idCardsPrint'])->name('id-cards.print');
 
     // পরীক্ষার সিট প্ল্যান (Seat Plan)
@@ -272,6 +282,7 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
 
     // আবাসিক ব্যবস্থাপনা (Hostel / Residential Management)
     Route::get('/hostel', [InstitutionController::class, 'hostel'])->name('hostel');
+    Route::post('/hostel/toggle', [InstitutionController::class, 'toggleHostel'])->name('hostel.toggle');
     Route::post('/hostel/buildings', [InstitutionController::class, 'storeHostelBuilding'])->name('hostel.buildings.store');
     Route::delete('/hostel/buildings/{hostelBuilding}', [InstitutionController::class, 'destroyHostelBuilding'])->name('hostel.buildings.destroy');
     Route::post('/hostel/rooms', [InstitutionController::class, 'storeHostelRoom'])->name('hostel.rooms.store');
@@ -305,8 +316,12 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
 
     // ফি ও অ্যাকাউন্টস (Fees & Accounts Ledger)
     Route::get('/fees-accounts', [InstitutionController::class, 'feesAccounts'])->name('fees-accounts');
+    Route::get('/fees-accounts/class/{academicClass}', [InstitutionController::class, 'classAccounts'])->name('fees-accounts.class');
+    Route::get('/fees-accounts/class/{academicClass}/print', [InstitutionController::class, 'printClassAccounts'])->name('fees-accounts.class.print');
+    Route::get('/fees-accounts/class/{academicClass}/export-csv', [InstitutionController::class, 'exportClassAccountsCsv'])->name('fees-accounts.class.export-csv');
     Route::post('/fees-accounts/bulk-fees', [InstitutionController::class, 'storeBulkClassFees'])->name('fees-accounts.bulk-fees');
     Route::post('/fees-accounts/fees/{fee}/collect', [InstitutionController::class, 'collectFeeWithLedger'])->name('fees-accounts.fees.collect');
+    Route::post('/fees-accounts/student-payment', [InstitutionController::class, 'collectStudentDirectPayment'])->name('fees-accounts.student-payment');
     Route::post('/fees-accounts/transactions', [InstitutionController::class, 'storeAccountTransaction'])->name('fees-accounts.transactions.store');
     Route::delete('/fees-accounts/transactions/{transaction}', [InstitutionController::class, 'destroyAccountTransaction'])->name('fees-accounts.transactions.destroy');
     Route::post('/fees-accounts/heads', [InstitutionController::class, 'storeAccountHead'])->name('fees-accounts.heads.store');

@@ -100,7 +100,7 @@
                     <span>হোমওয়ার্ক ও দৈনিক ক্লাস ডায়েরি</span>
                 </h1>
                 <p class="text-xs sm:text-sm text-slate-500 mt-1.5">
-                    শ্রেণি ও শাখা অনুযায়ী বাড়ির কাজ (Homework) প্রদান এবং প্রতিদিন কী পড়ানো হয়েছে তার ক্লাস ডায়েরি সংরক্ষণ করুন — যা সরাসরি শিক্ষার্থী ও অভিভাবক অ্যাপে পৌঁছে যাবে।
+                    শ্রেণি অনুযায়ী বাড়ির কাজ (Homework) প্রদান এবং প্রতিদিন কী পড়ানো হয়েছে তার ক্লাস ডায়েরি সংরক্ষণ করুন — যা সরাসরি শিক্ষার্থী ও অভিভাবক অ্যাপে পৌঁছে যাবে।
                 </p>
             </div>
 
@@ -257,14 +257,8 @@
                 </select>
             </div>
 
-            <div>
-                <label class="block text-slate-600 font-bold mb-1">শাখা অনুযায়ী ফিল্টার</label>
-                <select name="section_id" x-model="filterSectionId" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 font-medium focus:outline-none focus:border-emerald-500">
-                    <option value="">সকল শাখা</option>
-                    <template x-for="sec in sectionsFor(filterClassId)" :key="sec.id">
-                        <option :value="sec.id" x-text="sec.name" :selected="String(sec.id) === String(filterSectionId)"></option>
-                    </template>
-                </select>
+            <div class="hidden">
+                <input type="hidden" name="section_id" x-model="filterSectionId">
             </div>
 
             <div x-show="activeTab === 'homework'">
@@ -324,15 +318,7 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="block text-slate-700 font-semibold mb-1">শাখা (ঐচ্ছিক)</label>
-                        <select name="section_id" x-model="hwSectionId" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 focus:outline-none focus:border-emerald-500 font-medium">
-                            <option value="">সকল শাখা</option>
-                            <template x-for="sec in sectionsFor(hwClassId)" :key="sec.id">
-                                <option :value="sec.id" x-text="sec.name" :selected="String(sec.id) === String(hwSectionId)"></option>
-                            </template>
-                        </select>
-                    </div>
+                    <input type="hidden" name="section_id" x-model="hwSectionId">
                 </div>
 
                 <div>
@@ -548,15 +534,7 @@
                         </select>
                     </div>
 
-                    <div>
-                        <label class="block text-slate-700 font-semibold mb-1">শাখা (ঐচ্ছিক)</label>
-                        <select name="section_id" x-model="diarySectionId" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 focus:outline-none focus:border-indigo-500 font-medium">
-                            <option value="">সকল শাখা</option>
-                            <template x-for="sec in sectionsFor(diaryClassId)" :key="sec.id">
-                                <option :value="sec.id" x-text="sec.name" :selected="String(sec.id) === String(diarySectionId)"></option>
-                            </template>
-                        </select>
-                    </div>
+                    <input type="hidden" name="section_id" x-model="diarySectionId">
                 </div>
 
                 <div>

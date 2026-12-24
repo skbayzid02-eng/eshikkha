@@ -24,7 +24,7 @@ return [
     'nav' => [
         'dashboard' => 'ড্যাশবোর্ড',
         'academic_years' => 'শিক্ষাবর্ষ ও এনরোলমেন্ট',
-        'classes' => 'শ্রেণি ও শাখা ব্যবস্থাপনা',
+        'classes' => 'শ্রেণি ও বিভাগ ব্যবস্থাপনা',
         'students' => 'শিক্ষার্থী তালিকা ও ভর্তি',
         'admissions' => 'ভর্তি ব্যবস্থাপনা',
         'student_leaves' => 'শিক্ষার্থী ছুটি',
@@ -52,6 +52,7 @@ return [
         'testimonials' => 'প্রশংসাপত্র',
         'notices' => 'নোটিশ ও এসএমএস অ্যালার্ট',
         'push_notifications' => 'পুশ নোটিফিকেশন কেন্দ্র',
+        'complaints' => 'অভিযোগ ও সাপোর্ট বক্স',
     ],
 
     'year_dropdown' => [

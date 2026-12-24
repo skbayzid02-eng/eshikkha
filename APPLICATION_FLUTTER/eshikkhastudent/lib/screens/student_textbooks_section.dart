@@ -646,49 +646,67 @@ void openLiveClassModal(BuildContext context, TextbookModel book) {
 
                 // Top Header Row
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(10),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(Icons.video_camera_front_rounded, color: Color(0xFF2563EB), size: 22),
                           ),
-                          child: const Icon(Icons.video_camera_front_rounded, color: Color(0xFF2563EB), size: 22),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              AppStrings.tr('teacher_live_class'),
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  AppStrings.tr('teacher_live_class'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+                                ),
+                                Text(
+                                  '${book.title} • ${AppLanguage.isBangla ? book.classNameBn : book.className}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                ),
+                              ],
                             ),
-                            Text(
-                              '${book.title} • ${AppLanguage.isBangla ? book.classNameBn : book.className}',
-                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFEE2E2),
+                        color: book.isLive ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFECACA)),
+                        border: Border.all(
+                          color: book.isLive ? const Color(0xFFFECACA) : const Color(0xFFE2E8F0),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(Icons.fiber_manual_record, color: Color(0xFFDC2626), size: 10),
-                          SizedBox(width: 4),
+                        children: [
+                          Icon(
+                            Icons.fiber_manual_record,
+                            color: book.isLive ? const Color(0xFFDC2626) : const Color(0xFF64748B),
+                            size: 10,
+                          ),
+                          const SizedBox(width: 4),
                           Text(
-                            'LIVE NOW',
-                            style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold, fontSize: 11),
+                            book.isLive ? 'LIVE NOW' : (AppLanguage.isBangla ? 'অফলাইন' : 'OFFLINE'),
+                            style: TextStyle(
+                              color: book.isLive ? const Color(0xFFDC2626) : const Color(0xFF64748B),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11,
+                            ),
                           ),
                         ],
                       ),
@@ -724,7 +742,7 @@ void openLiveClassModal(BuildContext context, TextbookModel book) {
                               width: 12,
                               height: 12,
                               decoration: BoxDecoration(
-                                color: const Color(0xFF10B981),
+                                color: book.isLive ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
                                 shape: BoxShape.circle,
                                 border: Border.all(color: Colors.white, width: 2),
                               ),
@@ -1133,17 +1151,25 @@ Widget buildTextbookCard(BuildContext context, TextbookModel book) {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFDC2626),
+                        color: book.isLive ? const Color(0xFFDC2626) : const Color(0xFFE2E8F0),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(Icons.fiber_manual_record, size: 8, color: Colors.white),
-                          SizedBox(width: 3),
+                        children: [
+                          Icon(
+                            Icons.fiber_manual_record,
+                            size: 8,
+                            color: book.isLive ? Colors.white : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 3),
                           Text(
                             'LIVE',
-                            style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              color: book.isLive ? Colors.white : const Color(0xFF64748B),
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ],
                       ),
@@ -1160,7 +1186,11 @@ Widget buildTextbookCard(BuildContext context, TextbookModel book) {
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1E3A8A)),
                           ),
                           Text(
-                            AppLanguage.isBangla ? 'অনলাইন লাইভ ক্লাসে সরাসরি যুক্ত হোন' : 'Join teacher live online class',
+                            book.isLive
+                                ? (AppLanguage.isBangla
+                                    ? 'অনলাইন লাইভ ক্লাসে সরাসরি যুক্ত হোন'
+                                    : 'Join teacher live online class')
+                                : (AppLanguage.isBangla ? 'এখন লাইভ ক্লাস চলছে না' : 'No live class right now'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 10, color: Colors.grey.shade700),

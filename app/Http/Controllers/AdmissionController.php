@@ -367,6 +367,7 @@ class AdmissionController extends Controller
             'academic_class_id' => 'required|integer|exists:academic_classes,id',
             'application_source' => 'nullable|in:online,offline',
             'applicant_name' => 'required|string|max:255',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:4096',
             'gender' => 'required|in:male,female,other',
             'dob' => 'nullable|date',
             'blood_group' => 'nullable|string|max:10',
@@ -397,6 +398,10 @@ class AdmissionController extends Controller
             ? (float) $validated['fee_amount']
             : (float) ($session?->admission_fee ?? 0);
 
+        $photoPath = $request->hasFile('photo')
+            ? $request->file('photo')->store('photos/students', 'public')
+            : null;
+
         $application = AdmissionApplication::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
@@ -406,6 +411,7 @@ class AdmissionController extends Controller
             'tracking_code' => strtoupper(Str::random(8)),
             'application_source' => $validated['application_source'] ?? 'offline',
             'applicant_name' => trim($validated['applicant_name']),
+            'photo' => $photoPath,
             'gender' => $validated['gender'],
             'dob' => $validated['dob'] ?? null,
             'blood_group' => $validated['blood_group'] ?? null,
@@ -420,7 +426,9 @@ class AdmissionController extends Controller
             'previous_institution' => $validated['previous_institution'] ?? null,
             'previous_class' => $validated['previous_class'] ?? null,
             'previous_gpa' => $validated['previous_gpa'] ?? null,
-            'group' => $validated['group'] ?? $academicClass->group ?? 'general',
+            'group' => $academicClass->supportsGroups()
+                ? (in_array($validated['group'] ?? null, ['science', 'humanities', 'business'], true) ? $validated['group'] : 'science')
+                : null,
             'quota' => $validated['quota'] ?? 'general',
             'status' => AdmissionApplication::STATUS_SUBMITTED,
             'exam_roll' => $this->generateExamRoll($institution, $session),
@@ -881,6 +889,7 @@ class AdmissionController extends Controller
         $validated = $request->validate([
             'section_id' => 'nullable|integer|exists:sections,id',
             'roll_number' => 'nullable|integer|min:1|max:99999',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:4096',
         ]);
 
         $classId = $application->academic_class_id;
@@ -918,17 +927,31 @@ class AdmissionController extends Controller
                 ->max('roll_number') + 1
         );
 
-        $student = DB::transaction(function () use ($institution, $application, $classId, $section, $activeYear, $rollNumber): Student {
-            $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) ($institution->students()->count() + 1), 3, '0', STR_PAD_LEFT);
+        $uploadedPhotoPath = $request->hasFile('photo')
+            ? $request->file('photo')->store('photos/students', 'public')
+            : $application->photo;
+
+        $student = DB::transaction(function () use ($institution, $application, $classId, $section, $activeYear, $rollNumber, $uploadedPhotoPath): Student {
+            $studentSequence = $institution->students()->count() + 1;
+            $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
+            $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
+
+            $resolvedClass = $institution->academicClasses()->find($classId);
+            $resolvedStudentGroup = ($resolvedClass && $resolvedClass->supportsGroups())
+                ? (in_array($application->group, ['science', 'humanities', 'business'], true) ? $application->group : 'science')
+                : null;
 
             $student = Student::create([
                 'institution_id' => $institution->id,
                 'academic_class_id' => $classId,
                 'section_id' => $section->id,
-                'group' => $application->group,
+                'group' => $resolvedStudentGroup,
                 'admission_number' => $admissionNo,
+                'id_card_number' => $idCardNo,
+                'id_card_generated_at' => now(),
                 'roll_number' => $rollNumber,
                 'name' => $application->applicant_name,
+                'photo' => $uploadedPhotoPath,
                 'gender' => $application->gender,
                 'dob' => $application->dob,
                 'blood_group' => $application->blood_group,
@@ -982,7 +1005,18 @@ class AdmissionController extends Controller
 
         return redirect()
             ->route('institution.admissions', ['tab' => 'fees'])
-            ->with('success', "অভিনন্দন! '{$student->name}' চূড়ান্তভাবে শিক্ষার্থী হিসেবে ভর্তি হয়েছেন (রোল: {$student->roll_number})।");
+            ->with('success', "অভিনন্দন! '{$student->name}' চূড়ান্তভাবে শিক্ষার্থী হিসেবে ভর্তি হয়েছেন (রোল: {$student->roll_number}) এবং তার স্টুডেন্ট আইডি কার্ড অটোমেটিক তৈরি হয়েছে!")
+            ->with('generated_id_card', [
+                'type' => 'student',
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'card_number' => $student->id_card_number,
+                'photo_url' => $student->photo_url,
+                'id_cards_url' => route('institution.id-cards', ['tab' => 'student', 'search' => $student->admission_number]),
+                'print_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id]]),
+                'download_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id], 'download' => 1]),
+            ]);
     }
 
     /**
@@ -1243,6 +1277,7 @@ class AdmissionController extends Controller
             'admission_session_id' => 'nullable|integer|exists:admission_sessions,id',
             'academic_class_id' => 'required|integer|exists:academic_classes,id',
             'applicant_name' => 'required|string|max:255',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:4096',
             'gender' => 'required|in:male,female,other',
             'dob' => 'nullable|date',
             'blood_group' => 'nullable|string|max:10',
@@ -1303,7 +1338,9 @@ class AdmissionController extends Controller
             'previous_institution' => $validated['previous_institution'] ?? null,
             'previous_class' => $validated['previous_class'] ?? null,
             'previous_gpa' => $validated['previous_gpa'] ?? null,
-            'group' => $validated['group'] ?? $academicClass->group ?? 'general',
+            'group' => $academicClass->supportsGroups()
+                ? (in_array($validated['group'] ?? null, ['science', 'humanities', 'business'], true) ? $validated['group'] : 'science')
+                : null,
             'quota' => $validated['quota'] ?? 'general',
             'status' => AdmissionApplication::STATUS_SUBMITTED,
             'exam_roll' => $this->generateExamRoll($institution, $session),

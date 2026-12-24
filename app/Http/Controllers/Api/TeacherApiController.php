@@ -12,8 +12,11 @@ use App\Models\Exam;
 use App\Models\ExamResult;
 use App\Models\GateAttendance;
 use App\Models\Homework;
+use App\Models\HomeworkSubmission;
+use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\Student;
+use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
 use App\Models\Subject;
 use App\Models\Teacher;
@@ -23,6 +26,7 @@ use App\Models\TeacherPayroll;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Services\QrTokenService;
+use App\Services\StudentFeeLedgerService;
 use App\Services\TeacherAcademicInsightsService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -79,11 +83,23 @@ class TeacherApiController extends Controller
      */
     protected function formatTeacher(User $user, ?Teacher $teacher): array
     {
+        $photoUrl = $teacher?->photo_url;
+        if (! $photoUrl && $user->avatar) {
+            $photoUrl = str_starts_with($user->avatar, 'http://') || str_starts_with($user->avatar, 'https://')
+                ? $user->avatar
+                : asset('storage/'.ltrim($user->avatar, '/'));
+        }
+
         return [
             'id' => $teacher?->id,
             'user_id' => $user->id,
             'name' => $teacher?->name ?? $user->name,
             'employee_id' => $teacher?->employee_id ?? 'EMP-'.$user->id,
+            'id_card_number' => $teacher?->id_card_number ?? $teacher?->employee_id ?? 'EMP-'.$user->id,
+            'photo' => $photoUrl,
+            'avatar' => $photoUrl,
+            'can_edit_photo' => false,
+            'photo_managed_by' => 'institution_admin',
             'designation' => $teacher?->designation ?? 'সহকারী শিক্ষক',
             'department' => $teacher?->department ?? 'সাধারণ বিভাগ',
             'phone' => $teacher?->phone ?? $user->phone,
@@ -114,6 +130,7 @@ class TeacherApiController extends Controller
             'type' => $institution->type,
             'address' => $institution->address,
             'phone' => $institution->phone,
+            'has_hostel' => (bool) ($institution->has_hostel ?? false),
         ];
     }
 
@@ -1168,8 +1185,8 @@ class TeacherApiController extends Controller
             ]);
         }
 
-        $now = Carbon::now();
-        $timeFormatted = $now->format('h:i A');
+        $now = $scanMoment;
+        $timeFormatted = $now->format('h:i:s A');
         $requestedStatus = $validated['status'] ?? 'auto';
 
         if ($requestedStatus === 'auto') {
@@ -1305,6 +1322,7 @@ class TeacherApiController extends Controller
         $validated = $request->validate([
             'qr_data' => ['required', 'string', 'max:500'],
             'date' => ['nullable', 'date'],
+            'scanned_at' => ['nullable', 'date'],
             'class_id' => ['nullable', 'integer', 'exists:academic_classes,id'],
             'section_id' => ['nullable', 'integer', 'exists:sections,id'],
             'period_number' => ['nullable', 'integer', 'min:1', 'max:12'],
@@ -1313,9 +1331,12 @@ class TeacherApiController extends Controller
         ]);
 
         $qrData = trim($validated['qr_data']);
+        $scanMoment = ! empty($validated['scanned_at'])
+            ? Carbon::parse($validated['scanned_at'])->timezone(config('app.timezone'))
+            : Carbon::now();
         $date = ! empty($validated['date'])
             ? Carbon::parse($validated['date'])->toDateString()
-            : Carbon::today()->toDateString();
+            : $scanMoment->toDateString();
 
         $student = null;
         $verificationMethod = 'id_card';
@@ -1346,17 +1367,43 @@ class TeacherApiController extends Controller
                 ->first();
             $verificationMethod = 'signed_qr';
         } else {
-            // Backward compatibility with official printed ID cards (admission_number or roll_number)
-            $student = Student::where('institution_id', $institutionId)
-                ->where('admission_number', $qrData)
-                ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
-                ->first();
+            // Support Student App QR, School ID Card QR (ESHIKKHA:STUDENT:id:admission),
+            // Exam Admit Card QR (ESHIKKHA:ADMIT:id:admission), admission_number, or roll_number
+            $lookupCode = $qrData;
+            if (preg_match('/^ESHIKKHA:(STUDENT|ADMIT):(\d+):(.+)$/i', $qrData, $matches)) {
+                $qrType = strtoupper($matches[1]);
+                $parsedId = (int) $matches[2];
+                $parsedAdmission = trim($matches[3]);
+                $verificationMethod = $qrType === 'ADMIT' ? 'admit_card' : 'id_card';
 
-            if (! $student && is_numeric($qrData)) {
+                // Strict 1-to-1 match by unique student primary key within this institution
+                $student = Student::where('institution_id', $institutionId)
+                    ->where('id', $parsedId)
+                    ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
+                    ->first();
+
+                // Only fall back to admission_number if not found by ID (e.g. offline-registered client ID)
+                if (! $student && $parsedAdmission !== '') {
+                    $student = Student::where('institution_id', $institutionId)
+                        ->where('admission_number', $parsedAdmission)
+                        ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
+                        ->first();
+                }
+                $lookupCode = $parsedAdmission;
+            }
+
+            if (! $student) {
+                $student = Student::where('institution_id', $institutionId)
+                    ->where('admission_number', $lookupCode)
+                    ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
+                    ->first();
+            }
+
+            if (! $student && is_numeric($lookupCode)) {
                 $student = Student::where('institution_id', $institutionId)
                     ->when($validated['class_id'] ?? null, fn ($q, $c) => $q->where('academic_class_id', $c))
                     ->when($validated['section_id'] ?? null, fn ($q, $s) => $q->where('section_id', $s))
-                    ->where('roll_number', (int) $qrData)
+                    ->where('roll_number', (int) $lookupCode)
                     ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
                     ->first();
             }
@@ -1404,8 +1451,8 @@ class TeacherApiController extends Controller
             ]);
         }
 
-        $now = Carbon::now();
-        $timeFormatted = $now->format('h:i A');
+        $now = $scanMoment;
+        $timeFormatted = $now->format('h:i:s A');
         $override = $validated['status_override'] ?? 'auto';
         if ($override === 'present' || $override === 'late') {
             $status = $override;
@@ -1456,7 +1503,9 @@ class TeacherApiController extends Controller
                 [
                     'status' => $status,
                     'entry_time' => $now->format('H:i:s'),
-                    'gate_number' => $verificationMethod === 'signed_qr' ? 'Signed QR' : 'ID Card QR',
+                    'gate_number' => $verificationMethod === 'signed_qr'
+                        ? 'Signed QR'
+                        : ($verificationMethod === 'admit_card' ? 'Admit Card QR' : 'ID Card QR'),
                     'remarks' => $remarks,
                 ]
             );
@@ -1604,6 +1653,9 @@ class TeacherApiController extends Controller
             ] : null,
             'subject_id' => $report->subject_id,
             'subject_name' => $report->subject_name,
+            'book_name' => $report->book_name,
+            'chapter_name' => $report->chapter_name,
+            'page_number' => $report->page_number,
             'period_number' => $report->period_number ?? 1,
             'date' => $dateStr,
             'class_conducted' => (bool) $report->class_conducted,
@@ -1660,12 +1712,17 @@ class TeacherApiController extends Controller
                 'name' => $hw->section->name,
             ] : null,
             'subject' => $hw->subject,
+            'book_name' => $hw->book_name,
+            'chapter_name' => $hw->chapter_name,
+            'page_number' => $hw->page_number,
             'title' => $hw->title,
             'description' => $hw->description,
             'assigned_date' => $assignedStr,
             'due_date' => $dueStr,
             'total_marks' => $hw->total_marks ?? 100,
             'status' => $hw->status ?? 'pending',
+            'submissions_count' => (int) ($hw->submissions_count ?? 0),
+            'graded_count' => (int) ($hw->graded_count ?? 0),
             'timeline_status' => $timelineStatus,
             'can_edit' => $currentTeacher !== null && $hw->teacher_id === $currentTeacher->id,
         ];
@@ -1915,6 +1972,9 @@ class TeacherApiController extends Controller
             'section_id' => ['nullable', 'integer', 'exists:sections,id'],
             'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
             'subject_name' => ['required', 'string', 'max:255'],
+            'book_name' => ['nullable', 'string', 'max:255'],
+            'chapter_name' => ['nullable', 'string', 'max:255'],
+            'page_number' => ['nullable', 'string', 'max:100'],
             'period_number' => ['nullable', 'integer', 'min:1', 'max:12'],
             'date' => ['required', 'date'],
             'class_conducted' => ['required', 'boolean'],
@@ -1951,6 +2011,9 @@ class TeacherApiController extends Controller
             'section_id' => $validated['section_id'] ?? null,
             'subject_id' => $validated['subject_id'] ?? null,
             'subject_name' => $validated['subject_name'],
+            'book_name' => $validated['book_name'] ?? null,
+            'chapter_name' => $validated['chapter_name'] ?? null,
+            'page_number' => $validated['page_number'] ?? null,
             'period_number' => $validated['period_number'] ?? 1,
             'date' => $dateStr,
             'class_conducted' => $planType === 'cancelled' ? false : true,
@@ -2031,6 +2094,9 @@ class TeacherApiController extends Controller
 
         $validated = $request->validate([
             'subject_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'book_name' => ['nullable', 'string', 'max:255'],
+            'chapter_name' => ['nullable', 'string', 'max:255'],
+            'page_number' => ['nullable', 'string', 'max:100'],
             'period_number' => ['nullable', 'integer', 'min:1', 'max:12'],
             'date' => ['sometimes', 'required', 'date'],
             'class_conducted' => ['sometimes', 'required', 'boolean'],
@@ -2054,6 +2120,15 @@ class TeacherApiController extends Controller
 
         $classReport->update([
             'subject_name' => $validated['subject_name'] ?? $classReport->subject_name,
+            'book_name' => array_key_exists('book_name', $validated)
+                ? $validated['book_name']
+                : $classReport->book_name,
+            'chapter_name' => array_key_exists('chapter_name', $validated)
+                ? $validated['chapter_name']
+                : $classReport->chapter_name,
+            'page_number' => array_key_exists('page_number', $validated)
+                ? $validated['page_number']
+                : $classReport->page_number,
             'period_number' => $validated['period_number'] ?? $classReport->period_number,
             'date' => $dateStr,
             'class_conducted' => $planType === 'cancelled' ? false : $conducted,
@@ -2160,6 +2235,9 @@ class TeacherApiController extends Controller
             'academic_class_id' => ['required', 'integer', 'exists:academic_classes,id'],
             'section_id' => ['nullable', 'integer', 'exists:sections,id'],
             'subject' => ['required', 'string', 'max:255'],
+            'book_name' => ['nullable', 'string', 'max:255'],
+            'chapter_name' => ['nullable', 'string', 'max:255'],
+            'page_number' => ['nullable', 'string', 'max:100'],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string'],
             'assigned_date' => ['nullable', 'date'],
@@ -2189,6 +2267,9 @@ class TeacherApiController extends Controller
             'academic_class_id' => $validated['academic_class_id'],
             'section_id' => $validated['section_id'] ?? null,
             'subject' => $validated['subject'],
+            'book_name' => $validated['book_name'] ?? null,
+            'chapter_name' => $validated['chapter_name'] ?? null,
+            'page_number' => $validated['page_number'] ?? null,
             'title' => $validated['title'],
             'description' => $validated['description'],
             'assigned_date' => $assignedDate,
@@ -2243,6 +2324,9 @@ class TeacherApiController extends Controller
 
         $validated = $request->validate([
             'subject' => ['sometimes', 'required', 'string', 'max:255'],
+            'book_name' => ['nullable', 'string', 'max:255'],
+            'chapter_name' => ['nullable', 'string', 'max:255'],
+            'page_number' => ['nullable', 'string', 'max:100'],
             'title' => ['sometimes', 'required', 'string', 'max:255'],
             'description' => ['sometimes', 'required', 'string'],
             'assigned_date' => ['nullable', 'date'],
@@ -2252,6 +2336,15 @@ class TeacherApiController extends Controller
 
         $homework->update([
             'subject' => $validated['subject'] ?? $homework->subject,
+            'book_name' => array_key_exists('book_name', $validated)
+                ? $validated['book_name']
+                : $homework->book_name,
+            'chapter_name' => array_key_exists('chapter_name', $validated)
+                ? $validated['chapter_name']
+                : $homework->chapter_name,
+            'page_number' => array_key_exists('page_number', $validated)
+                ? $validated['page_number']
+                : $homework->page_number,
             'title' => $validated['title'] ?? $homework->title,
             'description' => $validated['description'] ?? $homework->description,
             'assigned_date' => array_key_exists('assigned_date', $validated) && $validated['assigned_date']
@@ -2293,6 +2386,10 @@ class TeacherApiController extends Controller
 
         $query = Homework::where('institution_id', $institutionId)
             ->with(['academicClass:id,name', 'section:id,name', 'teacher:id,name,designation'])
+            ->withCount([
+                'submissions',
+                'submissions as graded_count' => fn ($q) => $q->whereIn('status', ['checked', 'graded']),
+            ])
             ->when($classId, fn ($q) => $q->where('academic_class_id', $classId))
             ->when($sectionId, fn ($q) => $q->where('section_id', $sectionId))
             ->when($year, function ($q) use ($year, $month) {
@@ -2330,6 +2427,145 @@ class TeacherApiController extends Controller
         return response()->json([
             'success' => true,
             'homeworks' => $paginated,
+        ]);
+    }
+
+    /**
+     * Get student submissions for a specific Homework / Assignment.
+     */
+    public function getHomeworkSubmissions(Request $request, Homework $homework): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ($homework->institution_id !== $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই অ্যাসাইনমেন্টটি আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
+            ], 403);
+        }
+
+        $submissions = HomeworkSubmission::where('homework_id', $homework->id)
+            ->with(['student:id,name,roll_number,academic_class_id,section_id', 'student.section:id,name', 'gradedByTeacher:id,name'])
+            ->orderByDesc('submitted_at')
+            ->get()
+            ->map(function (HomeworkSubmission $sub) use ($homework): array {
+                return [
+                    'id' => $sub->id,
+                    'homework_id' => $sub->homework_id,
+                    'student_id' => $sub->student_id,
+                    'student_name' => $sub->student?->name ?? 'শিক্ষার্থী',
+                    'roll_number' => $sub->student?->roll_number,
+                    'section_name' => $sub->student?->section?->name,
+                    'answer_text' => $sub->answer_text,
+                    'attachment_url' => $sub->attachment_url,
+                    'attachment_name' => $sub->attachment_name,
+                    'attachment_type' => $sub->attachment_type,
+                    'status' => $sub->status,
+                    'marks_obtained' => $sub->marks_obtained,
+                    'total_marks' => $homework->total_marks ?? 100,
+                    'teacher_feedback' => $sub->teacher_feedback,
+                    'submitted_at' => $sub->submitted_at?->toIso8601String(),
+                    'graded_at' => $sub->graded_at?->toIso8601String(),
+                    'graded_by' => $sub->gradedByTeacher?->name,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'homework_id' => $homework->id,
+            'homework_title' => $homework->title,
+            'total_marks' => $homework->total_marks ?? 100,
+            'summary' => [
+                'submitted_count' => $submissions->count(),
+                'graded_count' => $submissions->whereIn('status', ['checked', 'graded'])->count(),
+                'pending_check_count' => $submissions->where('status', 'submitted')->count(),
+            ],
+            'submissions' => $submissions,
+        ]);
+    }
+
+    /**
+     * Check / Grade a student's homework submission and provide feedback + marks.
+     */
+    public function gradeHomeworkSubmission(Request $request, HomeworkSubmission $submission): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ($submission->institution_id !== $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই জমা দেওয়া কাজটি আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
+            ], 403);
+        }
+
+        $homework = $submission->homework;
+        $maxMarks = max(1, (int) ($homework?->total_marks ?? 100));
+
+        $validated = $request->validate([
+            'marks_obtained' => ['nullable', 'integer', 'min:0', "max:{$maxMarks}"],
+            'teacher_feedback' => ['nullable', 'string', 'max:2000'],
+            'status' => ['nullable', 'in:checked,graded'],
+        ]);
+
+        $status = $validated['status'] ?? (isset($validated['marks_obtained']) ? 'graded' : 'checked');
+
+        $submission->update([
+            'marks_obtained' => array_key_exists('marks_obtained', $validated)
+                ? $validated['marks_obtained']
+                : $submission->marks_obtained,
+            'teacher_feedback' => array_key_exists('teacher_feedback', $validated)
+                ? $validated['teacher_feedback']
+                : $submission->teacher_feedback,
+            'status' => $status,
+            'graded_at' => Carbon::now(),
+            'graded_by_teacher_id' => $ctx['teacher']?->id,
+        ]);
+
+        $submission->load(['student:id,institution_id,user_id,name,roll_number', 'gradedByTeacher:id,name']);
+
+        if ($submission->student) {
+            $marksInfo = $submission->marks_obtained !== null
+                ? "প্রাপ্ত নম্বর: {$submission->marks_obtained}/{$maxMarks}"
+                : 'অ্যাসাইনমেন্ট যাচাই সম্পন্ন হয়েছে';
+            $feedbackPreview = ! empty($submission->teacher_feedback)
+                ? " • মন্তব্য: {$submission->teacher_feedback}"
+                : '';
+
+            NotificationService::notifyStudent(
+                $submission->student,
+                'অ্যাসাইনমেন্ট মূল্যায়ন: '.($homework?->subject ?? 'হোমওয়ার্ক'),
+                "{$marksInfo}{$feedbackPreview}",
+                'homework_feedback',
+                [
+                    'homework_id' => $submission->homework_id,
+                    'submission_id' => $submission->id,
+                    'marks_obtained' => $submission->marks_obtained,
+                ]
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'শিক্ষার্থীর অ্যাসাইনমেন্ট মূল্যায়ন ও মন্তব্য সফলভাবে সংরক্ষিত হয়েছে!',
+            'submission' => [
+                'id' => $submission->id,
+                'homework_id' => $submission->homework_id,
+                'student_id' => $submission->student_id,
+                'student_name' => $submission->student?->name ?? 'শিক্ষার্থী',
+                'status' => $submission->status,
+                'marks_obtained' => $submission->marks_obtained,
+                'total_marks' => $maxMarks,
+                'teacher_feedback' => $submission->teacher_feedback,
+                'graded_at' => $submission->graded_at?->toIso8601String(),
+                'graded_by' => $submission->gradedByTeacher?->name,
+            ],
         ]);
     }
 
@@ -2501,5 +2737,256 @@ class TeacherApiController extends Controller
             'salary_structure' => $teacher->salaryStructure,
             'payrolls' => $payrolls,
         ]);
+    }
+
+    /**
+     * List students in teacher's institution with automatic fee summary (billed, paid, due, advance).
+     */
+    public function getStudentFees(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = $ctx['institution_id'];
+        if (! $institutionId) {
+            return response()->json(['success' => false, 'message' => 'প্রতিষ্ঠানের তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        $classId = $request->filled('class_id') ? (int) $request->query('class_id') : null;
+        $search = trim((string) $request->query('search', ''));
+        $statusFilter = in_array($request->query('balance_status'), ['due', 'advance', 'settled'], true)
+            ? (string) $request->query('balance_status')
+            : '';
+
+        $classes = AcademicClass::where('institution_id', $institutionId)
+            ->orderBy('numeric_level')
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $students = Student::where('institution_id', $institutionId)
+            ->with(['academicClass:id,name', 'section:id,name'])
+            ->when($classId, fn ($q) => $q->where('academic_class_id', $classId))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('name', 'like', "%{$search}%")
+                        ->orWhere('roll_number', 'like', "%{$search}%")
+                        ->orWhere('admission_number', 'like', "%{$search}%");
+                });
+            })
+            ->orderBy('academic_class_id')
+            ->orderBy('roll_number')
+            ->take(200)
+            ->get();
+
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $summaryMap = $ledgerService->summarizeForStudents($students);
+
+        $rows = $students->map(function (Student $st) use ($summaryMap): array {
+            $sum = $summaryMap[$st->id] ?? [
+                'total_billed' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'advance_balance' => 0.0,
+                'net_balance' => 0.0,
+                'balance_status' => 'settled',
+                'payments_count' => 0,
+                'fees_count' => 0,
+            ];
+
+            return [
+                'student_id' => $st->id,
+                'name' => $st->name,
+                'roll_number' => $st->roll_number,
+                'admission_number' => $st->admission_number,
+                'class_id' => $st->academic_class_id,
+                'class_name' => $st->academicClass?->name ?? '',
+                'section_name' => $st->section?->name ?? '',
+                'photo' => $st->photo_url,
+                'total_billed' => $sum['total_billed'],
+                'total_paid' => $sum['total_paid'],
+                'total_due' => $sum['total_due'],
+                'advance_balance' => $sum['advance_balance'],
+                'net_balance' => $sum['net_balance'],
+                'balance_status' => $sum['balance_status'],
+                'payments_count' => $sum['payments_count'],
+                'fees_count' => $sum['fees_count'],
+            ];
+        })->when($statusFilter !== '', fn ($c) => $c->where('balance_status', $statusFilter))
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'categories' => StudentFeeLedgerService::categories(),
+            'classes' => $classes,
+            'totals' => [
+                'students_count' => $rows->count(),
+                'total_billed' => round((float) $rows->sum('total_billed'), 2),
+                'total_paid' => round((float) $rows->sum('total_paid'), 2),
+                'total_due' => round((float) $rows->sum('total_due'), 2),
+                'total_advance' => round((float) $rows->sum('advance_balance'), 2),
+            ],
+            'students' => $rows,
+        ]);
+    }
+
+    /**
+     * Get complete fee ledger (summary, fees, payment history) for a single student.
+     */
+    public function getStudentFeeLedger(Request $request, int $studentId): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $student = Student::where('id', $studentId)
+            ->where('institution_id', $ctx['institution_id'])
+            ->with(['academicClass:id,name', 'section:id,name'])
+            ->first();
+
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থী পাওয়া যায়নি।'], 404);
+        }
+
+        $ledger = app(StudentFeeLedgerService::class)->buildStudentLedger($student);
+
+        return response()->json([
+            'success' => true,
+            'student' => [
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'admission_number' => $student->admission_number,
+                'class_name' => $student->academicClass?->name ?? '',
+                'section_name' => $student->section?->name ?? '',
+                'guardian_phone' => $student->guardian_phone,
+                'photo' => $student->photo_url,
+            ],
+            'categories' => StudentFeeLedgerService::categories(),
+            'summary' => $ledger['summary'],
+            'fees' => $ledger['fees'],
+            'payments' => $ledger['payments'],
+        ]);
+    }
+
+    /**
+     * Collect student fee payment directly from Teacher App (auto-syncs to Student App, Institution Panel & Super Admin).
+     */
+    public function collectStudentFee(Request $request, int $studentId): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institution = Institution::find($ctx['institution_id']);
+        if (! $institution) {
+            return response()->json(['success' => false, 'message' => 'প্রতিষ্ঠান পাওয়া যায়নি।'], 404);
+        }
+
+        $student = Student::where('id', $studentId)
+            ->where('institution_id', $institution->id)
+            ->first();
+
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থী পাওয়া যায়নি।'], 404);
+        }
+
+        $validated = $request->validate([
+            'fee_id' => 'nullable|integer|exists:fees,id',
+            'category' => 'nullable|string|max:80',
+            'title' => 'nullable|string|max:200',
+            'bill_amount' => 'nullable|numeric|min:0|max:5000000',
+            'received_amount' => 'required|numeric|min:1|max:5000000',
+            'payment_method' => 'nullable|in:Cash,Bank,bKash,Nagad,Rocket',
+            'transaction_id' => 'nullable|string|max:100',
+            'due_date' => 'nullable|date',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        if (empty($validated['fee_id']) && empty($validated['title'])) {
+            $validated['title'] = $validated['category'] ?? 'শিক্ষার্থী ফি জমা';
+        }
+
+        $teacherName = $ctx['teacher']?->name ?: $ctx['user']->name;
+        $ledgerService = app(StudentFeeLedgerService::class);
+
+        $payment = $ledgerService->collectPayment(
+            $institution,
+            $student,
+            $validated,
+            $ctx['user'],
+            StudentFeePayment::SOURCE_TEACHER_APP,
+            'teacher',
+            $teacherName,
+        );
+
+        $updatedLedger = $ledgerService->buildStudentLedger($student);
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$student->name}-এর ৳".number_format((float) $payment->amount, 0)." সফলভাবে জমা হয়েছে! রসিদ: {$payment->receipt_no}",
+            'payment' => [
+                'id' => $payment->id,
+                'receipt_no' => $payment->receipt_no,
+                'category' => $payment->category,
+                'title' => $payment->title,
+                'amount' => round((float) $payment->amount, 2),
+                'payment_method' => $payment->payment_method,
+                'collected_by_name' => $payment->collected_by_name,
+                'source' => $payment->source,
+                'source_label' => $payment->sourceLabel(),
+                'paid_at' => $payment->paid_at?->toIso8601String(),
+            ],
+            'summary' => $updatedLedger['summary'],
+            'fees' => $updatedLedger['fees'],
+            'payments' => $updatedLedger['payments'],
+        ], 201);
+    }
+
+    /**
+     * Create a new fee charge for a student from Teacher App (e.g., Exam Fee, Monthly Fee, Residential Fee).
+     */
+    public function createStudentFeeCharge(Request $request, int $studentId): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institution = Institution::find($ctx['institution_id']);
+        if (! $institution) {
+            return response()->json(['success' => false, 'message' => 'প্রতিষ্ঠান পাওয়া যায়নি।'], 404);
+        }
+
+        $student = Student::where('id', $studentId)
+            ->where('institution_id', $institution->id)
+            ->first();
+
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থী পাওয়া যায়নি।'], 404);
+        }
+
+        $validated = $request->validate([
+            'category' => 'required|string|max:80',
+            'title' => 'required|string|max:200',
+            'amount' => 'required|numeric|min:1|max:5000000',
+            'due_date' => 'nullable|date',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        $ledgerService = app(StudentFeeLedgerService::class);
+        $fee = $ledgerService->createFeeCharge($institution, $student, $validated);
+        $updatedLedger = $ledgerService->buildStudentLedger($student);
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$student->name}-এর জন্য {$fee->title} (৳".number_format((float) $fee->amount, 0).') যোগ করা হয়েছে!',
+            'summary' => $updatedLedger['summary'],
+            'fees' => $updatedLedger['fees'],
+            'payments' => $updatedLedger['payments'],
+        ], 201);
     }
 }

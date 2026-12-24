@@ -297,7 +297,6 @@
                             @if($t->address) ঠিকানা: <span class="hl">{{ $t->address }}</span>, @endif
                             অত্র প্রতিষ্ঠানের একজন {{ $t->certificate_type === 'studentship' ? 'নিয়মিত' : 'সুনামধন্য' }} {{ $isFemale ? 'ছাত্রী' : 'ছাত্র' }}।
                             @if($t->class_name) শ্রেণি: <span class="hl">{{ $t->class_name }}</span>@endif
-                            @if($t->section_name) (শাখা: <span class="hl">{{ $t->section_name }}</span>)@endif
                             @if($t->group_name), বিভাগ: <span class="hl">{{ $t->group_name }}</span>@endif
                             @if($t->roll_number), রোল নং: <span class="hl">{{ $t->roll_number }}</span>@endif
                             @if($t->registration_no), রেজিস্ট্রেশন নং: <span class="hl">{{ $t->registration_no }}</span>@endif

@@ -209,24 +209,28 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                   children: [
                     Center(
                       child: Container(
-                        width: 78,
-                        height: 78,
+                        width: 104,
+                        height: 104,
+                        padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF059669), Color(0xFF0D9488)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(22),
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.5),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF059669).withValues(alpha: 0.28),
+                              color: const Color(0xFF059669).withValues(alpha: 0.2),
                               blurRadius: 18,
                               offset: const Offset(0, 8),
                             ),
                           ],
                         ),
-                        child: const Icon(Icons.school_rounded, color: Colors.white, size: 40),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Image.asset(
+                            'assets/images/teacher_app_logo.png',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 18),

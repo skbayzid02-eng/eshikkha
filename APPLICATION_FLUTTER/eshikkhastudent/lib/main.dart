@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import 'localization/app_localizations.dart';
+import 'screens/student_dashboard_screen.dart';
 import 'screens/student_login_screen.dart';
+import 'services/api_service.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  ApiService.initSession();
+  AppLanguage.loadSavedLanguage();
   runApp(const EShikkhaStudentApp());
 }
 
@@ -11,6 +16,8 @@ class EShikkhaStudentApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasSavedSession = ApiService.hasSavedSession;
+
     return ValueListenableBuilder<String>(
       valueListenable: AppLanguage.current,
       builder: (context, lang, _) {
@@ -41,7 +48,9 @@ class EShikkhaStudentApp extends StatelessWidget {
               color: Colors.white,
             ),
           ),
-          home: const StudentLoginScreen(),
+          home: hasSavedSession
+              ? StudentDashboardScreen(studentId: ApiService.currentStudentId)
+              : const StudentLoginScreen(),
         );
       },
     );

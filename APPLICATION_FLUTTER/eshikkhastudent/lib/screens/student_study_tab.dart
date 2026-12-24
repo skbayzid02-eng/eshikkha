@@ -9,6 +9,7 @@ class StudentStudyTab extends StatefulWidget {
   final StudentProfile? profile;
   final List<StudySubjectItem> studySubjects;
   final List<HomeworkItem> homeworks;
+  final List<ClassReportItem> classReports;
   final List<PracticalLabItem> practicals;
   final List<RoutineItem> routines;
   final List<ExamScheduleItem> examSchedules;
@@ -20,6 +21,7 @@ class StudentStudyTab extends StatefulWidget {
     required this.profile,
     required this.studySubjects,
     required this.homeworks,
+    this.classReports = const [],
     required this.practicals,
     required this.routines,
     this.examSchedules = const [],
@@ -33,6 +35,9 @@ class StudentStudyTab extends StatefulWidget {
 
 class _StudentStudyTabState extends State<StudentStudyTab> {
   int _studyCategoryTab = 0;
+  String _homeworkTimelineFilter = 'all'; // 'all', 'today', 'upcoming', 'past'
+  String? _selectedHomeworkSubject;
+  String _reportTimelineFilter = 'all'; // 'all', 'today', 'upcoming', 'past'
 
   Color _getThemeColor(String theme) {
     switch (theme) {
@@ -62,6 +67,10 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
       bg = const Color(0xFFECFDF5);
       txt = const Color(0xFF059669);
       label = AppStrings.tr('submitted');
+    } else if (status == 'graded' || status == 'checked') {
+      bg = const Color(0xFFEEF2FF);
+      txt = const Color(0xFF4F46E5);
+      label = 'মূল্যায়িত';
     }
 
     return Container(
@@ -75,139 +84,327 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
   }
 
   void _showHomeworkDetail(HomeworkItem hw) {
+    final answerCtrl = TextEditingController(text: hw.answerText ?? '');
+    final attachmentNameCtrl = TextEditingController(text: hw.attachmentName ?? '');
+    final attachmentUrlCtrl = TextEditingController(text: hw.attachmentUrl ?? '');
+    String attachmentType = hw.attachmentType ?? 'text';
+    bool submitting = false;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        return SafeArea(
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-            padding: const EdgeInsets.all(24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 48,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final isDone = hw.status == 'submitted' || hw.status == 'checked' || hw.status == 'graded';
+            final hasFeedback = hw.marksObtained != null ||
+                (hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty);
+
+            return SafeArea(
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                padding: EdgeInsets.only(
+                  top: 24,
+                  left: 24,
+                  right: 24,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _getThemeColor(hw.colorTheme).withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          hw.subject,
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: _getThemeColor(hw.colorTheme),
+                      Center(
+                        child: Container(
+                          width: 48,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
                           ),
                         ),
                       ),
-                      _buildStatusPill(hw.status),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    hw.title,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hw.description,
-                    style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Icon(Icons.calendar_today_outlined, size: 16, color: Colors.grey.shade600),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
-                        style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
-                      ),
-                      const Spacer(),
-                      Icon(Icons.stars_rounded, size: 18, color: Colors.amber.shade700),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${hw.totalMarks} Marks',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade800),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  if (hw.status != 'submitted')
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          if (widget.onHomeworkSubmit != null) {
-                            widget.onHomeworkSubmit!(hw);
-                          } else {
-                            ApiService.submitHomework(hw.id);
-                            setState(() {
-                              hw.status = 'submitted';
-                            });
-                            Navigator.pop(ctx);
-                          }
-                        },
-                        icon: const Icon(Icons.check_circle_outline, color: Colors.white),
-                        label: Text(
-                          AppStrings.tr('submit_homework'),
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        ),
-                      ),
-                    )
-                  else
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFF10B981)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Icon(Icons.check_circle, color: Color(0xFF10B981), size: 20),
-                          const SizedBox(width: 8),
-                          Text(
-                            AppStrings.tr('submitted'),
-                            style: const TextStyle(
-                              color: Color(0xFF065F46),
-                              fontWeight: FontWeight.bold,
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _getThemeColor(hw.colorTheme).withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(20),
                             ),
+                            child: Text(
+                              hw.subject,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: _getThemeColor(hw.colorTheme),
+                              ),
+                            ),
+                          ),
+                          _buildStatusPill(hw.status),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        hw.title,
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'শিক্ষক: ${hw.teacherName}${(hw.className ?? widget.profile?.className) != null ? ' • ${hw.className ?? widget.profile!.className}' : ''}${(hw.sectionName ?? widget.profile?.sectionName) != null ? ' (${hw.sectionName ?? widget.profile!.sectionName})' : ''}',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w500),
+                      ),
+                      if ((hw.bookName != null && hw.bookName!.isNotEmpty) ||
+                          (hw.chapterName != null && hw.chapterName!.isNotEmpty) ||
+                          (hw.pageNumber != null && hw.pageNumber!.isNotEmpty)) ...[
+                        const SizedBox(height: 10),
+                        _buildChapterPageChips(
+                          bookName: hw.bookName,
+                          chapterName: hw.chapterName,
+                          pageNumber: hw.pageNumber,
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        hw.description,
+                        style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Icon(Icons.calendar_today_outlined, size: 16, color: Colors.grey.shade600),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(Icons.stars_rounded, size: 18, color: Colors.amber.shade700),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${hw.totalMarks} Marks',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber.shade800),
                           ),
                         ],
                       ),
-                    ),
-                  const SizedBox(height: 16),
-                ],
+                      if (hasFeedback) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF2FF),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFC7D2FE)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.verified_rounded, color: Color(0xFF4F46E5), size: 18),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'শিক্ষকের মূল্যায়ন ও মন্তব্য',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: Color(0xFF3730A3),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (hw.marksObtained != null)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF4F46E5),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${hw.marksObtained}/${hw.totalMarks}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              if (hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  hw.teacherFeedback!,
+                                  style: const TextStyle(fontSize: 13, color: Color(0xFF1E1B4B)),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      if (!isDone) ...[
+                        const Text(
+                          'অ্যাসাইনমেন্ট জমা দিন (লিখিত উত্তর / ছবি / PDF)',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                        ),
+                        const SizedBox(height: 10),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'text', label: Text('লিখিত', style: TextStyle(fontSize: 12))),
+                            ButtonSegment(value: 'image', label: Text('ছবি', style: TextStyle(fontSize: 12))),
+                            ButtonSegment(value: 'pdf', label: Text('PDF', style: TextStyle(fontSize: 12))),
+                          ],
+                          selected: {attachmentType},
+                          onSelectionChanged: (s) => setModalState(() => attachmentType = s.first),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: answerCtrl,
+                          maxLines: 3,
+                          decoration: InputDecoration(
+                            labelText: 'আপনার লিখিত উত্তর / নোট',
+                            hintText: 'এখানে উত্তর বা কাজের বিবরণ লিখুন...',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        if (attachmentType != 'text') ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: attachmentNameCtrl,
+                            decoration: InputDecoration(
+                              labelText: attachmentType == 'pdf' ? 'PDF ফাইলের নাম' : 'ছবির নাম',
+                              hintText: attachmentType == 'pdf' ? 'assignment_ch4.pdf' : 'homework_page1.jpg',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: attachmentUrlCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'ফাইল / ড্রাইভ লিংক (ঐচ্ছিক)',
+                              hintText: 'https://...',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: ElevatedButton.icon(
+                            onPressed: submitting
+                                ? null
+                                : () async {
+                                    if (widget.onHomeworkSubmit != null) {
+                                      widget.onHomeworkSubmit!(hw);
+                                      return;
+                                    }
+                                    setModalState(() => submitting = true);
+                                    final ok = await ApiService.submitHomework(
+                                      hw.id,
+                                      answerText: answerCtrl.text.trim(),
+                                      attachmentType: attachmentType,
+                                      attachmentName: attachmentNameCtrl.text.trim(),
+                                      attachmentUrl: attachmentUrlCtrl.text.trim(),
+                                    );
+                                    if (!ctx.mounted) return;
+                                    setModalState(() => submitting = false);
+                                    if (ok) {
+                                      setState(() {
+                                        hw.status = 'submitted';
+                                        hw.answerText = answerCtrl.text.trim();
+                                        hw.attachmentType = attachmentType;
+                                        hw.attachmentName = attachmentNameCtrl.text.trim();
+                                        hw.attachmentUrl = attachmentUrlCtrl.text.trim();
+                                      });
+                                      Navigator.pop(ctx);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('অ্যাসাইনমেন্ট সফলভাবে জমা দেওয়া হয়েছে!'),
+                                          backgroundColor: Color(0xFF059669),
+                                        ),
+                                      );
+                                    }
+                                  },
+                            icon: submitting
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.check_circle_outline, color: Colors.white),
+                            label: Text(
+                              AppStrings.tr('submit_homework'),
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF2563EB),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFF10B981)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.check_circle, color: Color(0xFF10B981), size: 20),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    hw.status == 'graded' || hw.status == 'checked'
+                                        ? 'জমা দেওয়া হয়েছে ও শিক্ষক যাচাই করেছেন'
+                                        : AppStrings.tr('submitted'),
+                                    style: const TextStyle(
+                                      color: Color(0xFF065F46),
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (hw.answerText != null && hw.answerText!.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'আপনার উত্তর: ${hw.answerText!}',
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF065F46)),
+                                ),
+                              ],
+                              if (hw.attachmentName != null && hw.attachmentName!.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'সংযুক্তি (${hw.attachmentType ?? 'file'}): ${hw.attachmentName!}',
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF047857), fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -332,6 +529,7 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
     final subTabs = [
       {'title': AppStrings.tr('all_subjects'), 'icon': Icons.menu_book_rounded},
       {'title': AppStrings.tr('homework_tasks'), 'icon': Icons.assignment_rounded},
+      {'title': AppLanguage.isBangla ? 'ক্লাস রিপোর্ট' : 'Class Report', 'icon': Icons.fact_check_rounded},
       {'title': AppStrings.tr('practicals_labs'), 'icon': Icons.science_rounded},
       {'title': AppStrings.tr('class_timetable'), 'icon': Icons.schedule_rounded},
       {'title': AppStrings.tr('my_textbooks'), 'icon': Icons.auto_stories_rounded},
@@ -432,8 +630,10 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
           ] else if (_studyCategoryTab == 1) ...[
             _buildStudyHomeworkList(),
           ] else if (_studyCategoryTab == 2) ...[
-            _buildStudyPracticalsGrid(),
+            _buildDailyClassReportsList(),
           ] else if (_studyCategoryTab == 3) ...[
+            _buildStudyPracticalsGrid(),
+          ] else if (_studyCategoryTab == 4) ...[
             _buildStudyRoutineTimeline(),
           ] else ...[
             StudentTextbooksSection(
@@ -578,7 +778,91 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
     );
   }
 
+  Widget _buildChapterPageChips({
+    String? bookName,
+    String? chapterName,
+    String? pageNumber,
+  }) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (bookName != null && bookName.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.menu_book_outlined, size: 13, color: Color(0xFF475569)),
+                const SizedBox(width: 4),
+                Text(
+                  'বই: $bookName',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                ),
+              ],
+            ),
+          ),
+        if (chapterName != null && chapterName.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.bookmark_outline_rounded, size: 13, color: Color(0xFF4F46E5)),
+                const SizedBox(width: 4),
+                Text(
+                  'অধ্যায়: $chapterName',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF4338CA)),
+                ),
+              ],
+            ),
+          ),
+        if (pageNumber != null && pageNumber.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.auto_stories_outlined, size: 13, color: Color(0xFFB45309)),
+                const SizedBox(width: 4),
+                Text(
+                  'পৃষ্ঠা: $pageNumber',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildStudyHomeworkList() {
+    final subjects = widget.homeworks.map((h) => h.subject).toSet().toList();
+    final filtered = widget.homeworks.where((hw) {
+      final matchesTimeline = _homeworkTimelineFilter == 'all' || hw.timelineStatus == _homeworkTimelineFilter;
+      final matchesSubject = _selectedHomeworkSubject == null || hw.subject == _selectedHomeworkSubject;
+      return matchesTimeline && matchesSubject;
+    }).toList();
+
+    final timelineOptions = [
+      ('all', 'সকল পড়া'),
+      ('today', 'আজকের পড়া'),
+      ('upcoming', 'আসন্ন পড়া'),
+      ('past', 'পূর্ববর্তী'),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -587,39 +871,324 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
           children: [
             Expanded(
               child: Text(
-                '${widget.homeworks.length} ${AppStrings.tr('homework_tasks')}',
+                '${filtered.length} ${AppStrings.tr('homework_tasks')}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              '${widget.homeworks.length} ${AppStrings.tr('due')}',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFEF4444)),
-            ),
+            if (widget.profile != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${widget.profile!.className}${widget.profile!.sectionName.isNotEmpty ? ' • ${widget.profile!.sectionName}' : ''}',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                ),
+              ),
           ],
         ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: timelineOptions.map((opt) {
+              final selected = _homeworkTimelineFilter == opt.$1;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(opt.$2, style: TextStyle(fontSize: 12, color: selected ? Colors.white : const Color(0xFF475569))),
+                  selected: selected,
+                  selectedColor: const Color(0xFF5B4DF6),
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  onSelected: (_) => setState(() => _homeworkTimelineFilter = opt.$1),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        if (subjects.length > 1) ...[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: const Text('সকল বিষয়', style: TextStyle(fontSize: 11)),
+                    selected: _selectedHomeworkSubject == null,
+                    onSelected: (_) => setState(() => _selectedHomeworkSubject = null),
+                  ),
+                ),
+                ...subjects.map((subj) {
+                  final selected = _selectedHomeworkSubject == subj;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: FilterChip(
+                      label: Text(subj, style: const TextStyle(fontSize: 11)),
+                      selected: selected,
+                      onSelected: (_) => setState(() => _selectedHomeworkSubject = selected ? null : subj),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: widget.homeworks.length,
-          itemBuilder: (ctx, i) {
-            final hw = widget.homeworks[i];
-            final isOverdue = hw.status.toLowerCase() == 'overdue';
-            final isSubmitted = hw.status.toLowerCase() == 'submitted';
-            final isGraded = hw.status.toLowerCase() == 'graded';
-
-            Color statusColor = const Color(0xFFF59E0B);
-            if (isOverdue) statusColor = const Color(0xFFEF4444);
-            if (isSubmitted) statusColor = const Color(0xFF10B981);
-            if (isGraded) statusColor = const Color(0xFF6366F1);
-
-            return InkWell(
-              onTap: () => _showHomeworkDetail(hw),
+        if (filtered.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
               borderRadius: BorderRadius.circular(18),
-              child: Container(
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: const Column(
+              children: [
+                Icon(Icons.assignment_turned_in_outlined, size: 36, color: Color(0xFF94A3B8)),
+                SizedBox(height: 8),
+                Text(
+                  'নির্বাচিত ফিল্টারে কোনো হোমওয়ার্ক পাওয়া যায়নি।',
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: filtered.length,
+            itemBuilder: (ctx, i) {
+              final hw = filtered[i];
+              final isOverdue = hw.status.toLowerCase() == 'overdue';
+              final isSubmitted = hw.status.toLowerCase() == 'submitted';
+              final isGraded = hw.status.toLowerCase() == 'graded';
+
+              Color statusColor = const Color(0xFFF59E0B);
+              if (isOverdue) statusColor = const Color(0xFFEF4444);
+              if (isSubmitted) statusColor = const Color(0xFF10B981);
+              if (isGraded) statusColor = const Color(0xFF6366F1);
+
+              return InkWell(
+                onTap: () => _showHomeworkDetail(hw),
+                borderRadius: BorderRadius.circular(18),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              hw.status.toUpperCase(),
+                              style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 10),
+                            ),
+                          ),
+                          Text(
+                            '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
+                            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        hw.subject,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        hw.title,
+                        style: TextStyle(color: Colors.grey.shade800, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'শিক্ষক: ${hw.teacherName}${hw.sectionName != null && hw.sectionName!.isNotEmpty ? ' • শাখা: ${hw.sectionName}' : ''}${hw.assignedDate.isNotEmpty ? ' • তারিখ: ${hw.assignedDate}' : ''}',
+                        style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                      ),
+                      if ((hw.bookName != null && hw.bookName!.isNotEmpty) ||
+                          (hw.chapterName != null && hw.chapterName!.isNotEmpty) ||
+                          (hw.pageNumber != null && hw.pageNumber!.isNotEmpty)) ...[
+                        const SizedBox(height: 8),
+                        _buildChapterPageChips(
+                          bookName: hw.bookName,
+                          chapterName: hw.chapterName,
+                          pageNumber: hw.pageNumber,
+                        ),
+                      ],
+                      if (hw.description.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            hw.description,
+                            style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                      if (hw.marksObtained != null ||
+                          (hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty)) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF2FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.verified_outlined, size: 15, color: Color(0xFF4F46E5)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${hw.marksObtained != null ? 'নম্বর: ${hw.marksObtained}/${hw.totalMarks}' : 'মূল্যায়িত'}${hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty ? ' • ${hw.teacherFeedback!}' : ''}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF3730A3),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDailyClassReportsList() {
+    final filtered = widget.classReports.where((r) {
+      if (_reportTimelineFilter == 'all') return true;
+      return r.timelineStatus == _reportTimelineFilter;
+    }).toList();
+
+    final timelineOptions = [
+      ('all', 'সকল রিপোর্ট'),
+      ('today', 'আজকের ক্লাস'),
+      ('upcoming', 'আসন্ন পরিকল্পনা'),
+      ('past', 'পূর্ববর্তী'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'দৈনিক ক্লাস রিপোর্ট (${filtered.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+            ),
+            if (widget.profile != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${widget.profile!.className}${widget.profile!.sectionName.isNotEmpty ? ' • ${widget.profile!.sectionName}' : ''}',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: timelineOptions.map((opt) {
+              final selected = _reportTimelineFilter == opt.$1;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(opt.$2, style: TextStyle(fontSize: 12, color: selected ? Colors.white : const Color(0xFF475569))),
+                  selected: selected,
+                  selectedColor: const Color(0xFF059669),
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  onSelected: (_) => setState(() => _reportTimelineFilter = opt.$1),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (filtered.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: const Column(
+              children: [
+                Icon(Icons.fact_check_outlined, size: 36, color: Color(0xFF94A3B8)),
+                SizedBox(height: 8),
+                Text(
+                  'নির্বাচিত সময়ে কোনো ক্লাস রিপোর্ট পাওয়া যায়নি।',
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: filtered.length,
+            itemBuilder: (ctx, i) {
+              final r = filtered[i];
+              final isCancelled = r.planType == 'cancelled' || !r.classConducted;
+              final isPlanned = r.planType == 'planned';
+
+              final badgeColor = isCancelled
+                  ? const Color(0xFFDC2626)
+                  : (isPlanned ? const Color(0xFF2563EB) : const Color(0xFF059669));
+              final badgeLabel = isCancelled
+                  ? 'বাতিল'
+                  : (isPlanned ? 'পরিকল্পনা' : 'সম্পন্ন');
+
+              return Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -631,37 +1200,47 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: statusColor.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(10),
+                            color: badgeColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            hw.status.toUpperCase(),
-                            style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 10),
+                            '$badgeLabel • পিরিয়ড ${r.periodNumber}',
+                            style: TextStyle(color: badgeColor, fontWeight: FontWeight.bold, fontSize: 11),
                           ),
                         ),
+                        const Spacer(),
                         Text(
-                          '${AppStrings.tr('submission_date')}: ${hw.dueDate}',
-                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                          r.date,
+                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.w500),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      hw.subject,
+                      r.subjectName,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
-                      hw.title,
-                      style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                      'শিক্ষক: ${r.teacherName}${r.sectionName != null && r.sectionName!.isNotEmpty ? ' • ${r.sectionName}' : ''}',
+                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                     ),
-                    if (hw.description.isNotEmpty) ...[
+                    if ((r.bookName != null && r.bookName!.isNotEmpty) ||
+                        (r.chapterName != null && r.chapterName!.isNotEmpty) ||
+                        (r.pageNumber != null && r.pageNumber!.isNotEmpty)) ...[
                       const SizedBox(height: 8),
+                      _buildChapterPageChips(
+                        bookName: r.bookName,
+                        chapterName: r.chapterName,
+                        pageNumber: r.pageNumber,
+                      ),
+                    ],
+                    if (!isCancelled && r.topicsCovered != null && r.topicsCovered!.isNotEmpty) ...[
+                      const SizedBox(height: 10),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(10),
@@ -669,18 +1248,74 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                           color: const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: Text(
-                          'Note: ${hw.description}',
-                          style: TextStyle(color: Colors.grey.shade700, fontSize: 12, fontStyle: FontStyle.italic),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isPlanned ? 'আসন্ন ক্লাসে যা পড়ানো হবে:' : 'আজ ক্লাসে যা পড়ানো হয়েছে:',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              r.topicsCovered!,
+                              style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B), height: 1.4),
+                            ),
+                          ],
                         ),
+                      ),
+                    ],
+                    if (!isCancelled && r.homeworkAssigned != null && r.homeworkAssigned!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.assignment_outlined, size: 16, color: Color(0xFF059669)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'হোমওয়ার্ক: ${r.homeworkAssigned!}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF065F46)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (r.nextClassPlan != null && r.nextClassPlan!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.next_plan_outlined, size: 16, color: Color(0xFF2563EB)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'পরবর্তী ক্লাসের প্রস্তুতি${r.nextClassDate != null && r.nextClassDate!.isNotEmpty ? ' (${r.nextClassDate})' : ''}: ${r.nextClassPlan!}',
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (isCancelled && r.cancellationReason != null && r.cancellationReason!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'ক্লাস বাতিলের কারণ: ${r.cancellationReason!}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
                       ),
                     ],
                   ],
                 ),
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
       ],
     );
   }

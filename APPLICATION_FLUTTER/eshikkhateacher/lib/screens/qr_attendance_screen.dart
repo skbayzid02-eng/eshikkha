@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/academic_models.dart';
+import '../services/offline_sync_manager.dart';
 import '../services/teacher_api_service.dart';
 import '../widgets/qr_camera_view.dart';
 
@@ -96,9 +97,20 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
     });
   }
 
+  String _formatScanTimeWithSeconds(DateTime dt) {
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final hh = hour12.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final ss = dt.second.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$hh:$mm:$ss $ampm';
+  }
+
   Future<void> _processQrCode(String rawCode) async {
     final code = rawCode.trim();
     if (code.isEmpty || _scanningNow) return;
+    final scannedAt = DateTime.now();
+    final exactScanTime = _formatScanTimeWithSeconds(scannedAt);
 
     setState(() {
       _scanningNow = true;
@@ -108,19 +120,24 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
     final res = await TeacherApiService.scanQrAttendance(
       qrData: code,
       date: _dateString,
+      scannedAt: scannedAt,
+      scannedTime: exactScanTime,
       classId: _selectedClassId,
       sectionId: _selectedSectionId,
       statusOverride: _statusOverride,
     );
 
     if (!mounted) return;
+    final serverTime = res.data?['time']?.toString() ?? '';
     setState(() {
       _scanningNow = false;
       _lastSuccess = res.success;
       _lastDuplicate = res.data?['duplicate'] == true;
       _lastMessage = res.message;
-      _lastDate = res.data?['date']?.toString();
-      _lastTime = res.data?['time']?.toString();
+      _lastDate = res.data?['date']?.toString() ?? _dateString;
+      _lastTime = serverTime.contains(':') && serverTime.split(':').length >= 3
+          ? serverTime
+          : exactScanTime;
       _lastVerifiedBy = res.data?['verified_by']?.toString();
       _lastErrorCode = res.data?['error_code']?.toString();
       _lastAttendanceStatus = res.data?['attendance_status']?.toString();
@@ -252,7 +269,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                                 ),
                                 Text(
-                                  'স্টুডেন্ট অ্যাপের ইউনিক QR কোড অথবা আইডি কার্ড ক্যামেরার সামনে ধরুন',
+                                  'স্টুডেন্ট অ্যাপ QR, স্কুল আইডি কার্ড QR বা এডমিট কার্ড QR স্ক্যান করে রোল কল নিন',
                                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                                 ),
                               ],
@@ -336,7 +353,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
                               focusNode: _manualFocus,
                               onSubmitted: (_) => _submitManual(),
                               decoration: InputDecoration(
-                                labelText: 'ভর্তি নম্বর / QR কোড / রোল নম্বর',
+                                labelText: 'QR কোড / ভর্তি নম্বর / রোল নম্বর (ID বা Admit Card)',
                                 prefixIcon: const Icon(Icons.qr_code_2, color: Color(0xFF4F46E5)),
                                 filled: true,
                                 fillColor: Colors.white,
@@ -455,6 +472,66 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
               ),
               const SizedBox(height: 8),
+
+              // Pending Offline QR Scans (will auto-sync & notify Student App when Wi-Fi/internet returns)
+              ValueListenableBuilder<TeacherOfflineStatus>(
+                valueListenable: OfflineSyncManager.status,
+                builder: (context, _, _) {
+                  final pendingQrScans = OfflineSyncManager.getOutbox()
+                      .where((item) => item['entity_type'] == 'qr_attendance')
+                      .toList();
+                  if (pendingQrScans.isEmpty) return const SizedBox.shrink();
+                  return Column(
+                    children: pendingQrScans.map((item) {
+                      final payload = item['payload'] is Map<String, dynamic>
+                          ? item['payload'] as Map<String, dynamic>
+                          : const <String, dynamic>{};
+                      final qrText = (payload['qr_data'] ?? '').toString();
+                      final scanTime = (payload['scanned_time'] ?? '').toString();
+                      final scanDate = (payload['date'] ?? _dateString).toString();
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        color: const Color(0xFFFFFBEB),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: const BorderSide(color: Color(0xFFFDE68A)),
+                        ),
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFFEF3C7),
+                            child: Icon(Icons.cloud_upload_outlined, color: Color(0xFFD97706), size: 20),
+                          ),
+                          title: Text(
+                            qrText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            'তারিখ: $scanDate • সময়: $scanTime • নেট এলেই সিঙ্ক ও নোটিফিকেশন যাবে',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'অফলাইন',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
 
               if (_loadingLog)
                 const Padding(

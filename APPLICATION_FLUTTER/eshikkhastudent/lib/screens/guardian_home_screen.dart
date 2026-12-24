@@ -4,6 +4,7 @@ import '../models/child_model.dart';
 import '../services/api_service.dart';
 import 'add_child_screen.dart';
 import 'child_detail_screen.dart';
+import 'guardian_notification_screen.dart';
 import 'settings_screen.dart';
 import 'student_dashboard_screen.dart';
 
@@ -61,6 +62,13 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const SettingsScreen()),
+    );
+  }
+
+  void _openGuardianNotifications() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const GuardianNotificationScreen()),
     );
   }
 
@@ -134,6 +142,11 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
                 ),
               ),
               IconButton(
+                icon: const Icon(Icons.notifications_active_outlined, color: Color(0xFF2563EB)),
+                tooltip: AppLanguage.t('Guardian Notifications', 'অভিভাবক নোটিফিকেশন'),
+                onPressed: _openGuardianNotifications,
+              ),
+              IconButton(
                 icon: const Icon(Icons.settings_outlined),
                 tooltip: AppStrings.tr('settings'),
                 onPressed: _openSettings,
@@ -149,6 +162,50 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
                     children: [
                       // Guardian Profile Header Card
                       _buildGuardianHeaderCard(),
+                      const SizedBox(height: 14),
+
+                      // Guardian Notification Quick Alert Card (Feature 20)
+                      InkWell(
+                        onTap: _openGuardianNotifications,
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: Row(
+                            children: [
+                              const CircleAvatar(
+                                radius: 20,
+                                backgroundColor: Color(0xFF2563EB),
+                                child: Icon(Icons.notifications_active_rounded, color: Colors.white, size: 20),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      AppLanguage.t('Guardian Notifications & Updates', 'অভিভাবক নোটিফিকেশন ও আপডেট'),
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E3A8A)),
+                                    ),
+                                    Text(
+                                      AppLanguage.t(
+                                        'View attendance, study & exam updates for your children',
+                                        'সন্তানের হাজিরা, পড়া ও পরীক্ষার সকল আপডেট দেখুন',
+                                      ),
+                                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF3B82F6)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded, color: Color(0xFF2563EB)),
+                            ],
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 20),
 
                       // Section Title & Add Child Button

@@ -6,6 +6,8 @@ use App\Models\ActivityLog;
 use App\Models\Institution;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ActivityMonitoringCenterTest extends TestCase
@@ -136,6 +138,8 @@ class ActivityMonitoringCenterTest extends TestCase
 
     public function test_new_teacher_and_student_additions_appear_in_growth_analytics_and_activity_logs(): void
     {
+        Storage::fake('public');
+
         $institutionAdmin = User::where('role', 'institution_admin')->firstOrFail();
         $institution = Institution::findOrFail($institutionAdmin->institution_id);
         $class = $institution->academicClasses()->firstOrFail();
@@ -145,6 +149,7 @@ class ActivityMonitoringCenterTest extends TestCase
             ->withSession(['active_institution_id' => $institution->id])
             ->post(route('institution.teachers.store'), [
                 'name' => 'Md. Rakibul Islam Monitor',
+                'photo' => UploadedFile::fake()->createWithContent('teacher-monitor.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')),
                 'designation' => 'Senior Lecturer',
                 'department' => 'Physics',
                 'phone' => '01799887766',
@@ -157,6 +162,7 @@ class ActivityMonitoringCenterTest extends TestCase
             ->withSession(['active_institution_id' => $institution->id])
             ->post(route('institution.students.store'), [
                 'name' => 'Arafat Hossain Monitor',
+                'photo' => UploadedFile::fake()->createWithContent('student-monitor.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')),
                 'academic_class_id' => $class->id,
                 'roll_number' => 987,
                 'gender' => 'male',

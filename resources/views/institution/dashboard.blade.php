@@ -21,6 +21,16 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
+                <form method="POST" action="{{ route('institution.hostel.toggle') }}" class="inline-flex">
+                    @csrf
+                    <input type="hidden" name="has_hostel" value="{{ $institution->has_hostel ? '0' : '1' }}">
+                    <button type="submit"
+                            class="px-4 py-2.5 rounded-xl font-bold text-xs backdrop-blur border transition flex items-center gap-2 cursor-pointer {{ $institution->has_hostel ? 'bg-emerald-500/90 hover:bg-emerald-500 text-white border-emerald-300/40' : 'bg-white/10 hover:bg-white/20 text-white border-white/20' }}"
+                            title="আবাসিক ব্যবস্থাপনা চালু/বন্ধ করুন (প্যানেল, টিচার ও স্টুডেন্ট অ্যাপ)">
+                        <i class="fa-solid fa-bed"></i>
+                        <span>আবাসিক: {{ $institution->has_hostel ? 'চালু (আছে)' : 'বন্ধ (নেই)' }}</span>
+                    </button>
+                </form>
                 <a href="{{ route('institution.academic-years') }}" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs backdrop-blur border border-white/20 transition flex items-center gap-2">
                     <i class="fa-solid fa-calendar-days"></i>
                     <span>{{ __('institution.dashboard.manage_academic_years') }}</span>

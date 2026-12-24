@@ -32,7 +32,7 @@
                     <span>দৈনিক শিক্ষার্থী হাজিরা গ্রহণ ও ফিল্টারিং</span>
                 </h1>
                 <p class="text-xs sm:text-sm text-slate-500 mt-1 pl-13">
-                    শ্রেণি ও শাখা অনুযায়ী ডাটাবেজ থেকে শিক্ষার্থী ও তাদের হাজিরা স্বয়ংক্রিয়ভাবে ফিল্টার করুন এবং উপস্থিতি সংরক্ষণ করুন।
+                    শ্রেণি অনুযায়ী ডাটাবেজ থেকে শিক্ষার্থী ও তাদের হাজিরা স্বয়ংক্রিয়ভাবে ফিল্টার করুন এবং উপস্থিতি সংরক্ষণ করুন।
                 </p>
             </div>
 
@@ -65,7 +65,7 @@
         <div class="border-b border-slate-100 pb-3">
             <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
                 <i class="fa-solid fa-filter text-emerald-600"></i>
-                <span>ফিল্টার অপশন (শ্রেণি ও শাখা নির্বাচন করুন):</span>
+                <span>ফিল্টার অপশন (শ্রেণি ও তারিখ নির্বাচন করুন):</span>
             </h3>
         </div>
 
@@ -95,30 +95,6 @@
                     @empty
                     <option value="">কোনো শ্রেণি পাওয়া যায়নি</option>
                     @endforelse
-                </select>
-            </div>
-
-            <!-- Section Filter -->
-            <div>
-                <label class="block text-slate-600 font-bold mb-1.5 flex items-center gap-1.5">
-                    <i class="fa-solid fa-users-rectangle text-emerald-600"></i>
-                    <span>শাখা (Section):</span>
-                </label>
-                <select name="section_id" 
-                        class="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-slate-800 font-semibold focus:outline-none focus:border-emerald-500 focus:bg-white transition">
-                    <option value="">সকল শাখা (All Sections)</option>
-                    
-                    @foreach($classes as $c)
-                        @if($c->sections && $c->sections->isNotEmpty())
-                            @foreach($c->sections as $sec)
-                            <option value="{{ $sec->id }}" 
-                                    x-show="!selectedClass || selectedClass == {{ $c->id }}"
-                                    {{ ($selectedSectionId ?? null) == $sec->id ? 'selected' : '' }}>
-                                {{ $c->name }} - {{ $sec->name }}
-                            </option>
-                            @endforeach
-                        @endif
-                    @endforeach
                 </select>
             </div>
 
@@ -228,7 +204,7 @@
                         <tr>
                             <th class="px-6 py-3.5 font-bold">রোল</th>
                             <th class="px-6 py-3.5 font-bold">শিক্ষার্থীর নাম</th>
-                            <th class="px-6 py-3.5 font-bold">শ্রেণি ও শাখা</th>
+                            <th class="px-6 py-3.5 font-bold">শ্রেণি</th>
                             <th class="px-6 py-3.5 font-bold">ভর্তি আইডি</th>
                             <th class="px-6 py-3.5 font-bold">অভিভাবকের মোবাইল</th>
                             <th class="px-6 py-3.5 text-center font-bold">উপস্থিতি স্থিতি (Attendance Status)</th>
@@ -250,7 +226,6 @@
                             </td>
                             <td class="px-6 py-4 font-semibold text-slate-700">
                                 <div>{{ $st->academicClass?->name ?? 'শ্রেণি নির্ধারিত নয়' }}</div>
-                                <div class="text-[11px] text-slate-500 font-normal">{{ $st->section?->name ?? 'সাধারণ শাখা' }}</div>
                             </td>
                             <td class="px-6 py-4 font-mono text-slate-500">{{ $st->admission_number ?? '—' }}</td>
                             <td class="px-6 py-4 font-mono text-slate-600">{{ $st->guardian_phone ?? 'প্রযোজ্য নয়' }}</td>
@@ -277,7 +252,7 @@
                                 <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2 text-xl">
                                     <i class="fa-regular fa-folder-open"></i>
                                 </div>
-                                <div class="font-bold text-slate-700">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ এই শ্রেণি বা শাখায় কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
+                                <div class="font-bold text-slate-700">শিক্ষাবর্ষ {{ $activeYear?->name ?? '' }}-এ এই শ্রেণিতে কোনো শিক্ষার্থী তালিকাভুক্ত নেই।</div>
                                 <div class="text-xs text-slate-500 mt-1">পূর্ববর্তী বছরের ডেটা অক্ষুণ্ণ রয়েছে। এই শিক্ষাবর্ষে হাজিরা নেওয়ার জন্য শিক্ষার্থী ভর্তি বা প্রমোশন সম্পন্ন করুন।</div>
                                 <div class="pt-3 flex items-center justify-center gap-2">
                                     <a href="{{ route('institution.academic-years') }}" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition">

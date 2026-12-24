@@ -25,6 +25,18 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-950/90 border border-slate-700 text-xs">
+                <a href="tel:{{ \App\Models\Complaint::SUPPORT_PHONE }}" class="font-mono font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5">
+                    <i class="fa-solid fa-phone"></i>
+                    <span>{{ \App\Models\Complaint::SUPPORT_PHONE }}</span>
+                </a>
+                <span class="text-slate-600">|</span>
+                <a href="mailto:{{ \App\Models\Complaint::SUPPORT_EMAIL }}" class="font-semibold text-sky-300 hover:text-sky-200 flex items-center gap-1.5">
+                    <i class="fa-solid fa-envelope"></i>
+                    <span>{{ \App\Models\Complaint::SUPPORT_EMAIL }}</span>
+                </a>
+            </div>
+
             <button
                 type="button"
                 @click="showNewComplaint = !showNewComplaint"
@@ -395,6 +407,17 @@
                                     <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300">
                                         {{ $complaint->categoryLabel() }}
                                     </span>
+                                    @if($complaint->problem_area)
+                                    <span class="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-[10px] text-indigo-300">
+                                        {{ $complaint->problem_area }}
+                                    </span>
+                                    @endif
+                                    @php $attCount = count($complaint->normalizedAttachments()); @endphp
+                                    @if($attCount > 0)
+                                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] text-emerald-300 font-semibold">
+                                        <i class="fa-solid fa-paperclip mr-0.5"></i>{{ $attCount }} ফাইল/মিডিয়া
+                                    </span>
+                                    @endif
                                     <span class="text-[10px] text-slate-500">
                                         <i class="fa-solid fa-clock-rotate-left mr-0.5"></i>ইতিহাস: {{ $complaint->histories_count }}টি
                                     </span>
