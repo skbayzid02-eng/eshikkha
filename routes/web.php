@@ -224,6 +224,9 @@ Route::prefix('institution')->name('institution.')->middleware([SetInstitutionLo
     Route::post('/homework-diary/diary', [InstitutionController::class, 'storeDiary'])->name('homework-diary.diary.store');
     Route::delete('/homework-diary/diary/{classReport}', [InstitutionController::class, 'destroyDiary'])->name('homework-diary.diary.destroy');
 
+    // সিলেবাস অগ্রগতি (Syllabus Progress)
+    Route::get('/syllabus-progress', [InstitutionController::class, 'syllabusProgress'])->name('syllabus-progress');
+
     // অটো ঘন্টা (Auto Bell)
     Route::get('/auto-bell', [InstitutionController::class, 'autoBell'])->name('auto-bell');
     Route::post('/auto-bell', [InstitutionController::class, 'storeBellSchedule'])->name('auto-bell.store');

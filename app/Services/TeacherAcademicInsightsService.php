@@ -6,6 +6,8 @@ use App\Models\Attendance;
 use App\Models\ClassAttendance;
 use App\Models\ClassReport;
 use App\Models\Homework;
+use App\Models\Institution;
+use App\Models\SchoolCalendarEvent;
 use App\Models\Student;
 use App\Models\Teacher;
 use Carbon\Carbon;
@@ -45,6 +47,46 @@ class TeacherAcademicInsightsService
     ): array {
         $startOfYear = Carbon::create($year, 1, 1)->startOfDay()->toDateString();
         $endOfYear = Carbon::create($year, 12, 31)->endOfDay()->toDateString();
+
+        // Institution calendar holidays & weekly off-days (ISO weekday: 1=Mon..7=Sun)
+        $institution = Institution::find($institutionId);
+        $settings = is_array($institution?->id_card_settings) ? $institution->id_card_settings : [];
+        $weeklyHolidaysCarbon = is_array($settings['weekly_holidays'] ?? null)
+            ? array_map('intval', $settings['weekly_holidays'])
+            : [Carbon::FRIDAY];
+        $weeklyHolidaysIso = array_values(array_unique(array_map(
+            static fn (int $d): int => $d === 0 ? 7 : $d,
+            $weeklyHolidaysCarbon
+        )));
+
+        $calendarEvents = SchoolCalendarEvent::where('institution_id', $institutionId)
+            ->where(function ($q): void {
+                $q->where('is_school_closed', true)
+                    ->orWhereIn('event_type', [
+                        SchoolCalendarEvent::TYPE_GOVERNMENT_HOLIDAY,
+                        SchoolCalendarEvent::TYPE_INSTITUTION_HOLIDAY,
+                    ]);
+            })
+            ->whereDate('start_date', '<=', $endOfYear)
+            ->where(function ($q) use ($startOfYear): void {
+                $q->whereNull('end_date')->whereDate('start_date', '>=', $startOfYear)
+                    ->orWhereDate('end_date', '>=', $startOfYear);
+            })
+            ->get();
+
+        $holidaysMap = [];
+        $yearStartCarbon = Carbon::create($year, 1, 1);
+        $yearEndCarbon = Carbon::create($year, 12, 31);
+        foreach ($calendarEvents as $ev) {
+            $cursor = $ev->start_date->copy()->max($yearStartCarbon);
+            $evEnd = ($ev->end_date ?? $ev->start_date)->copy()->min($yearEndCarbon);
+            while ($cursor->lte($evEnd)) {
+                $holidaysMap[$cursor->toDateString()] = $ev->title;
+                $cursor->addDay();
+            }
+        }
+
+        $dailyTotals = [];
 
         $students = Student::where('institution_id', $institutionId)
             ->with(['academicClass:id,name', 'section:id,name'])
@@ -174,7 +216,30 @@ class TeacherAcademicInsightsService
                     $totalAbsent++;
                 }
 
-                if ($studentId !== null && ($month === null || $month === $m)) {
+                if (! isset($dailyTotals[$dateStr])) {
+                    $dailyTotals[$dateStr] = [
+                        'date' => $dateStr,
+                        'present' => 0,
+                        'late' => 0,
+                        'absent' => 0,
+                        'excused' => 0,
+                        'total' => 0,
+                        'percentage' => 0.0,
+                    ];
+                }
+                $dailyTotals[$dateStr]['total']++;
+                if ($status === 'late') {
+                    $dailyTotals[$dateStr]['present']++;
+                    $dailyTotals[$dateStr]['late']++;
+                } elseif ($status === 'present') {
+                    $dailyTotals[$dateStr]['present']++;
+                } elseif ($status === 'excused') {
+                    $dailyTotals[$dateStr]['excused']++;
+                } else {
+                    $dailyTotals[$dateStr]['absent']++;
+                }
+
+                if (($studentId !== null || $month !== null) && ($month === null || $month === $m)) {
                     $dailyRecords[] = [
                         'date' => $dateStr,
                         'month' => $m,
@@ -217,16 +282,48 @@ class TeacherAcademicInsightsService
             ];
         }
 
+        $yearPresent = 0;
+        $yearOnTime = 0;
+        $yearLate = 0;
+        $yearAbsent = 0;
+        $yearExcused = 0;
+        $yearTotal = 0;
+
         for ($m = 1; $m <= 12; $m++) {
             $t = $overallMonths[$m]['total_days'];
             $overallMonths[$m]['percentage'] = $t > 0
                 ? round(($overallMonths[$m]['present_days'] / $t) * 100, 1)
                 : 0.0;
+            $yearPresent += $overallMonths[$m]['present_days'];
+            $yearOnTime += $overallMonths[$m]['on_time_days'];
+            $yearLate += $overallMonths[$m]['late_days'];
+            $yearAbsent += $overallMonths[$m]['absent_days'];
+            $yearExcused += $overallMonths[$m]['excused_days'];
+            $yearTotal += $t;
         }
+
+        foreach ($dailyTotals as &$dtRow) {
+            $dtRow['percentage'] = $dtRow['total'] > 0
+                ? round(($dtRow['present'] / $dtRow['total']) * 100, 1)
+                : 0.0;
+        }
+        unset($dtRow);
 
         return [
             'year' => $year,
             'selected_month' => $month,
+            'weekly_holidays' => $weeklyHolidaysIso,
+            'holidays' => $holidaysMap,
+            'daily_totals' => $dailyTotals,
+            'yearly_summary' => [
+                'present_days' => $yearPresent,
+                'on_time_days' => $yearOnTime,
+                'late_days' => $yearLate,
+                'absent_days' => $yearAbsent,
+                'excused_days' => $yearExcused,
+                'total_days' => $yearTotal,
+                'percentage' => $yearTotal > 0 ? round(($yearPresent / $yearTotal) * 100, 1) : 0.0,
+            ],
             'months' => array_values($overallMonths),
             'students_summary' => $studentsSummary,
         ];

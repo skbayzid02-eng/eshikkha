@@ -150,16 +150,47 @@ class _TeacherOfflineSyncScreenState extends State<TeacherOfflineSyncScreen>
                               final type = (item['entity_type'] ?? '').toString();
                               final title = (item['title'] ?? OfflineSyncManager.labelForEntityType(type)).toString();
                               final detail = (item['detail'] ?? '').toString();
+                              final isFailed = (item['sync_status'] ?? '') == 'failed';
+                              final lastError = (item['last_error'] ?? '').toString();
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 child: ListTile(
-                                  leading: const Icon(Icons.schedule_send_rounded, color: Color(0xFFD97706)),
-                                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                                  leading: Icon(
+                                    isFailed ? Icons.error_outline_rounded : Icons.schedule_send_rounded,
+                                    color: isFailed ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+                                  ),
+                                  title: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isFailed ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isFailed ? 'Failed' : 'Pending',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: isFailed ? const Color(0xFFDC2626) : const Color(0xFFB45309),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                   subtitle: Text(
-                                    detail.isNotEmpty
-                                        ? '$detail\n${_formatTs(item['client_updated_at']?.toString())}'
-                                        : _formatTs(item['client_updated_at']?.toString()),
-                                    style: const TextStyle(fontSize: 11.5),
+                                    [
+                                      if (detail.isNotEmpty) detail,
+                                      if (isFailed && lastError.isNotEmpty) 'ত্রুটি: $lastError',
+                                      _formatTs(item['client_updated_at']?.toString()),
+                                    ].join('\n'),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isFailed ? const Color(0xFF991B1B) : null,
+                                    ),
                                   ),
                                   trailing: IconButton(
                                     icon: const Icon(Icons.close, size: 18),

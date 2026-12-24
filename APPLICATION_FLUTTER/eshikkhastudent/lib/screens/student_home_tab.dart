@@ -63,7 +63,7 @@ class StudentHomeTab extends StatelessWidget {
 
   String _formatClassName(String? raw) {
     if (raw == null || raw.trim().isEmpty) {
-      return AppLanguage.isBangla ? 'প্রথম শ্রেণি' : 'Class 1';
+      return '';
     }
     final lower = raw.trim().toLowerCase();
     if (lower == 'play' || lower == 'play group' || raw.contains('প্লে')) {
@@ -92,8 +92,18 @@ class StudentHomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final studentName = profile?.name ?? 'Tanvir Ahmed';
-    final formattedClass = _formatClassName(profile?.className ?? (isClass1 ? 'Class 1' : 'Student'));
+    final studentName = (profile?.name.isNotEmpty == true)
+        ? profile!.name
+        : AppLanguage.t('Student', 'শিক্ষার্থী');
+    final formattedClass = _formatClassName(profile?.className);
+    final sectionName = (profile?.sectionName ?? '').trim();
+    final rollNumber = profile?.rollNumber ?? 0;
+    final subtitleParts = <String>[
+      if (formattedClass.isNotEmpty) formattedClass,
+      if (sectionName.isNotEmpty) sectionName,
+      if (rollNumber > 0) '${AppStrings.tr('roll')}: $rollNumber',
+    ];
+    final studentMetaLine = subtitleParts.join(' • ');
 
     return RefreshIndicator(
       onRefresh: onRefresh,
@@ -173,12 +183,13 @@ class StudentHomeTab extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                       ),
-                      Text(
-                        '$formattedClass • ${AppStrings.tr('roll')}: ${profile?.rollNumber ?? 1}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
-                      ),
+                      if (studentMetaLine.isNotEmpty)
+                        Text(
+                          studentMetaLine,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
+                        ),
                     ],
                   ),
                 ),

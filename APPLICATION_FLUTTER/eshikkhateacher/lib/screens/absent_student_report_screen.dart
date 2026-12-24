@@ -22,6 +22,7 @@ class _AbsentStudentReportScreenState extends State<AbsentStudentReportScreen> {
   int? _selectedSectionId;
   DateTime _selectedDate = DateTime.now();
   bool _loading = true;
+  bool _notifyingAll = false;
   List<StudentModel> _allStudents = [];
 
   @override
@@ -73,11 +74,33 @@ class _AbsentStudentReportScreenState extends State<AbsentStudentReportScreen> {
     }
   }
 
+  Future<void> _notifyAllAbsentGuardians(List<StudentModel> absentStudents) async {
+    if (absentStudents.isEmpty || _notifyingAll) return;
+    setState(() => _notifyingAll = true);
+    final res = await TeacherApiService.notifyAbsentGuardians(
+      date: _dateString,
+      classId: _selectedClassId,
+      sectionId: _selectedSectionId,
+      studentIds: absentStudents.map((s) => s.id).toList(),
+    );
+    if (!mounted) return;
+    setState(() => _notifyingAll = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: res.success ? const Color(0xFF059669) : const Color(0xFFDC2626),
+        content: Text(res.message),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sections = _currentClass?.sections ?? const <SectionModel>[];
     final absentStudents = _allStudents.where((s) => s.attendanceStatus == 'absent').toList();
-    final presentCount = _allStudents.length - absentStudents.length;
+    final presentCount = _allStudents
+        .where((s) => s.attendanceStatus == 'present' || s.attendanceStatus == 'late')
+        .length;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -189,6 +212,31 @@ class _AbsentStudentReportScreenState extends State<AbsentStudentReportScreen> {
                         ),
                         style: const TextStyle(color: Color(0xFFFECACA), fontSize: 12),
                       ),
+                      if (absentStudents.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        ElevatedButton.icon(
+                          onPressed: _notifyingAll ? null : () => _notifyAllAbsentGuardians(absentStudents),
+                          icon: _notifyingAll
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF991B1B)),
+                                )
+                              : const Icon(Icons.notifications_active_rounded, size: 16),
+                          label: Text(
+                            _notifyingAll
+                                ? 'নোটিফিকেশন পাঠানো হচ্ছে...'
+                                : 'সকল অনুপস্থিত অভিভাবককে নোটিফিকেশন পাঠান',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF991B1B),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

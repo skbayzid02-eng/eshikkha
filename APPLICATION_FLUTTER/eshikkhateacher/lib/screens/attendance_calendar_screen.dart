@@ -37,23 +37,6 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
   /// Map of 'YYYY-MM-DD' -> _DayAttendanceStats
   Map<String, _DayAttendanceStats> _dayStatsMap = {};
 
-  static const _banglaMonths = [
-    'জানুয়ারি',
-    'ফেব্রুয়ারি',
-    'মার্চ',
-    'এপ্রিল',
-    'মে',
-    'জুন',
-    'জুলাই',
-    'আগস্ট',
-    'সেপ্টেম্বর',
-    'অক্টোবর',
-    'নভেম্বর',
-    'ডিসেম্বর',
-  ];
-
-  static const _weekDaysBn = ['শনি', 'রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র'];
-
   @override
   void initState() {
     super.initState();
@@ -277,7 +260,7 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                         Column(
                           children: [
                             Text(
-                              '${_banglaMonths[_month - 1]} $_year',
+                              '${TeacherLanguage.monthName(_month)} $_year',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 18,
@@ -285,7 +268,9 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                               ),
                             ),
                             Text(
-                              _currentClass?.name ?? 'সকল শ্রেণি',
+                              _report != null && _report!.yearlyTotalDays > 0
+                                  ? '${_currentClass?.name ?? 'সকল শ্রেণি'} • বার্ষিক: ${_report!.yearlyPercentage.toStringAsFixed(1)}%'
+                                  : (_currentClass?.name ?? 'সকল শ্রেণি'),
                               style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 12),
                             ),
                           ],
@@ -339,8 +324,8 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                   children: [
                     // Weekday header
                     Row(
-                      children: _weekDaysBn.map((d) {
-                        final isFriday = d == 'শুক্র';
+                      children: TeacherLanguage.shortWeekdays().map((d) {
+                        final isFriday = d == 'শুক্র' || d == 'Fri';
                         return Expanded(
                           child: Center(
                             child: Text(
@@ -384,10 +369,13 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                               _selectedDay.month == _month &&
                               _selectedDay.day == dayNum;
                           final isToday = DateUtils.isSameDay(date, DateTime.now());
-                          final isFriday = date.weekday == DateTime.friday;
+                          final weeklyHolidays = _report?.weeklyHolidays ?? const [DateTime.friday];
+                          final calendarHolidayTitle = _report?.holidays[key];
+                          final isHoliday = calendarHolidayTitle != null ||
+                              weeklyHolidays.contains(date.weekday);
 
-                          Color bg = isFriday ? const Color(0xFFFFF1F2) : const Color(0xFFF8FAFC);
-                          Color fg = isFriday ? const Color(0xFFBE123C) : const Color(0xFF0F172A);
+                          Color bg = isHoliday ? const Color(0xFFFFF1F2) : const Color(0xFFF8FAFC);
+                          Color fg = isHoliday ? const Color(0xFFBE123C) : const Color(0xFF0F172A);
                           Color? dotColor;
 
                           if (stats != null && stats.total > 0) {
@@ -444,7 +432,7 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                                         color: isSelected ? const Color(0xFFD1FAE5) : dotColor,
                                       ),
                                     )
-                                  else if (isFriday)
+                                  else if (isHoliday)
                                     Text(
                                       'ছুটি',
                                       style: TextStyle(
@@ -510,6 +498,32 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
                       ],
                     ),
                     const Divider(),
+                    if (_report?.holidays[selectedKey] != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF1F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFECDD3)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.celebration_rounded, size: 16, color: Color(0xFFBE123C)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'প্রতিষ্ঠানের ছুটি: ${_report!.holidays[selectedKey]}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF9F1239),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (_error != null)
                       Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 13))
                     else if (selectedStats == null || selectedStats.total == 0)

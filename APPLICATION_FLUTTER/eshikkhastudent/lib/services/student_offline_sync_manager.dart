@@ -9,38 +9,47 @@ class StudentOfflineStatus {
   final bool isOnline;
   final bool isSyncing;
   final int pendingCount;
+  final int failedCount;
   final int syncedCount;
   final int conflictCount;
   final int cachedModulesCount;
   final String? lastSyncedAt;
+  final String? lastSyncError;
 
   const StudentOfflineStatus({
     this.isOnline = true,
     this.isSyncing = false,
     this.pendingCount = 0,
+    this.failedCount = 0,
     this.syncedCount = 0,
     this.conflictCount = 0,
     this.cachedModulesCount = 0,
     this.lastSyncedAt,
+    this.lastSyncError,
   });
 
   StudentOfflineStatus copyWith({
     bool? isOnline,
     bool? isSyncing,
     int? pendingCount,
+    int? failedCount,
     int? syncedCount,
     int? conflictCount,
     int? cachedModulesCount,
     String? lastSyncedAt,
+    String? lastSyncError,
+    bool clearLastSyncError = false,
   }) {
     return StudentOfflineStatus(
       isOnline: isOnline ?? this.isOnline,
       isSyncing: isSyncing ?? this.isSyncing,
       pendingCount: pendingCount ?? this.pendingCount,
+      failedCount: failedCount ?? this.failedCount,
       syncedCount: syncedCount ?? this.syncedCount,
       conflictCount: conflictCount ?? this.conflictCount,
       cachedModulesCount: cachedModulesCount ?? this.cachedModulesCount,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      lastSyncError: clearLastSyncError ? null : (lastSyncError ?? this.lastSyncError),
     );
   }
 }
@@ -50,6 +59,19 @@ class StudentOfflineSyncManager {
   static const String _syncedHistoryKey = 'student_offline_synced_v1';
   static const String _cacheMetaKey = 'student_offline_cache_meta_v1';
   static const String _serverTsKey = 'student_server_ts_v1';
+  static const Duration defaultCacheTtl = Duration(hours: 24);
+  static const Set<String> _preservedKeysOnLogout = {
+    'cache_app_language_pref_v1',
+    'cache_app_notification_permission_v1',
+  };
+  static const Set<String> _serverSupportedEntityTypes = {
+    'homework_submission',
+    'student_leave',
+    'student_notification_read',
+    'notice_read',
+    'study_progress_update',
+    'exam_prep_update',
+  };
 
   static final ValueNotifier<StudentOfflineStatus> status =
       ValueNotifier<StudentOfflineStatus>(const StudentOfflineStatus());
@@ -60,7 +82,9 @@ class StudentOfflineSyncManager {
   static Timer? _timer;
   static Timer? _connectivityTimer;
   static bool _syncing = false;
+  static bool _resyncRequested = false;
   static bool _checkingConnectivity = false;
+  static int _mutationSeq = 0;
   static final Random _rng = Random();
 
   @visibleForTesting
@@ -68,14 +92,18 @@ class StudentOfflineSyncManager {
 
   static String? Function()? _tokenProvider;
   static String Function()? _baseUrlProvider;
+  static int? Function()? _studentIdProvider;
 
   static void init({
     required String? Function() tokenProvider,
     required String Function() baseUrlProvider,
+    int? Function()? studentIdProvider,
   }) {
     _tokenProvider = tokenProvider;
     _baseUrlProvider = baseUrlProvider;
+    _studentIdProvider = studentIdProvider;
     _ensureLoaded();
+    purgeExpiredCaches();
     _refreshStatus();
     unawaited(refreshConnectivity());
     startAutoSync();
@@ -185,51 +213,60 @@ class StudentOfflineSyncManager {
     return File('${root.path}${Platform.pathSeparator}store.json');
   }
 
+  static String _sanitizeFileId(String id) {
+    final cleaned = id.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
+    return cleaned.isEmpty ? 'file' : cleaned;
+  }
+
   static bool hasDownloadedFile(String id) {
+    final safeId = _sanitizeFileId(id);
     if (kIsWeb) {
-      return _webDownloads.containsKey(id);
+      return _webDownloads.containsKey(safeId);
     }
     try {
       final dir = downloadsDir();
-      if (dir == null) return _webDownloads.containsKey(id);
-      return File('${dir.path}${Platform.pathSeparator}$id.txt').existsSync();
+      if (dir == null) return _webDownloads.containsKey(safeId);
+      return File('${dir.path}${Platform.pathSeparator}$safeId.txt').existsSync();
     } catch (_) {
-      return _webDownloads.containsKey(id);
+      return _webDownloads.containsKey(safeId);
     }
   }
 
   static Future<void> saveDownloadedFile(String id, String content) async {
-    _webDownloads[id] = content;
+    final safeId = _sanitizeFileId(id);
+    _webDownloads[safeId] = content;
     if (kIsWeb) return;
     try {
       final dir = downloadsDir();
       if (dir == null) return;
-      final file = File('${dir.path}${Platform.pathSeparator}$id.txt');
+      final file = File('${dir.path}${Platform.pathSeparator}$safeId.txt');
       await file.writeAsString(content, flush: true);
     } catch (_) {}
   }
 
   static String? readDownloadedFile(String id) {
-    if (kIsWeb) return _webDownloads[id];
+    final safeId = _sanitizeFileId(id);
+    if (kIsWeb) return _webDownloads[safeId];
     try {
       final dir = downloadsDir();
       if (dir != null) {
-        final file = File('${dir.path}${Platform.pathSeparator}$id.txt');
+        final file = File('${dir.path}${Platform.pathSeparator}$safeId.txt');
         if (file.existsSync()) {
           return file.readAsStringSync();
         }
       }
     } catch (_) {}
-    return _webDownloads[id];
+    return _webDownloads[safeId];
   }
 
   static void deleteDownloadedFile(String id) {
-    _webDownloads.remove(id);
+    final safeId = _sanitizeFileId(id);
+    _webDownloads.remove(safeId);
     if (kIsWeb) return;
     try {
       final dir = downloadsDir();
       if (dir == null) return;
-      final file = File('${dir.path}${Platform.pathSeparator}$id.txt');
+      final file = File('${dir.path}${Platform.pathSeparator}$safeId.txt');
       if (file.existsSync()) {
         file.deleteSync();
       }
@@ -295,15 +332,156 @@ class StudentOfflineSyncManager {
     return {};
   }
 
-  static void _recordCacheMeta(String key, String? label, int itemCount) {
+  static void _recordCacheMeta(
+    String key,
+    String? label,
+    int itemCount, {
+    Duration? ttl,
+    bool permanent = false,
+    DateTime? updatedAtOverride,
+  }) {
+    final now = updatedAtOverride ?? DateTime.now();
+    final effectiveTtl = permanent ? null : (ttl ?? defaultCacheTtl);
     final meta = getCacheMetadata();
     meta[key] = {
       'key': key,
       'label': label ?? _labelForCacheKey(key),
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': now.toIso8601String(),
+      'expires_at': effectiveTtl != null ? now.add(effectiveTtl).toIso8601String() : null,
+      'permanent': permanent,
       'item_count': itemCount,
     };
     _store[_cacheMetaKey] = jsonEncode(meta);
+  }
+
+  /// Build a strictly student-scoped cache key so multiple children never collide.
+  static String scopedCacheKey(String module, int studentId, {bool isGuardian = false}) {
+    return '${module}_${isGuardian ? 'g' : 's'}_$studentId';
+  }
+
+  /// Check whether a cached entry has expired beyond its TTL.
+  static bool isCacheExpired(String key, {Duration? maxAge}) {
+    _ensureLoaded();
+    final meta = getCacheMetadata();
+    final entry = meta[key];
+    if (entry is! Map) return false;
+    if (entry['permanent'] == true) return false;
+
+    final now = DateTime.now();
+    if (maxAge != null) {
+      final updatedRaw = entry['updated_at']?.toString();
+      final updatedAt = updatedRaw != null ? DateTime.tryParse(updatedRaw) : null;
+      if (updatedAt != null && now.difference(updatedAt) > maxAge) {
+        return true;
+      }
+    }
+
+    final expiresRaw = entry['expires_at']?.toString();
+    if (expiresRaw != null && expiresRaw.isNotEmpty) {
+      final expiresAt = DateTime.tryParse(expiresRaw);
+      if (expiresAt != null && now.isAfter(expiresAt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Remove a single cached entry and its metadata.
+  static void evictCache(String key) {
+    _ensureLoaded();
+    _store.remove('cache_$key');
+    final meta = getCacheMetadata();
+    if (meta.remove(key) != null) {
+      _store[_cacheMetaKey] = jsonEncode(meta);
+    }
+    _persist();
+    _refreshStatus();
+  }
+
+  /// Evict all expired cache entries to prevent stale data from being displayed.
+  static int purgeExpiredCaches() {
+    _ensureLoaded();
+    final meta = getCacheMetadata();
+    final expiredKeys = <String>[];
+    for (final key in meta.keys) {
+      if (isCacheExpired(key)) {
+        expiredKeys.add(key);
+      }
+    }
+    if (expiredKeys.isEmpty) return 0;
+    for (final key in expiredKeys) {
+      _store.remove('cache_$key');
+      meta.remove(key);
+    }
+    _store[_cacheMetaKey] = jsonEncode(meta);
+    _persist();
+    _refreshStatus();
+    return expiredKeys.length;
+  }
+
+  /// Clear all cached modules belonging to a specific student ID.
+  static void clearStudentCache(int studentId) {
+    _ensureLoaded();
+    final suffix = '_$studentId';
+    final keysToRemove = _store.keys
+        .where((k) => k.startsWith('cache_') && k.endsWith(suffix))
+        .toList();
+    final meta = getCacheMetadata();
+    for (final storeKey in keysToRemove) {
+      _store.remove(storeKey);
+      meta.remove(storeKey.substring('cache_'.length));
+    }
+    _store[_cacheMetaKey] = jsonEncode(meta);
+    _persist();
+    _refreshStatus();
+  }
+
+  /// Safely clear all user/student caches, outbox, and sync history on Logout,
+  /// preserving non-sensitive app preferences (e.g., language, server URL).
+  static void clearUserDataOnLogout() {
+    _ensureLoaded();
+    final keysToRemove = _store.keys.where((k) {
+      if (_preservedKeysOnLogout.contains(k)) return false;
+      return k.startsWith('cache_') ||
+          k == _outboxKey ||
+          k == _syncedHistoryKey ||
+          k == _cacheMetaKey ||
+          k == _serverTsKey;
+    }).toList();
+    for (final k in keysToRemove) {
+      _store.remove(k);
+    }
+    // Keep only permanent preference metadata if any
+    final preservedMeta = <String, dynamic>{};
+    for (final preservedStoreKey in _preservedKeysOnLogout) {
+      if (_store.containsKey(preservedStoreKey)) {
+        final shortKey = preservedStoreKey.substring('cache_'.length);
+        preservedMeta[shortKey] = {
+          'key': shortKey,
+          'label': _labelForCacheKey(shortKey),
+          'updated_at': DateTime.now().toIso8601String(),
+          'expires_at': null,
+          'permanent': true,
+          'item_count': 1,
+        };
+      }
+    }
+    if (preservedMeta.isNotEmpty) {
+      _store[_cacheMetaKey] = jsonEncode(preservedMeta);
+    }
+    _webDownloads.clear();
+    _persist();
+    status.value = StudentOfflineStatus(
+      isOnline: status.value.isOnline,
+      isSyncing: false,
+      pendingCount: 0,
+      failedCount: 0,
+      syncedCount: 0,
+      conflictCount: 0,
+      cachedModulesCount: preservedMeta.length,
+      lastSyncedAt: null,
+      lastSyncError: null,
+    );
   }
 
   static String _labelForCacheKey(String key) {
@@ -318,19 +496,43 @@ class StudentOfflineSyncManager {
     if (key.startsWith('guardian_notifications')) return 'অভিভাবক নোটিফিকেশন';
     if (key.startsWith('profile_hub')) return 'শিক্ষার্থীর প্রোফাইল';
     if (key.startsWith('textbooks')) return 'পাঠ্যবই তালিকা';
+    if (key.startsWith('student_bundle')) return 'সার্ভার অফলাইন ব্যাকআপ';
     return key;
   }
 
-  static void cacheJson(String key, Map<String, dynamic> data, {String? label, int? itemCount}) {
+  static void cacheJson(
+    String key,
+    Map<String, dynamic> data, {
+    String? label,
+    int? itemCount,
+    Duration? ttl,
+    bool permanent = false,
+    DateTime? updatedAtOverride,
+  }) {
     _ensureLoaded();
     _store['cache_$key'] = jsonEncode(data);
-    _recordCacheMeta(key, label, itemCount ?? data.length);
+    _recordCacheMeta(
+      key,
+      label,
+      itemCount ?? data.length,
+      ttl: ttl,
+      permanent: permanent,
+      updatedAtOverride: updatedAtOverride,
+    );
     _persist();
     _refreshStatus();
   }
 
-  static Map<String, dynamic>? readCachedJson(String key) {
+  static Map<String, dynamic>? readCachedJson(
+    String key, {
+    Duration? maxAge,
+    bool allowExpired = false,
+  }) {
     _ensureLoaded();
+    if (!allowExpired && isCacheExpired(key, maxAge: maxAge)) {
+      evictCache(key);
+      return null;
+    }
     final raw = _store['cache_$key'];
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -340,12 +542,21 @@ class StudentOfflineSyncManager {
     return null;
   }
 
-  static void cacheList(String key, List<Map<String, dynamic>> items, {String? label}) {
-    cacheJson(key, {'items': items}, label: label, itemCount: items.length);
+  static void cacheList(
+    String key,
+    List<Map<String, dynamic>> items, {
+    String? label,
+    Duration? ttl,
+  }) {
+    cacheJson(key, {'items': items}, label: label, itemCount: items.length, ttl: ttl);
   }
 
-  static List<Map<String, dynamic>>? readCachedList(String key) {
-    final data = readCachedJson(key);
+  static List<Map<String, dynamic>>? readCachedList(
+    String key, {
+    Duration? maxAge,
+    bool allowExpired = false,
+  }) {
+    final data = readCachedJson(key, maxAge: maxAge, allowExpired: allowExpired);
     if (data == null) return null;
     final raw = data['items'];
     if (raw is List) {
@@ -430,8 +641,12 @@ class StudentOfflineSyncManager {
 
   static void _refreshStatus() {
     _ensureLoaded();
+    final outbox = getOutbox();
+    final failed = outbox.where((i) => i['status']?.toString() == 'failed').length;
+    final pending = outbox.length - failed;
     status.value = status.value.copyWith(
-      pendingCount: getOutbox().length,
+      pendingCount: pending,
+      failedCount: failed,
       syncedCount: getSyncedHistory().length,
       cachedModulesCount: getCacheMetadata().length,
       lastSyncedAt: _store[_serverTsKey],
@@ -439,9 +654,10 @@ class StudentOfflineSyncManager {
   }
 
   static String _generateMutationId() {
+    _mutationSeq++;
     final now = DateTime.now().microsecondsSinceEpoch;
     final rand = _rng.nextInt(999999).toString().padLeft(6, '0');
-    return 's-$now-$rand';
+    return 's-$now-$_mutationSeq-$rand';
   }
 
   static String labelForEntityType(String entityType) {
@@ -473,18 +689,42 @@ class StudentOfflineSyncManager {
     String operation = 'upsert',
     String? title,
     String? detail,
+    String? clientMutationId,
+    String? dedupKey,
     bool forceOffline = true,
   }) {
     _ensureLoaded();
     final outbox = getOutbox();
+    final normalizedPayloadJson = jsonEncode(payload);
+
+    // Prevent duplicate mutations in the offline outbox
+    for (final existing in outbox) {
+      final sameId = clientMutationId != null &&
+          clientMutationId.trim().isNotEmpty &&
+          existing['client_mutation_id']?.toString() == clientMutationId.trim();
+      final sameDedup = dedupKey != null &&
+          dedupKey.trim().isNotEmpty &&
+          existing['dedup_key']?.toString() == dedupKey.trim();
+      final sameContent = existing['entity_type']?.toString() == entityType &&
+          jsonEncode(existing['payload'] ?? const {}) == normalizedPayloadJson;
+
+      if (sameId || sameDedup || sameContent) {
+        return existing;
+      }
+    }
+
     final item = <String, dynamic>{
-      'client_mutation_id': _generateMutationId(),
+      'client_mutation_id': (clientMutationId != null && clientMutationId.trim().isNotEmpty)
+          ? clientMutationId.trim()
+          : _generateMutationId(),
+      if (dedupKey != null && dedupKey.trim().isNotEmpty) 'dedup_key': dedupKey.trim(),
       'entity_type': entityType,
       'operation': operation,
       'title': title ?? labelForEntityType(entityType),
       'detail': detail ?? '',
       'payload': payload,
       'status': 'pending',
+      'retry_count': 0,
       'base_version_at': _store[_serverTsKey],
       'client_updated_at': DateTime.now().toIso8601String(),
     };
@@ -509,26 +749,28 @@ class StudentOfflineSyncManager {
   }
 
   static Future<bool> syncNow() async {
-    if (_syncing) return false;
+    if (_syncing) {
+      _resyncRequested = true;
+      return false;
+    }
     final token = _tokenProvider?.call();
     final baseUrl = _baseUrlProvider?.call();
 
     _syncing = true;
-    status.value = status.value.copyWith(isSyncing: true);
+    _resyncRequested = false;
+    status.value = status.value.copyWith(isSyncing: true, clearLastSyncError: true);
 
     if (kIsWeb || token == null || token.isEmpty || baseUrl == null || baseUrl.isEmpty) {
-      // No auth token or web runtime (dart:io HttpClient unsupported on web)
-      await Future<void>.delayed(const Duration(milliseconds: 350));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       _syncing = false;
-      status.value = status.value.copyWith(
-        isSyncing: false,
-        pendingCount: getOutbox().length,
-      );
+      _refreshStatus();
+      status.value = status.value.copyWith(isSyncing: false);
       return false;
     }
 
     HttpClient? client;
     bool syncedSuccessfully = false;
+    String? syncError;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
       // 1. Push queued offline mutations idempotently
@@ -536,54 +778,91 @@ class StudentOfflineSyncManager {
       int conflictsDetected = status.value.conflictCount;
 
       if (outbox.isNotEmpty) {
-        final pushReq = await client.postUrl(Uri.parse('$baseUrl/sync/push'));
-        pushReq.headers.set('Accept', 'application/json');
-        pushReq.headers.set('Content-Type', 'application/json');
-        pushReq.headers.set('Authorization', 'Bearer $token');
-        pushReq.add(utf8.encode(jsonEncode({'operations': outbox})));
-        final pushRes = await pushReq.close().timeout(const Duration(seconds: 10));
+        final pushable = outbox
+            .where((op) => _serverSupportedEntityTypes.contains(op['entity_type']?.toString()))
+            .toList();
+        final localOnly = outbox
+            .where((op) => !_serverSupportedEntityTypes.contains(op['entity_type']?.toString()))
+            .toList();
 
-        if (pushRes.statusCode == 200) {
+        if (pushable.isNotEmpty) {
+          final pushReq = await client.postUrl(Uri.parse('$baseUrl/sync/push'));
+          pushReq.headers.set('Accept', 'application/json');
+          pushReq.headers.set('Content-Type', 'application/json');
+          pushReq.headers.set('Authorization', 'Bearer $token');
+          pushReq.add(utf8.encode(jsonEncode({'operations': pushable})));
+          final pushRes = await pushReq.close().timeout(const Duration(seconds: 10));
           final body = await pushRes.transform(utf8.decoder).join();
-          final decoded = jsonDecode(body);
-          if (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>) {
-            final data = decoded['data'] as Map<String, dynamic>;
-            final results = (data['results'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-            final doneIds = <String>{};
 
-            for (final r in results) {
-              final st = (r['status'] ?? '').toString();
-              final cid = (r['client_mutation_id'] ?? '').toString();
-              if (st == 'applied' || st == 'duplicate' || st == 'conflict_preserved' || st == 'conflict_merged') {
-                doneIds.add(cid);
-              }
-              if (st == 'conflict_preserved') {
-                conflictsDetected++;
-              }
-            }
+          if (pushRes.statusCode == 200) {
+            final decoded = jsonDecode(body);
+            if (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>) {
+              final data = decoded['data'] as Map<String, dynamic>;
+              final results = (data['results'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
+              final resultById = <String, Map<String, dynamic>>{};
 
-            final history = getSyncedHistory();
-            final remaining = <Map<String, dynamic>>[];
-            for (final item in outbox) {
-              final cid = item['client_mutation_id']?.toString() ?? '';
-              if (doneIds.contains(cid)) {
-                history.insert(0, {
-                  ...item,
-                  'status': 'synced',
-                  'synced_at': DateTime.now().toIso8601String(),
-                });
-              } else {
-                remaining.add(item);
+              for (final r in results) {
+                final cid = (r['client_mutation_id'] ?? '').toString();
+                if (cid.isNotEmpty) {
+                  resultById[cid] = r;
+                }
               }
+
+              final history = getSyncedHistory();
+              final remaining = <Map<String, dynamic>>[...localOnly];
+
+              for (final item in pushable) {
+                final cid = item['client_mutation_id']?.toString() ?? '';
+                final r = resultById[cid];
+                final st = (r?['status'] ?? '').toString();
+
+                if (st == 'applied' || st == 'duplicate' || st == 'conflict_preserved' || st == 'conflict_merged') {
+                  if (st == 'conflict_preserved') {
+                    conflictsDetected++;
+                  }
+                  history.insert(0, {
+                    ...item,
+                    'status': st == 'applied' ? 'synced' : st,
+                    if (r?['conflict_id'] != null) 'conflict_id': r!['conflict_id'],
+                    if (r?['message'] != null) 'resolution_note': r!['message'],
+                    'synced_at': DateTime.now().toIso8601String(),
+                  });
+                } else {
+                  final prevRetries = (item['retry_count'] as num?)?.toInt() ?? 0;
+                  final errMsg = (r?['message'] ?? 'সিঙ্ক ব্যর্থ হয়েছে').toString();
+                  syncError = errMsg;
+                  remaining.add({
+                    ...item,
+                    'status': 'failed',
+                    'retry_count': prevRetries + 1,
+                    'last_error': errMsg,
+                  });
+                }
+              }
+              _saveSyncedHistory(history);
+              _saveOutbox(remaining);
+              syncedSuccessfully = syncError == null;
             }
-            _saveSyncedHistory(history);
-            _saveOutbox(remaining);
-            syncedSuccessfully = true;
+          } else {
+            syncError = 'সার্ভার সিঙ্ক ব্যর্থ হয়েছে (HTTP ${pushRes.statusCode})';
+            final updatedOutbox = outbox.map((item) {
+              if (!_serverSupportedEntityTypes.contains(item['entity_type']?.toString())) {
+                return item;
+              }
+              final prevRetries = (item['retry_count'] as num?)?.toInt() ?? 0;
+              return {
+                ...item,
+                'status': 'failed',
+                'retry_count': prevRetries + 1,
+                'last_error': syncError,
+              };
+            }).toList();
+            _saveOutbox(updatedOutbox);
           }
         }
       }
 
-      // 2. Pull fresh offline bundle
+      // 2. Pull fresh student-scoped offline bundle
       final pullReq = await client.getUrl(Uri.parse('$baseUrl/sync/pull'));
       pullReq.headers.set('Accept', 'application/json');
       pullReq.headers.set('Authorization', 'Bearer $token');
@@ -595,31 +874,59 @@ class StudentOfflineSyncManager {
         if (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>) {
           final data = decoded['data'] as Map<String, dynamic>;
           final serverTs = (data['server_timestamp'] ?? DateTime.now().toIso8601String()).toString();
+          final sid = _studentIdProvider?.call() ?? (data['student'] is Map ? (data['student']['id'] as num?)?.toInt() : null) ?? 0;
+          final bundleKey = 'student_bundle_$sid';
           _ensureLoaded();
           _store[_serverTsKey] = serverTs;
-          _store['cache_student_bundle'] = body;
-          _recordCacheMeta('student_bundle', 'সার্ভার অফলাইন ব্যাকআপ', data.length);
+          _store['cache_$bundleKey'] = body;
+          _recordCacheMeta(bundleKey, 'সার্ভার অফলাইন ব্যাকআপ', data.length);
           _persist();
           status.value = status.value.copyWith(
             isOnline: true,
             conflictCount: conflictsDetected,
             lastSyncedAt: serverTs,
+            lastSyncError: syncError,
+            clearLastSyncError: syncError == null,
           );
-          syncedSuccessfully = true;
+          if (syncError == null) {
+            syncedSuccessfully = true;
+          }
         }
       }
     } catch (_) {
+      syncError = 'নেটওয়ার্ক ত্রুটির কারণে সিঙ্ক সম্পন্ন হয়নি';
       final hasInternet = await checkInternetConnection();
-      status.value = status.value.copyWith(isOnline: hasInternet);
+      final outbox = getOutbox();
+      if (outbox.isNotEmpty) {
+        final marked = outbox.map((item) {
+          final prevRetries = (item['retry_count'] as num?)?.toInt() ?? 0;
+          return {
+            ...item,
+            'status': hasInternet ? 'failed' : 'pending',
+            'retry_count': prevRetries + 1,
+            'last_error': syncError,
+          };
+        }).toList();
+        _saveOutbox(marked);
+      }
+      status.value = status.value.copyWith(
+        isOnline: hasInternet,
+        lastSyncError: syncError,
+      );
     } finally {
       client?.close(force: true);
       _syncing = false;
+      _refreshStatus();
       status.value = status.value.copyWith(
         isSyncing: false,
-        pendingCount: getOutbox().length,
-        syncedCount: getSyncedHistory().length,
-        cachedModulesCount: getCacheMetadata().length,
+        lastSyncError: syncError,
+        clearLastSyncError: syncError == null,
       );
+    }
+
+    if (_resyncRequested && getOutbox().isNotEmpty) {
+      _resyncRequested = false;
+      return syncNow();
     }
     return syncedSuccessfully;
   }

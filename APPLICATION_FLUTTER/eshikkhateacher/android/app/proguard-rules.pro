@@ -1,0 +1,3 @@
+-keep class com.bayzid.eshikkhateacher.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.firebase.**

@@ -47,7 +47,7 @@ class _StudentResultsTabState extends State<StudentResultsTab> {
                 MaterialPageRoute(
                   builder: (_) => AcademicDetailsScreen(
                     studentId: widget.profile?.id ?? widget.studentId,
-                    studentName: widget.profile?.name ?? 'Tanvir Ahmed',
+                    studentName: widget.profile?.name ?? '',
                   ),
                 ),
               );
@@ -87,11 +87,13 @@ class _StudentResultsTabState extends State<StudentResultsTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.profile?.name ?? 'Tanvir Ahmed',
+                          (widget.profile?.name.isNotEmpty == true)
+                              ? widget.profile!.name
+                              : AppLanguage.t('Student', 'শিক্ষার্থী'),
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         Text(
-                          widget.profile?.className ?? 'Class 11',
+                          widget.profile?.className ?? '',
                           style: const TextStyle(color: Colors.white70, fontSize: 12),
                         ),
                       ],
@@ -139,7 +141,7 @@ class _StudentResultsTabState extends State<StudentResultsTab> {
                   MaterialPageRoute(
                     builder: (_) => AcademicDetailsScreen(
                       studentId: widget.profile?.id ?? widget.studentId,
-                      studentName: widget.profile?.name ?? 'Tanvir Ahmed',
+                      studentName: widget.profile?.name ?? '',
                     ),
                   ),
                 );
@@ -180,16 +182,40 @@ class _StudentResultsTabState extends State<StudentResultsTab> {
           ),
           const SizedBox(height: 16),
 
-          // Terms List matching reference image
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: widget.examTerms.length,
-            itemBuilder: (ctx, i) {
-              final term = widget.examTerms[i];
-              return _buildTermResultCard(term);
-            },
-          ),
+          // Terms List or Empty State (never demo GPA when no results exist)
+          if (widget.examTerms.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                children: [
+                  const Icon(Icons.assessment_outlined, size: 40, color: Color(0xFF94A3B8)),
+                  const SizedBox(height: 10),
+                  Text(
+                    AppLanguage.isBangla
+                        ? 'এখনো কোনো পরীক্ষার ফলাফল প্রকাশিত হয়নি।'
+                        : 'No exam results have been published yet.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 13.5),
+                  ),
+                ],
+              ),
+            )
+          else
+            ListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: widget.examTerms.length,
+              itemBuilder: (ctx, i) {
+                final term = widget.examTerms[i];
+                return _buildTermResultCard(term);
+              },
+            ),
         ],
       ),
     );

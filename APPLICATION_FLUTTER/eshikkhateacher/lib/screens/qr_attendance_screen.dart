@@ -34,6 +34,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
 
   // Last scan result banner
   bool? _lastSuccess;
+  bool _lastOfflineQueued = false;
   bool _lastDuplicate = false;
   String? _lastMessage;
   String? _lastDate;
@@ -132,6 +133,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
     setState(() {
       _scanningNow = false;
       _lastSuccess = res.success;
+      _lastOfflineQueued = res.isOfflinePending;
       _lastDuplicate = res.data?['duplicate'] == true;
       _lastMessage = res.message;
       _lastDate = res.data?['date']?.toString() ?? _dateString;
@@ -147,7 +149,7 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
           : null;
     });
 
-    if (res.success) {
+    if (res.success && !res.isOfflinePending) {
       _loadTodayLog();
       widget.onAttendanceRecorded?.call();
     }
@@ -613,29 +615,38 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
     final isSuccess = _lastSuccess == true;
     final isRateLimited = !isSuccess && _lastStatusCode == 429;
     final isSecurityAlert = !isSuccess &&
+        !_lastOfflineQueued &&
         (_lastErrorCode == 'forged' ||
             _lastErrorCode == 'expired' ||
             _lastErrorCode == 'wrong_institution' ||
             isRateLimited);
 
-    final bgColor = !isSuccess
-        ? const Color(0xFFFEF2F2)
-        : _lastDuplicate
-            ? const Color(0xFFFFFBEB)
-            : const Color(0xFFECFDF5);
-    final borderColor = !isSuccess
-        ? const Color(0xFFFCA5A5)
-        : _lastDuplicate
-            ? const Color(0xFFFCD34D)
-            : const Color(0xFF6EE7B7);
-    final accentColor = !isSuccess
-        ? const Color(0xFFDC2626)
-        : _lastDuplicate
-            ? const Color(0xFFD97706)
-            : const Color(0xFF059669);
+    final bgColor = _lastOfflineQueued
+        ? const Color(0xFFFFFBEB)
+        : !isSuccess
+            ? const Color(0xFFFEF2F2)
+            : _lastDuplicate
+                ? const Color(0xFFFFFBEB)
+                : const Color(0xFFECFDF5);
+    final borderColor = _lastOfflineQueued
+        ? const Color(0xFFFCD34D)
+        : !isSuccess
+            ? const Color(0xFFFCA5A5)
+            : _lastDuplicate
+                ? const Color(0xFFFCD34D)
+                : const Color(0xFF6EE7B7);
+    final accentColor = _lastOfflineQueued
+        ? const Color(0xFFD97706)
+        : !isSuccess
+            ? const Color(0xFFDC2626)
+            : _lastDuplicate
+                ? const Color(0xFFD97706)
+                : const Color(0xFF059669);
 
     String? securityBadgeLabel;
-    if (isRateLimited) {
+    if (_lastOfflineQueued) {
+      securityBadgeLabel = 'অফলাইন Pending Sync (সার্ভার যাচাই বাকি)';
+    } else if (isRateLimited) {
       securityBadgeLabel = 'রেট লিমিট সুরক্ষা (HTTP 429)';
     } else if (_lastErrorCode == 'forged') {
       securityBadgeLabel = 'জালিয়াতি প্রতিরোধ (Invalid Signature)';
@@ -673,13 +684,15 @@ class _QrAttendanceScreenState extends State<QrAttendanceScreen> {
                 )
               else
                 Icon(
-                  isSecurityAlert
-                      ? Icons.gpp_bad_outlined
-                      : !isSuccess
-                          ? Icons.error_outline
-                          : _lastDuplicate
-                              ? Icons.info_outline
-                              : Icons.check_circle,
+                  _lastOfflineQueued
+                      ? Icons.cloud_upload_outlined
+                      : isSecurityAlert
+                          ? Icons.gpp_bad_outlined
+                          : !isSuccess
+                              ? Icons.error_outline
+                              : _lastDuplicate
+                                  ? Icons.info_outline
+                                  : Icons.check_circle,
                   color: accentColor,
                   size: 28,
                 ),

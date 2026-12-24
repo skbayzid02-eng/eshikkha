@@ -22,13 +22,15 @@ class GuardianCommunicationScreen extends StatefulWidget {
 }
 
 class _GuardianCommunicationScreenState extends State<GuardianCommunicationScreen> {
-  static const _storageKey = 'guardian_sent_messages_v1';
-
   int? _selectedClassId;
   int? _selectedSectionId;
   List<StudentModel> _students = [];
   bool _loadingStudents = false;
+  String? _studentsError;
+
   List<Map<String, dynamic>> _sentMessages = [];
+  bool _loadingMessages = false;
+  String? _messagesError;
 
   static const _templates = [
     ('অনুপস্থিতি সংক্রান্ত', 'আপনার সন্তান আজ ক্লাসে অনুপস্থিত রয়েছে। অনুগ্রহ করে অনুপস্থিতির কারণ জানান।'),
@@ -58,26 +60,6 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
     }
   }
 
-  void _loadSentMessages() {
-    final saved = OfflineSyncManager.readLocalJsonList(_storageKey);
-    if (saved != null) {
-      _sentMessages = saved;
-    } else {
-      _sentMessages = [
-        {
-          'id': 'gm_1',
-          'student_name': 'তানভীর আহমেদ',
-          'guardian_name': 'মোঃ রফিকুল ইসলাম',
-          'guardian_phone': '01711-000000',
-          'category': 'চমৎকার অগ্রগতি',
-          'message': 'আজকের ক্লাস টেস্টে চমৎকার ফলাফল করেছে।',
-          'sent_at': 'গতকাল, ০২:৩০ PM',
-          'status': 'synced',
-        },
-      ];
-    }
-  }
-
   AcademicClassModel? get _currentClass {
     for (final c in widget.classes) {
       if (c.id == _selectedClassId) return c;
@@ -85,8 +67,50 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
     return null;
   }
 
+  Future<void> _loadSentMessages() async {
+    setState(() {
+      _loadingMessages = true;
+      _messagesError = null;
+    });
+    final res = await TeacherApiService.getGuardianMessages();
+    if (!mounted) return;
+
+    // Also include any pending offline guardian_message items from outbox
+    final pendingOutbox = OfflineSyncManager.getOutbox()
+        .where((i) => i['entity_type'] == 'guardian_message')
+        .map((i) {
+          final p = i['payload'] is Map<String, dynamic>
+              ? i['payload'] as Map<String, dynamic>
+              : const <String, dynamic>{};
+          return <String, dynamic>{
+            'id': i['client_mutation_id'] ?? 'pending',
+            'student_id': p['student_id'],
+            'student_name': p['student_name'] ?? 'শিক্ষার্থী #${p['student_id'] ?? ''}',
+            'guardian_name': p['guardian_name'] ?? 'অভিভাবক',
+            'category': p['category'] ?? 'অভিভাবক যোগাযোগ',
+            'message': p['message'] ?? '',
+            'sent_at': i['client_updated_at'] ?? 'অপেক্ষায়',
+            'status': 'pending',
+          };
+        })
+        .toList();
+
+    setState(() {
+      _loadingMessages = false;
+      if (res.success && res.data != null) {
+        _sentMessages = [...pendingOutbox, ...res.data!];
+      } else {
+        _sentMessages = pendingOutbox;
+        _messagesError = res.message;
+      }
+    });
+  }
+
   Future<void> _loadStudents() async {
-    setState(() => _loadingStudents = true);
+    setState(() {
+      _loadingStudents = true;
+      _studentsError = null;
+    });
     final res = await TeacherApiService.getStudents(
       classId: _selectedClassId,
       sectionId: _selectedSectionId,
@@ -94,38 +118,11 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
     if (!mounted) return;
     setState(() {
       _loadingStudents = false;
-      if (res.success && res.data != null && res.data!.isNotEmpty) {
+      if (res.success && res.data != null) {
         _students = res.data!;
       } else {
-        _students = [
-          StudentModel(
-            id: 101,
-            name: 'তানভীর আহমেদ',
-            rollNumber: 1,
-            academicClassId: _selectedClassId,
-            className: _currentClass?.name ?? 'দশম শ্রেণি',
-            guardianName: 'মোঃ রফিকুল ইসলাম',
-            guardianPhone: '01711-000001',
-          ),
-          StudentModel(
-            id: 102,
-            name: 'সাদিয়া আফরিন',
-            rollNumber: 2,
-            academicClassId: _selectedClassId,
-            className: _currentClass?.name ?? 'দশম শ্রেণি',
-            guardianName: 'মিসেস সালমা খাতুন',
-            guardianPhone: '01711-000002',
-          ),
-          StudentModel(
-            id: 103,
-            name: 'রাফিউল করিম',
-            rollNumber: 5,
-            academicClassId: _selectedClassId,
-            className: _currentClass?.name ?? 'দশম শ্রেণি',
-            guardianName: 'মোঃ কামরুল ইসলাম',
-            guardianPhone: '01711-000005',
-          ),
-        ];
+        _students = [];
+        _studentsError = res.message;
       }
     });
   }
@@ -133,6 +130,7 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
   void _openComposeModal(StudentModel student, {String? initialMessage}) {
     final msgCtrl = TextEditingController(text: initialMessage ?? '');
     String selectedCategory = 'অনুপস্থিতি সংক্রান্ত';
+    bool sending = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -148,9 +146,9 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
+                const Text(
                   'অভিভাবককে বার্তা পাঠান',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -195,51 +193,53 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
                 ),
                 const SizedBox(height: 14),
                 ElevatedButton.icon(
-                  onPressed: () {
-                    final text = msgCtrl.text.trim();
-                    if (text.isEmpty) return;
-                    final isOnline = OfflineSyncManager.status.value.isOnline;
-                    final record = {
-                      'id': 'gm_${DateTime.now().millisecondsSinceEpoch}',
-                      'student_id': student.id,
-                      'student_name': student.name,
-                      'guardian_name': student.guardianName ?? 'অভিভাবক',
-                      'guardian_phone': student.guardianPhone ?? '-',
-                      'category': selectedCategory,
-                      'message': text,
-                      'sent_at': 'এইমাত্র',
-                      'status': isOnline ? 'synced' : 'pending',
-                    };
-                    setState(() => _sentMessages.insert(0, record));
-                    OfflineSyncManager.saveLocalJsonList(_storageKey, _sentMessages);
-                    if (isOnline) {
-                      OfflineSyncManager.recordSyncedItem(
-                        entityType: 'guardian_message',
-                        title: 'অভিভাবক বার্তা: ${student.name}',
-                        detail: text,
-                      );
-                    } else {
-                      OfflineSyncManager.enqueueMutation(
-                        entityType: 'guardian_message',
-                        title: 'অভিভাবক বার্তা: ${student.name}',
-                        detail: text,
-                        payload: record,
-                      );
-                    }
-                    Navigator.of(ctx).pop();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        behavior: SnackBarBehavior.floating,
-                        backgroundColor: const Color(0xFF059669),
-                        content: Text(
-                          isOnline
-                              ? '${student.name}-এর অভিভাবকের কাছে বার্তা পাঠানো হয়েছে!'
-                              : 'অফলাইনে সংরক্ষিত — নেট ফিরলে অভিভাবকের কাছে সিঙ্ক হবে।',
-                        ),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.send_rounded, size: 18),
+                  onPressed: sending
+                      ? null
+                      : () async {
+                          final text = msgCtrl.text.trim();
+                          if (text.isEmpty) return;
+                          setSheetState(() => sending = true);
+
+                          final res = await TeacherApiService.sendGuardianMessage(
+                            studentId: student.id,
+                            category: selectedCategory,
+                            message: text,
+                          );
+
+                          if (!ctx.mounted) return;
+                          setSheetState(() => sending = false);
+
+                          if (res.success || res.isOfflinePending) {
+                            Navigator.of(ctx).pop();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: res.isOfflinePending
+                                      ? const Color(0xFFD97706)
+                                      : const Color(0xFF059669),
+                                  content: Text(res.message),
+                                ),
+                              );
+                              await _loadSentMessages();
+                            }
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                backgroundColor: const Color(0xFFDC2626),
+                                content: Text(res.message),
+                              ),
+                            );
+                          }
+                        },
+                  icon: sending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send_rounded, size: 18),
                   label: const Text('অভিভাবককে পাঠান', style: TextStyle(fontWeight: FontWeight.bold)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF059669),
@@ -252,6 +252,27 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(String status) {
+    final bool isPending = status == 'pending';
+    final bool isRead = status == 'read';
+    final Color bg = isPending
+        ? const Color(0xFFFEF3C7)
+        : (isRead ? const Color(0xFFDBEAFE) : const Color(0xFFECFDF5));
+    final Color fg = isPending
+        ? const Color(0xFF92400E)
+        : (isRead ? const Color(0xFF1D4ED8) : const Color(0xFF065F46));
+    final String label = isPending ? 'অপেক্ষায় (Pending)' : (isRead ? 'পঠিত ✓✓' : 'পৌঁছেছে ✓');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: fg),
       ),
     );
   }
@@ -269,6 +290,15 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
             TeacherLanguage.t('Guardian Communication', 'অভিভাবক যোগাযোগ'),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
           ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                _loadStudents();
+                _loadSentMessages();
+              },
+            ),
+          ],
           bottom: TabBar(
             labelColor: const Color(0xFF059669),
             unselectedLabelColor: const Color(0xFF64748B),
@@ -342,101 +372,131 @@ class _GuardianCommunicationScreenState extends State<GuardianCommunicationScree
                 Expanded(
                   child: _loadingStudents
                       ? const Center(child: CircularProgressIndicator(color: Color(0xFF059669)))
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(14),
-                          itemCount: _students.length,
-                          itemBuilder: (_, idx) {
-                            final st = _students[idx];
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor: const Color(0xFFECFDF5),
-                                  child: Text(
-                                    '#${st.rollNumber}',
-                                    style: const TextStyle(
-                                      color: Color(0xFF059669),
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
+                      : _studentsError != null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.cloud_off_rounded, size: 46, color: Color(0xFF94A3B8)),
+                                    const SizedBox(height: 10),
+                                    Text(_studentsError!, textAlign: TextAlign.center),
+                                    const SizedBox(height: 12),
+                                    ElevatedButton.icon(
+                                      onPressed: _loadStudents,
+                                      icon: const Icon(Icons.refresh, size: 16),
+                                      label: const Text('পুনরায় চেষ্টা করুন'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF059669),
+                                        foregroundColor: Colors.white,
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                title: Text(st.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                subtitle: Text(
-                                  'অভিভাবক: ${st.guardianName ?? 'তথ্য নেই'} • ${st.guardianPhone ?? '-'}',
-                                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                                ),
-                                trailing: ElevatedButton.icon(
-                                  onPressed: () => _openComposeModal(st),
-                                  icon: const Icon(Icons.message_outlined, size: 15),
-                                  label: const Text('বার্তা', style: TextStyle(fontSize: 12)),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF059669),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  ),
+                                  ],
                                 ),
                               ),
-                            );
-                          },
-                        ),
+                            )
+                          : _students.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    'এই শ্রেণিতে কোনো শিক্ষার্থী পাওয়া যায়নি।',
+                                    style: TextStyle(color: Color(0xFF64748B)),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  padding: const EdgeInsets.all(14),
+                                  itemCount: _students.length,
+                                  itemBuilder: (_, idx) {
+                                    final st = _students[idx];
+                                    return Card(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      child: ListTile(
+                                        leading: CircleAvatar(
+                                          backgroundColor: const Color(0xFFECFDF5),
+                                          child: Text(
+                                            '#${st.rollNumber}',
+                                            style: const TextStyle(
+                                              color: Color(0xFF059669),
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                        title: Text(st.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                        subtitle: Text(
+                                          'অভিভাবক: ${st.guardianName ?? 'তথ্য নেই'} • ${st.guardianPhone ?? '-'}',
+                                          style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                        ),
+                                        trailing: ElevatedButton.icon(
+                                          onPressed: () => _openComposeModal(st),
+                                          icon: const Icon(Icons.message_outlined, size: 15),
+                                          label: const Text('বার্তা', style: TextStyle(fontSize: 12)),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFF059669),
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                 ),
               ],
             ),
-            ListView.builder(
-              padding: const EdgeInsets.all(14),
-              itemCount: _sentMessages.length,
-              itemBuilder: (_, idx) {
-                final m = _sentMessages[idx];
-                final isPending = m['status'] == 'pending';
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${m['student_name']} → ${m['guardian_name']}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            _loadingMessages
+                ? const Center(child: CircularProgressIndicator(color: Color(0xFF059669)))
+                : _sentMessages.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            _messagesError ?? 'এখনো কোনো অভিভাবক বার্তা পাঠানো হয়নি।',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Color(0xFF64748B)),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: _sentMessages.length,
+                        itemBuilder: (_, idx) {
+                          final m = _sentMessages[idx];
+                          final status = (m['status'] ?? 'delivered').toString();
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${m['student_name']} → ${m['guardian_name']}',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                        ),
+                                      ),
+                                      _buildStatusChip(status),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${m['category']} • ${m['sent_at'] ?? ''}',
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    (m['message'] ?? '').toString(),
+                                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
+                                  ),
+                                ],
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: isPending ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isPending ? 'অপেক্ষায়' : 'পাঠানো হয়েছে',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: isPending ? const Color(0xFF92400E) : const Color(0xFF065F46),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${m['category']} • ${m['sent_at']}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          (m['message'] ?? '').toString(),
-                          style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+                          );
+                        },
+                      ),
           ],
         ),
       ),

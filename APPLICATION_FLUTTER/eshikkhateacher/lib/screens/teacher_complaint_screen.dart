@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../localization/teacher_language.dart';
 import '../services/complaint_file_picker.dart';
 import '../services/teacher_api_service.dart';
 
@@ -19,7 +20,6 @@ class _TeacherComplaintScreenState extends State<TeacherComplaintScreen> {
   final _subjectCtrl = TextEditingController();
   final _descriptionCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
-  final _filePathCtrl = TextEditingController();
 
   String _problemArea = 'শিক্ষক অ্যাপ সমস্যা';
   String _category = 'app_issue';
@@ -63,7 +63,6 @@ class _TeacherComplaintScreenState extends State<TeacherComplaintScreen> {
     _subjectCtrl.dispose();
     _descriptionCtrl.dispose();
     _phoneCtrl.dispose();
-    _filePathCtrl.dispose();
     super.dispose();
   }
 
@@ -90,55 +89,66 @@ class _TeacherComplaintScreenState extends State<TeacherComplaintScreen> {
     );
   }
 
+  int get _totalPickedBytes =>
+      _pickedFiles.fold<int>(0, (sum, item) => sum + item.sizeBytes);
+
   Future<void> _pickMedia() async {
-    if (_pickedFiles.length >= 5) {
+    if (_pickedFiles.length >= kMaxComplaintAttachments) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('সর্বোচ্চ ৫টি ছবি/ভিডিও/ফাইল যুক্ত করা যাবে।')),
+        const SnackBar(content: Text('সর্বোচ্চ ৫টি ছবি/PDF/ভিডিও ফাইল যুক্ত করা যাবে।')),
       );
       return;
     }
 
-    if (supportsBrowserFilePicker) {
+    try {
       final picked = await pickComplaintFileFromDevice();
-      if (picked != null && mounted) {
-        setState(() => _pickedFiles.add(picked));
-      }
-      return;
-    }
+      if (picked == null || !mounted) return;
 
-    // On mobile/desktop IO without external file_picker plugin, let user provide a local file path
-    _filePathCtrl.clear();
-    final path = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('ছবি / ভিডিও ফাইল পাথ দিন', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        content: TextField(
-          controller: _filePathCtrl,
-          decoration: const InputDecoration(
-            hintText: '/storage/emulated/0/DCIM/screenshot.jpg',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('বাতিল')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, _filePathCtrl.text.trim()),
-            child: const Text('যুক্ত করুন'),
-          ),
-        ],
-      ),
-    );
-
-    if (path != null && path.isNotEmpty) {
-      final picked = await readComplaintFileFromPath(path);
-      if (!mounted) return;
-      if (picked != null) {
-        setState(() => _pickedFiles.add(picked));
-      } else {
+      if (picked.sizeBytes > kMaxComplaintFileBytes) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ফাইলটি পাওয়া যায়নি বা ২৫ MB-এর বেশি।')),
+          const SnackBar(
+            backgroundColor: Color(0xFFDC2626),
+            content: Text('প্রতিটি ফাইলের আকার সর্বোচ্চ ১০ মেগাবাইট (10 MB) হতে পারবে।'),
+          ),
         );
+        return;
       }
+
+      if (_totalPickedBytes + picked.sizeBytes > kMaxTotalComplaintBytes) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFFDC2626),
+            content: Text('সব ফাইল মিলিয়ে মোট আকার সর্বোচ্চ ২০ মেগাবাইট (20 MB) হতে পারবে।'),
+          ),
+        );
+        return;
+      }
+
+      setState(() => _pickedFiles.add(picked));
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.message ?? 'ফাইল নির্বাচন করা যায়নি।'),
+        ),
+      );
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text(e.message),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFDC2626),
+          content: Text('ফাইল নির্বাচন করতে সমস্যা হয়েছে।'),
+        ),
+      );
     }
   }
 
@@ -179,7 +189,10 @@ class _TeacherComplaintScreenState extends State<TeacherComplaintScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('অভিযোগ ও সাপোর্ট বক্স', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        title: Text(
+          TeacherLanguage.t('Complaint & Support Box', 'অভিযোগ ও সাপোর্ট বক্স'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        ),
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         actions: [
@@ -426,7 +439,7 @@ class _TeacherComplaintScreenState extends State<TeacherComplaintScreen> {
               ..._complaints.map((cmp) {
                 final status = (cmp['status'] ?? 'open').toString();
                 final statusLabel = (cmp['status_label'] ?? status).toString();
-                final resolution = (cmp['resolution_summary'] ?? '').toString();
+                final resolution = (cmp['resolution_summary'] ?? cmp['admin_reply'] ?? '').toString();
                 final attachments = (cmp['attachments'] as List?) ?? [];
                 final isResolved = status == 'resolved' || status == 'closed';
 

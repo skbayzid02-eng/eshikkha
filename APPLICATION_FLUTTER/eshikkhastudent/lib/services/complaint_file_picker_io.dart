@@ -28,7 +28,10 @@ Future<PickedComplaintFile?> readComplaintFileFromPath(String filePath) async {
     'webm' => 'video/webm',
     '3gp' => 'video/3gpp',
     'mkv' => 'video/x-matroska',
+    'avi' => 'video/x-msvideo',
     'pdf' => 'application/pdf',
+    'doc' => 'application/msword',
+    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     _ => 'application/octet-stream',
   };
 

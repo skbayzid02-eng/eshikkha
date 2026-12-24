@@ -32,6 +32,10 @@ Future<StudentHttpResult> studentHttpGet(
   final textPromise = response.callMethod<JSPromise<JSString>>('text'.toJS);
   final responseText = (await textPromise.toDart.timeout(timeout)).toDart;
 
+  if (statusCode == 401 && hasAuthorizationHeader(headers)) {
+    onUnauthorizedHttpResponse?.call();
+  }
+
   return StudentHttpResult(statusCode: statusCode, body: responseText);
 }
 
@@ -64,6 +68,10 @@ Future<StudentHttpResult> studentHttpPost(
       : 0;
   final textPromise = response.callMethod<JSPromise<JSString>>('text'.toJS);
   final responseText = (await textPromise.toDart.timeout(timeout)).toDart;
+
+  if (statusCode == 401 && hasAuthorizationHeader(headers)) {
+    onUnauthorizedHttpResponse?.call();
+  }
 
   return StudentHttpResult(statusCode: statusCode, body: responseText);
 }

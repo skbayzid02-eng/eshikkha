@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 import '../models/child_model.dart';
+import '../services/api_service.dart';
 import 'academic_details_screen.dart';
 import 'attendance_detail_screen.dart';
 import 'guardian_notification_screen.dart';
@@ -24,105 +25,100 @@ class ChildDetailScreen extends StatefulWidget {
 class _ChildDetailScreenState extends State<ChildDetailScreen> {
   late ChildSummary _currentChild;
   bool _isFeePaid = false;
+  bool _isRefreshing = false;
+  String? _dashboardError;
+  int _loadRequestId = 0;
 
   @override
   void initState() {
     super.initState();
     _currentChild = widget.child;
+    _loadChildDashboard(_currentChild.studentId);
+  }
+
+  Future<void> _loadChildDashboard(int studentId) async {
+    final requestId = ++_loadRequestId;
+    if (mounted) {
+      setState(() {
+        _isRefreshing = true;
+        _dashboardError = null;
+      });
+    }
+
+    final data = await ApiService.getChildDashboard(studentId);
+    if (!mounted || requestId != _loadRequestId) return;
+
+    if (data['success'] == true) {
+      final st = data['student'] is Map ? Map<String, dynamic>.from(data['student'] as Map) : <String, dynamic>{};
+      final cls = (st['academic_class'] ?? st['class']) is Map
+          ? Map<String, dynamic>.from((st['academic_class'] ?? st['class']) as Map)
+          : <String, dynamic>{};
+      final sec = st['section'] is Map ? Map<String, dynamic>.from(st['section'] as Map) : <String, dynamic>{};
+      final inst = st['institution'] is Map ? Map<String, dynamic>.from(st['institution'] as Map) : <String, dynamic>{};
+
+      final gpa = (data['overall_gpa'] as num?)?.toDouble() ?? _currentChild.latestGpa;
+      final dueCount = (data['unpaid_fees_count'] as num?)?.toInt() ?? _currentChild.dueFeesCount;
+      final dueAmount = (data['unpaid_fees_amount'] as num?)?.toDouble() ?? _currentChild.dueFeesAmount;
+      final attToday = (data['attendance_today'] ?? _currentChild.todayAttendanceStatus).toString();
+      final attRate = (data['attendance_rate'] as num?)?.toDouble();
+
+      setState(() {
+        _currentChild = ChildSummary(
+          studentId: int.tryParse(st['id']?.toString() ?? '') ?? _currentChild.studentId,
+          admissionNumber: (st['admission_number'] ?? _currentChild.admissionNumber).toString(),
+          rollNumber: int.tryParse(st['roll_number']?.toString() ?? '') ?? _currentChild.rollNumber,
+          relationship: (data['relationship'] ?? _currentChild.relationship).toString(),
+          photo: (st['photo_url'] ?? st['photo'] ?? _currentChild.photo).toString(),
+          name: (st['name'] ?? _currentChild.name).toString(),
+          institutionName: (inst['name'] ?? _currentChild.institutionName).toString(),
+          institutionType: (inst['type'] ?? _currentChild.institutionType).toString(),
+          institutionCode: (inst['code'] ?? _currentChild.institutionCode).toString(),
+          classOrSemester: (cls['name'] ?? _currentChild.classOrSemester).toString(),
+          section: (sec['name'] ?? _currentChild.section).toString(),
+          todayAttendanceStatus: attToday,
+          todayAttendanceTime: attRate != null
+              ? '${attRate.toStringAsFixed(1)}% Overall'
+              : _currentChild.todayAttendanceTime,
+          latestGpa: gpa,
+          latestGrade: gpa <= 0 ? 'N/A' : (gpa >= 5.0 ? 'A+' : (gpa >= 4.0 ? 'A' : (gpa >= 3.5 ? 'A-' : 'B'))),
+          examTitle: _currentChild.examTitle,
+          dueFeesCount: dueCount,
+          dueFeesAmount: dueAmount,
+          newNoticesCount: data['notices'] is List ? (data['notices'] as List).length : _currentChild.newNoticesCount,
+          newMessagesCount: data['messages'] is List ? (data['messages'] as List).length : _currentChild.newMessagesCount,
+        );
+        _isFeePaid = dueAmount <= 0 && dueCount == 0;
+        _isRefreshing = false;
+        _dashboardError = null;
+      });
+    } else {
+      setState(() {
+        _isRefreshing = false;
+        _dashboardError = data['message']?.toString();
+      });
+    }
   }
 
   void _switchChild(ChildSummary newChild) {
     setState(() {
       _currentChild = newChild;
       _isFeePaid = false;
+      _dashboardError = null;
     });
+    _loadChildDashboard(newChild.studentId);
   }
 
   void _showPaymentModal() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              left: 24,
-              right: 24,
-              top: 24,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(2)),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'bKash Payment Gateway',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Total Fee: ৳ ${_currentChild.dueFeesAmount.toInt()}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 15, color: Color(0xFFD81B60), fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 20),
-
-                  const TextField(
-                    decoration: InputDecoration(
-                      labelText: 'bKash Account Number',
-                      prefixIcon: Icon(Icons.phone_android),
-                      hintText: '01XXXXXXXXX',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const TextField(
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: 'bKash PIN',
-                      prefixIcon: Icon(Icons.pin),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      setState(() {
-                        _isFeePaid = true;
-                      });
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('${AppStrings.tr('payment_success')}BKX9481729'),
-                          backgroundColor: const Color(0xFF059669),
-                        ),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFD81B60),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: const Text('Confirm Payment', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StudentFeesScreen(
+          studentId: _currentChild.studentId,
+          studentName: _currentChild.name,
+          isGuardianMode: true,
+        ),
+      ),
+    ).then((_) => _loadChildDashboard(_currentChild.studentId));
   }
 
   @override
@@ -137,6 +133,11 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             actions: [
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded, color: Color(0xFF2563EB)),
+                tooltip: AppLanguage.t('Refresh Child Data', 'সন্তানের তথ্য রিফ্রেশ করুন'),
+                onPressed: _isRefreshing ? null : () => _loadChildDashboard(_currentChild.studentId),
+              ),
               IconButton(
                 icon: const Icon(Icons.notifications_active_outlined, color: Color(0xFF2563EB)),
                 tooltip: AppLanguage.t('Child Update Notifications', 'সন্তানের আপডেট নোটিফিকেশন'),
@@ -186,13 +187,40 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
               ),
             ],
           ),
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Digital Student ID Card
-                _buildDigitalIdCard(),
+          body: RefreshIndicator(
+            onRefresh: () => _loadChildDashboard(_currentChild.studentId),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_isRefreshing) const LinearProgressIndicator(minHeight: 2),
+                  if (_dashboardError != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFCA5A5)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _dashboardError!,
+                              style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  // Digital Student ID Card
+                  _buildDigitalIdCard(),
                 const SizedBox(height: 12),
 
                 // Button to open Student Portal directly
@@ -238,6 +266,7 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
                 _buildMessagesCard(),
               ],
             ),
+          ),
           ),
         );
       },
@@ -346,6 +375,7 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
             builder: (_) => AttendanceDetailScreen(
               studentId: _currentChild.studentId,
               studentName: _currentChild.name,
+              isGuardian: true,
             ),
           ),
         );

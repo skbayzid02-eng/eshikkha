@@ -16,6 +16,9 @@ Future<StudentHttpResult> studentHttpGet(
     });
     final response = await request.close().timeout(timeout);
     final body = await response.transform(utf8.decoder).join().timeout(timeout);
+    if (response.statusCode == 401 && hasAuthorizationHeader(headers)) {
+      onUnauthorizedHttpResponse?.call();
+    }
     return StudentHttpResult(statusCode: response.statusCode, body: body);
   } finally {
     client.close(force: true);
@@ -39,6 +42,9 @@ Future<StudentHttpResult> studentHttpPost(
     }
     final response = await request.close().timeout(timeout);
     final resBody = await response.transform(utf8.decoder).join().timeout(timeout);
+    if (response.statusCode == 401 && hasAuthorizationHeader(headers)) {
+      onUnauthorizedHttpResponse?.call();
+    }
     return StudentHttpResult(statusCode: response.statusCode, body: resBody);
   } finally {
     client.close(force: true);

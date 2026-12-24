@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
 import '../services/teacher_api_service.dart';
 
 class TeacherLeaveScreen extends StatefulWidget {
@@ -18,6 +19,7 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
 
   Map<String, dynamic> _summary = const {};
   Map<String, dynamic> _byType = const {};
+  Map<String, dynamic> _policy = const {};
   List<Map<String, dynamic>> _leaves = const [];
 
   @override
@@ -44,6 +46,7 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
         final d = res.data!;
         _summary = (d['summary'] as Map<String, dynamic>?) ?? const {};
         _byType = (d['by_type'] as Map<String, dynamic>?) ?? const {};
+        _policy = (d['policy'] as Map<String, dynamic>?) ?? const {};
         _leaves = (d['leaves'] is List ? d['leaves'] as List : const [])
             .whereType<Map<String, dynamic>>()
             .toList();
@@ -128,10 +131,18 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () async {
+                            final allowBackdated = _policy['allow_backdated_leave'] == true;
+                            final maxBackDays = _intVal(_policy, 'max_backdated_days');
+                            final today = DateUtils.dateOnly(DateTime.now());
+                            final minStart = allowBackdated
+                                ? (maxBackDays > 0
+                                    ? today.subtract(Duration(days: maxBackDays))
+                                    : DateTime(2024))
+                                : today;
                             final picked = await showDatePicker(
                               context: ctx,
-                              initialDate: startDate,
-                              firstDate: DateTime(2024),
+                              initialDate: startDate.isBefore(minStart) ? minStart : startDate,
+                              firstDate: minStart,
                               lastDate: DateTime(2030),
                             );
                             if (picked != null) {
@@ -278,9 +289,9 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'ছুটির আবেদন',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          TeacherLanguage.t('Leave Application', 'ছুটির আবেদন'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
           DropdownButtonHideUnderline(
@@ -309,7 +320,7 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
         foregroundColor: Colors.white,
         onPressed: _openApplyLeaveModal,
         icon: const Icon(Icons.add),
-        label: const Text('ছুটির আবেদন করুন'),
+        label: Text(TeacherLanguage.t('Apply for Leave', 'ছুটির আবেদন করুন')),
       ),
       body: Align(
         alignment: Alignment.topCenter,
@@ -572,6 +583,18 @@ class _TeacherLeaveScreenState extends State<TeacherLeaveScreen> {
                                           style: const TextStyle(
                                             fontSize: 11,
                                             color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                      if (l['admin_remarks'] != null &&
+                                          l['admin_remarks'].toString().trim().isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'অ্যাডমিনের মন্তব্য: ${l['admin_remarks']}',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: statusColor,
                                           ),
                                         ),
                                       ],

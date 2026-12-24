@@ -4,6 +4,7 @@ import '../localization/teacher_language.dart';
 import '../models/activity_models.dart';
 import '../models/teacher_profile.dart';
 import '../services/teacher_api_service.dart';
+import 'auto_bell_routine_screen.dart';
 import 'teacher_settings_screen.dart';
 
 class TeacherMoreTab extends StatefulWidget {
@@ -226,6 +227,15 @@ class _TeacherMoreTabState extends State<TeacherMoreTab> {
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
+          IconButton(
+            tooltip: TeacherLanguage.t('Auto Bell & Class Routine', 'অটো বেল ও ক্লাস রুটিন'),
+            icon: const Icon(Icons.alarm_rounded),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AutoBellRoutineScreen()),
+              );
+            },
+          ),
           IconButton(
             tooltip: TeacherLanguage.t('App Settings & Language', 'অ্যাপ সেটিংস ও ভাষা'),
             icon: const Icon(Icons.settings_outlined),

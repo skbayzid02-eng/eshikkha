@@ -11,61 +11,131 @@ class AddChildScreen extends StatefulWidget {
 
 class _AddChildScreenState extends State<AddChildScreen> {
   int _currentStep = 1;
-  final _studentIdController = TextEditingController(text: 'RCS-ADM-2024-008');
-  final _otpController = TextEditingController(text: '123456');
+  final _studentIdController = TextEditingController();
+  final _otpController = TextEditingController();
 
   bool _isLoading = false;
+  String? _errorMessage;
   Map<String, dynamic>? _previewData;
   String _selectedRelationship = 'father';
 
-  // Step 2: Lookup Student & Institution Info
-  Future<void> _lookupStudent() async {
-    final q = _studentIdController.text.trim();
-    if (q.isEmpty) return;
+  @override
+  void dispose() {
+    _studentIdController.dispose();
+    _otpController.dispose();
+    super.dispose();
+  }
 
-    setState(() => _isLoading = true);
+  // Step 2: Lookup Student & Institution Info (real server lookup only)
+  Future<void> _lookupStudent() async {
+    if (_isLoading) return;
+    final q = _studentIdController.text.trim();
+    if (q.isEmpty) {
+      setState(() {
+        _errorMessage = AppLanguage.isBangla
+            ? 'দয়া করে শিক্ষার্থীর সঠিক Admission Number লিখুন।'
+            : 'Please enter the Student Admission Number.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     final data = await ApiService.lookupStudent(q);
+    if (!mounted) return;
     setState(() {
       _isLoading = false;
       if (data != null) {
         _previewData = data;
         _currentStep = 2; // Move to preview & relationship step
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Student ID not found. Please verify and try again.')),
-        );
+        _errorMessage = ApiService.lastGuardianError ??
+            (AppLanguage.isBangla
+                ? 'প্রদত্ত Admission Number দিয়ে কোনো শিক্ষার্থী পাওয়া যায়নি।'
+                : 'Student ID not found. Please verify and try again.');
       }
     });
   }
 
-  // Step 4: Request Link & Send OTP
+  // Step 4: Request Link & Send Server-Generated OTP (strictly verifies API response)
   Future<void> _sendOtp() async {
-    if (_previewData == null) return;
-    setState(() => _isLoading = true);
-    await ApiService.requestLink(_previewData!['id'], _selectedRelationship);
+    if (_isLoading || _previewData == null) return;
+    const validRelationships = {'father', 'mother', 'guardian'};
+    if (!validRelationships.contains(_selectedRelationship)) {
+      setState(() {
+        _errorMessage = AppLanguage.isBangla
+            ? 'সঠিক সম্পর্ক নির্বাচন করুন (Father, Mother অথবা Guardian)।'
+            : 'Please select a valid relationship (Father, Mother, or Guardian).';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    final sent = await ApiService.requestLink(
+      int.tryParse(_previewData!['id'].toString()) ?? 0,
+      _selectedRelationship,
+    );
+    if (!mounted) return;
     setState(() {
       _isLoading = false;
-      _currentStep = 3; // Move to OTP step
+      if (sent) {
+        _otpController.clear();
+        _currentStep = 3; // Move to OTP step only on real server success
+      } else {
+        _errorMessage = ApiService.lastGuardianError ??
+            (AppLanguage.isBangla
+                ? 'ওটিপি (OTP) পাঠানো ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+                : 'Failed to send OTP request. Please try again.');
+      }
     });
   }
 
-  // Step 5: Verify OTP & Add Child to Account
+  // Step 5: Strictly Verify Server OTP & Add Child to Account
   Future<void> _verifyOtpAndConnect() async {
+    if (_isLoading || _previewData == null) return;
     final otp = _otpController.text.trim();
-    if (otp.isEmpty || _previewData == null) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() {
+        _errorMessage = AppLanguage.isBangla
+            ? 'অনুগ্রহ করে ৬ ডিজিটের সঠিক ওটিপি (OTP) কোড লিখুন।'
+            : 'Please enter a valid 6-digit OTP code.';
+      });
+      return;
+    }
 
-    setState(() => _isLoading = true);
-    final success = await ApiService.verifyOtp(_previewData!['id'], otp, _previewData!, _selectedRelationship);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    final success = await ApiService.verifyOtp(
+      int.tryParse(_previewData!['id'].toString()) ?? 0,
+      otp,
+      _previewData!,
+      _selectedRelationship,
+    );
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (success && mounted) {
+    if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppStrings.tr('child_added_success')),
           backgroundColor: const Color(0xFF059669),
         ),
       );
-      Navigator.pop(context, true); // Return to home and reload
+      Navigator.pop(context, true); // Return to home and reload from server
+    } else {
+      setState(() {
+        _errorMessage = ApiService.lastGuardianError ??
+            (AppLanguage.isBangla
+                ? 'প্রদত্ত ওটিপি (OTP) কোডটি সঠিক নয়। আবার চেষ্টা করুন।'
+                : 'Invalid OTP code. Please verify and try again.');
+      });
     }
   }
 
@@ -88,7 +158,31 @@ class _AddChildScreenState extends State<AddChildScreen> {
               children: [
                 // Step Progress Indicator
                 _buildProgressIndicator(),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+
+                if (_errorMessage != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEE2E2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _errorMessage!,
+                            style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 // Step 1: Write Student ID
                 if (_currentStep == 1) _buildStep1(),
@@ -160,13 +254,10 @@ class _AddChildScreenState extends State<AddChildScreen> {
                 labelText: AppStrings.tr('enter_student_id'),
                 prefixIcon: const Icon(Icons.badge_outlined),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                hintText: 'e.g. RCS-ADM-2024-008',
+                hintText: AppLanguage.isBangla
+                    ? 'স্কুলের দেওয়া Admission Number লিখুন'
+                    : 'Enter official Admission Number',
               ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              '💡 Demo IDs: RCS-ADM-2024-008 (School), DRMC-ADM-2024-001 (College), TMKM-ADM-2024-006 (Madrasah), SUST-ADM-2024-202 (University)',
-              style: TextStyle(fontSize: 11, color: Color(0xFF2563EB)),
             ),
             const SizedBox(height: 24),
 
@@ -259,7 +350,7 @@ class _AddChildScreenState extends State<AddChildScreen> {
                   items: [
                     DropdownMenuItem(value: 'father', child: Text(AppStrings.tr('father'))),
                     DropdownMenuItem(value: 'mother', child: Text(AppStrings.tr('mother'))),
-                    DropdownMenuItem(value: 'legal_guardian', child: Text(AppStrings.tr('legal_guardian'))),
+                    DropdownMenuItem(value: 'guardian', child: Text(AppStrings.tr('legal_guardian'))),
                   ],
                   onChanged: (val) => setState(() => _selectedRelationship = val!),
                 ),
@@ -323,18 +414,15 @@ class _AddChildScreenState extends State<AddChildScreen> {
             TextField(
               controller: _otpController,
               keyboardType: TextInputType.number,
+              maxLength: 6,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.bold),
               decoration: InputDecoration(
                 labelText: AppStrings.tr('enter_otp'),
+                hintText: '••••••',
+                counterText: '',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '💡 Demo OTP code: 123456',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: Color(0xFF059669), fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 24),
 

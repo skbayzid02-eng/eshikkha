@@ -16,6 +16,7 @@ class TeacherProfile {
   final int? userId;
   final String name;
   final String employeeId;
+  final String? photo;
   final String designation;
   final String department;
   final String? phone;
@@ -29,6 +30,7 @@ class TeacherProfile {
     this.userId,
     required this.name,
     required this.employeeId,
+    this.photo,
     required this.designation,
     required this.department,
     this.phone,
@@ -39,11 +41,13 @@ class TeacherProfile {
   });
 
   factory TeacherProfile.fromJson(Map<String, dynamic> json) {
+    final rawPhoto = (json['photo'] ?? json['avatar'])?.toString().trim();
     return TeacherProfile(
       id: _asIntOrNull(json['id']),
       userId: _asIntOrNull(json['user_id']),
       name: (json['name'] ?? 'শিক্ষক').toString(),
       employeeId: (json['employee_id'] ?? '').toString(),
+      photo: (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null,
       designation: (json['designation'] ?? 'সহকারী শিক্ষক').toString(),
       department: (json['department'] ?? 'সাধারণ').toString(),
       phone: json['phone']?.toString(),
@@ -59,6 +63,7 @@ class TeacherProfile {
         'user_id': userId,
         'name': name,
         'employee_id': employeeId,
+        'photo': photo,
         'designation': designation,
         'department': department,
         'phone': phone,
@@ -82,6 +87,7 @@ class InstitutionInfo {
   final String? code;
   final String? eiin;
   final String? type;
+  final String? logo;
   final String? address;
   final String? phone;
   final bool hasHostel;
@@ -92,18 +98,21 @@ class InstitutionInfo {
     this.code,
     this.eiin,
     this.type,
+    this.logo,
     this.address,
     this.phone,
     this.hasHostel = false,
   });
 
   factory InstitutionInfo.fromJson(Map<String, dynamic> json) {
+    final rawLogo = (json['logo'] ?? json['logo_url'])?.toString().trim();
     return InstitutionInfo(
       id: _asIntOrNull(json['id']),
       name: (json['name'] ?? 'শিক্ষা প্রতিষ্ঠান').toString(),
       code: json['code']?.toString(),
       eiin: json['eiin']?.toString(),
       type: json['type']?.toString(),
+      logo: (rawLogo != null && rawLogo.isNotEmpty) ? rawLogo : null,
       address: json['address']?.toString(),
       phone: json['phone']?.toString(),
       hasHostel: json['has_hostel'] == true || json['has_hostel'] == 1 || json['has_hostel'] == 'true',
@@ -116,6 +125,7 @@ class InstitutionInfo {
         'code': code,
         'eiin': eiin,
         'type': type,
+        'logo': logo,
         'address': address,
         'phone': phone,
         'has_hostel': hasHostel,

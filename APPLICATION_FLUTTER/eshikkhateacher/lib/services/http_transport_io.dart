@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'http_transport_types.dart';
+import 'teacher_secure_token_storage.dart';
 
 final Map<String, String> _memoryStorage = {};
 bool _diskLoaded = false;
@@ -41,13 +42,23 @@ void _ensureLoaded() {
   try {
     final file = _storageFile();
     if (file.existsSync()) {
-      final decoded = jsonDecode(file.readAsStringSync());
+      final raw = file.readAsStringSync().trim();
+      if (raw.isEmpty) return;
+      final plain = raw.startsWith('encv2:')
+          ? TeacherSecureTokenStorage.decryptPayload(raw)
+          : raw;
+      if (plain == null || plain.isEmpty) return;
+      final decoded = jsonDecode(plain);
       if (decoded is Map) {
         decoded.forEach((k, v) {
           if (k is String && v is String) {
             _memoryStorage[k] = v;
           }
         });
+      }
+      // Migrate legacy plaintext store.json to encrypted format immediately
+      if (!raw.startsWith('encv2:')) {
+        _persistDisk();
       }
     }
   } catch (_) {}
@@ -57,7 +68,8 @@ void _persistDisk() {
   try {
     final file = _storageFile();
     final tmp = File('${file.path}.tmp');
-    tmp.writeAsStringSync(jsonEncode(_memoryStorage), flush: true);
+    final encrypted = TeacherSecureTokenStorage.encryptPayload(jsonEncode(_memoryStorage));
+    tmp.writeAsStringSync(encrypted, flush: true);
     tmp.renameSync(file.path);
   } catch (_) {}
 }
@@ -90,10 +102,10 @@ Future<HttpResponseData> sendHttpRequest({
 }
 
 String defaultServerOrigin() {
-  if (Platform.isAndroid) {
-    return 'http://192.168.0.7/eshikkha/public';
-  }
-  return 'http://eshikkha.test';
+  return const String.fromEnvironment(
+    'ESHIKKHA_API_ORIGIN',
+    defaultValue: 'https://eshikkha.edu.bd',
+  );
 }
 
 String? readLocalValue(String key) {

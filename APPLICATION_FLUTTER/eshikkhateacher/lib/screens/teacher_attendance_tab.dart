@@ -166,7 +166,33 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
     }
   }
 
-  void _markAllPresent() {
+  Future<void> _markAllPresent() async {
+    if (_students.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('সবাইকে উপস্থিত চিহ্নিত করবেন?'),
+        content: Text(
+          'মোট ${_students.length} জন শিক্ষার্থীকে একসাথে উপস্থিত (Present) হিসেবে চিহ্নিত করা হবে।',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('বাতিল'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF059669),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('নিশ্চিত করুন'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() {
       for (final s in _students) {
         s.attendanceStatus = 'present';
@@ -201,20 +227,45 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
     });
   }
 
-  Future<void> _submitAttendance() async {
-    if (_students.isEmpty) return;
+  Future<void> _submitAttendance({bool allowEdit = false}) async {
+    if (_students.isEmpty || _saving) return;
 
-    if (_mode == 'class' && _selectedClassId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('দয়া করে একটি শ্রেণি নির্বাচন করুন।'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
+    if (_mode == 'class') {
+      final selectedClass = _currentClass;
+      if (_selectedClassId == null || selectedClass == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('দয়া করে একটি সঠিক শ্রেণি নির্বাচন করুন।'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      if (_selectedSectionId != null &&
+          !selectedClass.sections.any((s) => s.id == _selectedSectionId)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('নির্বাচিত শাখাটি এই শ্রেণির অন্তর্ভুক্ত নয়।'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      if (_subjectCtrl.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ক্লাসের বিষয়ের নাম লিখুন।'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _saving = true);
+
+    String normalizedStatus(String raw) =>
+        (raw == 'present' || raw == 'absent' || raw == 'late' || raw == 'excused') ? raw : 'present';
 
     final ApiResult<int> res;
     if (_mode == 'gate') {
@@ -222,38 +273,87 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
       final timeStr =
           '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:00';
       final payload = _students
-          .map((s) => {
-                'student_id': s.id,
-                'status': s.attendanceStatus == 'late' ? 'present' : s.attendanceStatus,
-                'is_late': s.attendanceStatus == 'late',
-                'entry_time': timeStr,
-                'gate_number': _gateNumber,
-              })
+          .map((s) {
+            final st = normalizedStatus(s.attendanceStatus);
+            return {
+              'student_id': s.id,
+              'status': st == 'late' ? 'present' : st,
+              'is_late': st == 'late',
+              'entry_time': timeStr,
+              'gate_number': _gateNumber,
+            };
+          })
           .toList();
       res = await TeacherApiService.submitGateAttendance(
         date: _dateString,
+        allowEdit: allowEdit,
         attendances: payload,
       );
     } else {
       final payload = _students
-          .map((s) => {
-                'student_id': s.id,
-                'status': s.attendanceStatus == 'late' ? 'present' : s.attendanceStatus,
-                'is_late': s.attendanceStatus == 'late',
-              })
+          .map((s) {
+            final st = normalizedStatus(s.attendanceStatus);
+            return {
+              'student_id': s.id,
+              'status': st == 'late' ? 'present' : st,
+              'is_late': st == 'late',
+            };
+          })
           .toList();
       res = await TeacherApiService.submitClassAttendance(
         academicClassId: _selectedClassId!,
         sectionId: _selectedSectionId,
-        subjectName: _subjectCtrl.text.trim().isEmpty ? 'সাধারণ ক্লাস' : _subjectCtrl.text.trim(),
+        subjectName: _subjectCtrl.text.trim(),
         periodNumber: _periodNumber,
         date: _dateString,
+        allowEdit: allowEdit,
         attendances: payload,
       );
     }
 
     if (!mounted) return;
     setState(() => _saving = false);
+
+    // Duplicate attendance (409) -> ask explicit Edit confirmation instead of silent duplicate overwrite
+    if (!res.success && res.statusCode == 409 && !allowEdit) {
+      final confirmEdit = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('হাজিরা ইতিমধ্যে জমা দেওয়া হয়েছে'),
+          content: Text(res.message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('বাতিল'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('সংশোধন করে জমা দিন'),
+            ),
+          ],
+        ),
+      );
+      if (confirmEdit == true && mounted) {
+        await _submitAttendance(allowEdit: true);
+      }
+      return;
+    }
+
+    // Offline Pending Sync -> amber Pending notice (NEVER green Final Success)
+    if (res.isOfflinePending) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: const Color(0xFFD97706),
+        ),
+      );
+      return;
+    }
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -733,6 +833,7 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
                               width: 112,
                               child: DropdownButtonFormField<int>(
                                 value: _periodNumber,
+                                isExpanded: true,
                                 decoration: InputDecoration(
                                   labelText: 'পিরিয়ড',
                                   border:
@@ -773,6 +874,7 @@ class _TeacherAttendanceTabState extends State<TeacherAttendanceTab> {
                       else
                         DropdownButtonFormField<String>(
                           value: _gateNumber,
+                          isExpanded: true,
                           decoration: InputDecoration(
                             labelText: 'গেট নম্বর',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),

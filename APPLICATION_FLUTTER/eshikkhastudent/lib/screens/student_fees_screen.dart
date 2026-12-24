@@ -366,7 +366,172 @@ class _StudentFeesScreenState extends State<StudentFeesScreen> {
                   Text('বেশি: ৳${overpaid.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
               ],
             ),
+            if (due > 0) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => _openPayFeeModal(f, due),
+                  icon: const Icon(Icons.payment_rounded, size: 16),
+                  label: Text(
+                    AppLanguage.isBangla
+                        ? 'অনলাইনে পেমেন্ট করুন (৳${due.toStringAsFixed(0)})'
+                        : 'Pay Online (৳${due.toStringAsFixed(0)})',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+
+  void _openPayFeeModal(Map<String, dynamic> fee, double dueAmount) {
+    final phoneCtrl = TextEditingController();
+    final amountCtrl = TextEditingController(text: dueAmount.toStringAsFixed(0));
+    String selectedMethod = 'bKash';
+    bool isSubmitting = false;
+    String? modalError;
+    final idempotencyKey = 'PAY-${widget.studentId ?? ApiService.currentStudentId}-${fee['id']}-${DateTime.now().millisecondsSinceEpoch}';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    fee['title']?.toString() ?? 'ফি পেমেন্ট',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'বকেয়া পরিমাণ: ৳${dueAmount.toStringAsFixed(0)}',
+                    style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  const SizedBox(height: 14),
+                  if (modalError != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(modalError!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12)),
+                    ),
+                  ],
+                  DropdownButtonFormField<String>(
+                    value: selectedMethod,
+                    decoration: InputDecoration(
+                      labelText: AppLanguage.isBangla ? 'পেমেন্ট মাধ্যম' : 'Payment Method',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'bKash', child: Text('bKash')),
+                      DropdownMenuItem(value: 'Nagad', child: Text('Nagad')),
+                      DropdownMenuItem(value: 'Rocket', child: Text('Rocket')),
+                    ],
+                    onChanged: isSubmitting ? null : (v) => setModalState(() => selectedMethod = v ?? 'bKash'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: AppLanguage.isBangla ? 'মোবাইল অ্যাকাউন্ট নম্বর' : 'Mobile Account Number',
+                      hintText: '017XXXXXXXX',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: AppLanguage.isBangla ? 'টাকার পরিমাণ (৳)' : 'Amount (BDT)',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ElevatedButton(
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            final parsedAmount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                            if (parsedAmount <= 0 || parsedAmount > dueAmount) {
+                              setModalState(() {
+                                modalError = AppLanguage.isBangla
+                                    ? '১ থেকে ৳${dueAmount.toStringAsFixed(0)}-এর মধ্যে সঠিক পরিমাণ দিন।'
+                                    : 'Enter an amount between 1 and ${dueAmount.toStringAsFixed(0)}.';
+                              });
+                              return;
+                            }
+                            setModalState(() {
+                              isSubmitting = true;
+                              modalError = null;
+                            });
+                            final res = await ApiService.payStudentFee(
+                              feeId: int.tryParse(fee['id'].toString()) ?? 0,
+                              method: selectedMethod,
+                              accountNumber: phoneCtrl.text.trim(),
+                              amount: parsedAmount,
+                              idempotencyKey: idempotencyKey,
+                              studentId: widget.studentId,
+                              isGuardian: widget.isGuardianMode,
+                            );
+                            if (!ctx.mounted) return;
+                            if (res['success'] == true) {
+                              Navigator.pop(ctx);
+                              await _loadLedger();
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: const Color(0xFF059669),
+                                  content: Text(res['message']?.toString() ?? 'পেমেন্ট সফলভাবে নিশ্চিত হয়েছে!'),
+                                ),
+                              );
+                            } else {
+                              setModalState(() {
+                                isSubmitting = false;
+                                modalError = res['message']?.toString() ?? 'পেমেন্ট নিশ্চিত হয়নি।';
+                              });
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: isSubmitting
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                        : Text(AppLanguage.isBangla ? 'পেমেন্ট নিশ্চিত করুন' : 'Confirm Payment', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -441,6 +606,43 @@ class _StudentFeesScreenState extends State<StudentFeesScreen> {
                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
                   ),
                 ),
+                const SizedBox(height: 6),
+                if (p['receipt_url'] != null && p['receipt_url'].toString().isNotEmpty)
+                  InkWell(
+                    onTap: () async {
+                      final res = await ApiService.downloadPaymentReceipt(
+                        p['receipt_url'].toString(),
+                        receiptNo: p['receipt_no']?.toString() ?? 'receipt',
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          content: Text(res['message']?.toString() ?? ''),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.picture_as_pdf_rounded, size: 12, color: Color(0xFF2563EB)),
+                          const SizedBox(width: 4),
+                          Text(
+                            AppLanguage.isBangla ? 'রসিদ' : 'Receipt',
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
           ],

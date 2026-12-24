@@ -67,6 +67,7 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
       if (res.success && res.data != null) {
         _students = res.data!;
       } else {
+        _students = [];
         _error = res.message;
       }
     });
@@ -75,15 +76,18 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
   void _showStudentDetail(StudentModel student) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Center(
               child: Container(
                 width: 40,
@@ -134,18 +138,49 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
             const SizedBox(height: 16),
             const Divider(),
             const SizedBox(height: 8),
+            const Text(
+              'একাডেমিক তথ্য',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
+            ),
+            const SizedBox(height: 4),
+            _DetailRow(label: 'শ্রেণি', value: student.className ?? 'নির্ধারিত নয়'),
+            if (student.sectionName != null && student.sectionName!.isNotEmpty)
+              _DetailRow(label: 'শাখা', value: student.sectionName!),
             _DetailRow(label: 'রোল নম্বর', value: '#${student.rollNumber}'),
-            if (student.admissionNumber != null && student.admissionNumber!.isNotEmpty)
-              _DetailRow(label: 'ভর্তি আইডি', value: student.admissionNumber!),
-            if (student.guardianName != null && student.guardianName!.isNotEmpty)
-              _DetailRow(label: 'অভিভাবক', value: student.guardianName!),
-            if (student.guardianPhone != null && student.guardianPhone!.isNotEmpty)
-              _DetailRow(label: 'অভিভাবকের ফোন', value: student.guardianPhone!),
+            _DetailRow(
+              label: 'ভর্তি আইডি',
+              value: (student.admissionNumber != null && student.admissionNumber!.isNotEmpty)
+                  ? student.admissionNumber!
+                  : 'দেওয়া নেই',
+            ),
             _DetailRow(
               label: 'আজকের হাজিরা',
               value: _attendanceLabel(student.attendanceStatus),
             ),
+            const SizedBox(height: 10),
+            const Text(
+              'অভিভাবক ও যোগাযোগের তথ্য',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
+            ),
+            const SizedBox(height: 4),
+            _DetailRow(
+              label: 'অভিভাবকের নাম',
+              value: (student.guardianName != null && student.guardianName!.isNotEmpty)
+                  ? student.guardianName!
+                  : 'দেওয়া নেই',
+            ),
+            _DetailRow(
+              label: 'অভিভাবকের ফোন',
+              value: (student.guardianPhone != null && student.guardianPhone!.isNotEmpty)
+                  ? student.guardianPhone!
+                  : 'দেওয়া নেই',
+            ),
+            if (student.phone != null && student.phone!.isNotEmpty)
+              _DetailRow(label: 'শিক্ষার্থীর ফোন', value: student.phone!),
+            if (student.bloodGroup != null && student.bloodGroup!.isNotEmpty)
+              _DetailRow(label: 'রক্তের গ্রুপ', value: student.bloodGroup!),
           ],
+        ),
         ),
       ),
     );
@@ -161,6 +196,8 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
         return 'অনুপস্থিত';
       case 'leave':
         return 'ছুটিতে';
+      case 'not_marked':
+        return 'নেওয়া হয়নি';
       default:
         return status;
     }
@@ -231,6 +268,7 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
                         Expanded(
                           child: TextField(
                             controller: _searchCtrl,
+                            onChanged: (_) => setState(() {}),
                             onSubmitted: (_) => _loadStudents(),
                             decoration: InputDecoration(
                               hintText: 'নাম, রোল বা ভর্তি আইডি দিয়ে খুঁজুন...',
@@ -361,7 +399,24 @@ class _TeacherStudentsTabState extends State<TeacherStudentsTab> {
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(20),
-                              child: Text(_error!, textAlign: TextAlign.center),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.cloud_off_rounded, size: 44, color: Color(0xFF94A3B8)),
+                                  const SizedBox(height: 10),
+                                  Text(_error!, textAlign: TextAlign.center),
+                                  const SizedBox(height: 12),
+                                  ElevatedButton.icon(
+                                    onPressed: _loadStudents,
+                                    icon: const Icon(Icons.refresh, size: 16),
+                                    label: const Text('পুনরায় চেষ্টা করুন'),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF059669),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           )
                         : _students.isEmpty

@@ -73,12 +73,70 @@ class ComplaintApiController extends Controller
             'student_id' => ['nullable', 'integer', 'exists:students,id'],
             'phone' => ['nullable', 'string', 'max:40'],
             'attachments' => ['nullable', 'array', 'max:5'],
-            'attachments.*' => ['file', 'max:25600', 'mimes:jpg,jpeg,png,webp,gif,mp4,mov,webm,3gp,mkv,avi,pdf,doc,docx'],
+            'attachments.*' => ['file', 'max:10240', 'mimes:jpg,jpeg,png,webp,gif,mp4,mov,webm,3gp,mkv,avi,pdf,doc,docx'],
             'attachments_base64' => ['nullable', 'array', 'max:5'],
             'attachments_base64.*.name' => ['nullable', 'string', 'max:200'],
             'attachments_base64.*.mime' => ['nullable', 'string', 'max:120'],
             'attachments_base64.*.data' => ['required_with:attachments_base64', 'string'],
         ]);
+
+        // 183: Enforce strict per-file (10 MB) and combined total (20 MB) limits & safe extensions for Base64 uploads
+        $maxPerFileBytes = 10 * 1024 * 1024;
+        $maxTotalBytes = 20 * 1024 * 1024;
+        $allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mov', 'webm', '3gp', 'mkv', 'avi', 'pdf', 'doc', 'docx'];
+        $totalBytes = 0;
+
+        if ($request->hasFile('attachments')) {
+            foreach ((array) $request->file('attachments') as $uploadedFile) {
+                if ($uploadedFile && $uploadedFile->isValid()) {
+                    $totalBytes += (int) $uploadedFile->getSize();
+                }
+            }
+        }
+
+        if (! empty($validated['attachments_base64'])) {
+            foreach ($validated['attachments_base64'] as $item) {
+                $name = trim((string) ($item['name'] ?? ''));
+                $ext = strtolower((string) pathinfo($name, PATHINFO_EXTENSION));
+                if ($ext !== '' && ! in_array($ext, $allowedExts, true)) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'invalid_attachment_type',
+                        'message' => 'শুধুমাত্র ছবি, PDF বা ভিডিও ফাইল সংযুক্ত করা যাবে।',
+                    ], 422);
+                }
+
+                $rawB64 = (string) ($item['data'] ?? '');
+                if (str_contains($rawB64, ',')) {
+                    $rawB64 = substr($rawB64, strpos($rawB64, ',') + 1);
+                }
+                $decoded = base64_decode($rawB64, true);
+                if ($decoded === false || $decoded === '') {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'invalid_attachment_data',
+                        'message' => 'অবৈধ সংযুক্তি ফাইল ডেটা।',
+                    ], 422);
+                }
+                $size = strlen($decoded);
+                if ($size > $maxPerFileBytes) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'attachment_too_large',
+                        'message' => 'প্রতিটি ফাইলের আকার সর্বোচ্চ ১০ মেগাবাইট (10 MB) হতে পারবে।',
+                    ], 422);
+                }
+                $totalBytes += $size;
+            }
+        }
+
+        if ($totalBytes > $maxTotalBytes) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'total_attachments_too_large',
+                'message' => 'সব সংযুক্তি মিলিয়ে মোট আকার সর্বোচ্চ ২০ মেগাবাইট (20 MB) হতে পারবে।',
+            ], 422);
+        }
 
         $storedAttachments = array_merge(
             $request->hasFile('attachments') ? Complaint::storeUploadedAttachments((array) $request->file('attachments')) : [],

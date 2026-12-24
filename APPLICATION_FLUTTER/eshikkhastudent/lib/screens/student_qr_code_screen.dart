@@ -66,7 +66,8 @@ class _StudentQrCodeScreenState extends State<StudentQrCodeScreen> {
     if (!mounted) return;
     setState(() {
       _loading = false;
-      if (data['success'] == true) {
+      if (data['success'] == true &&
+          (data['qr_token']?.toString().startsWith('EQ1:') ?? false)) {
         _errorMessage = null;
         _qrToken = data['qr_token']?.toString();
         _remainingSeconds = (data['expires_in_seconds'] as num?)?.toInt() ?? 300;
@@ -75,10 +76,11 @@ class _StudentQrCodeScreenState extends State<StudentQrCodeScreen> {
         _todayAttendance = att;
         _wasMarked = att['marked'] == true;
       } else {
+        _qrToken = null;
         final msg = data['message']?.toString();
         _errorMessage = (msg != null && msg.trim().isNotEmpty)
             ? msg
-            : 'QR কোড লোড করা যায়নি। লগইন ও সার্ভার সংযোগ যাচাই করুন।';
+            : 'সার্ভার যাচাইকৃত QR কোড লোড করা যায়নি। লগইন ও ইন্টারনেট সংযোগ যাচাই করুন।';
       }
     });
   }
@@ -273,35 +275,37 @@ class _StudentQrCodeScreenState extends State<StudentQrCodeScreen> {
                               ),
                             ),
                           const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFBBF7D0)),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.shield_outlined, size: 16, color: Color(0xFF059669)),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'সুরক্ষিত ডায়নামিক QR • মেয়াদ ${_formatCountdown(_remainingSeconds)}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF065F46),
+                          if (_qrToken != null && _qrToken!.startsWith('EQ1:')) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFBBF7D0)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.shield_outlined, size: 16, color: Color(0xFF059669)),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'সার্ভার যাচাইকৃত QR • মেয়াদ ${_formatCountdown(_remainingSeconds)}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF065F46),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'জালিয়াতি প্রতিরোধে এই QR কোড প্রতি ৫ মিনিটে স্বয়ংক্রিয়ভাবে পরিবর্তিত হয়।',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                          ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'জালিয়াতি প্রতিরোধে এই QR কোড প্রতি ৫ মিনিটে স্বয়ংক্রিয়ভাবে পরিবর্তিত হয়।',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                            ),
+                          ],
                         ],
                       ),
                     ),

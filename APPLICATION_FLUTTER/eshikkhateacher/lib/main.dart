@@ -4,16 +4,53 @@ import 'localization/teacher_language.dart';
 import 'screens/teacher_login_screen.dart';
 import 'screens/teacher_shell_screen.dart';
 import 'services/teacher_api_service.dart';
+import 'services/teacher_push_service.dart';
 
-void main() {
+final GlobalKey<NavigatorState> teacherNavigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Item 238: Cap decoded image cache memory for low-RAM Android devices
+  PaintingBinding.instance.imageCache.maximumSize = 80;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 * 1024 * 1024;
+  await TeacherPushService.initializeFirebase();
   TeacherApiService.initSession();
   TeacherLanguage.loadSavedLanguage();
   runApp(const EShikkhaTeacherApp());
 }
 
-class EShikkhaTeacherApp extends StatelessWidget {
+class EShikkhaTeacherApp extends StatefulWidget {
   const EShikkhaTeacherApp({super.key});
+
+  @override
+  State<EShikkhaTeacherApp> createState() => _EShikkhaTeacherAppState();
+}
+
+class _EShikkhaTeacherAppState extends State<EShikkhaTeacherApp> {
+  @override
+  void initState() {
+    super.initState();
+    TeacherApiService.onSessionExpired = _handleSessionExpired;
+  }
+
+  @override
+  void dispose() {
+    if (TeacherApiService.onSessionExpired == _handleSessionExpired) {
+      TeacherApiService.onSessionExpired = null;
+    }
+    super.dispose();
+  }
+
+  void _handleSessionExpired() {
+    final nav = teacherNavigatorKey.currentState;
+    if (nav == null) return;
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const TeacherLoginScreen(sessionExpired: true),
+      ),
+      (route) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +61,7 @@ class EShikkhaTeacherApp extends StatelessWidget {
       valueListenable: TeacherLanguage.current,
       builder: (context, _, _) {
         return MaterialApp(
+          navigatorKey: teacherNavigatorKey,
           title: TeacherLanguage.t('eShikkha Teacher', 'ই-শিক্ষা শিক্ষক'),
           debugShowCheckedModeBanner: false,
           theme: ThemeData(

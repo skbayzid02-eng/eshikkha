@@ -21,8 +21,11 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
   List<MarkEntryModel> _entries = [];
   final Map<int, TextEditingController> _markControllers = {};
 
+  int? _selectedClassId;
+  int? _selectedSectionId;
   int? _selectedExamId;
   int? _selectedSubjectId;
+  bool _manualTotalMarksEdited = false;
   final _customSubjectCtrl = TextEditingController();
   final _totalMarksCtrl = TextEditingController(text: '100');
 
@@ -34,7 +37,17 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
   @override
   void initState() {
     super.initState();
+    if (widget.classes.isNotEmpty) {
+      _selectedClassId = widget.classes.first.id;
+    }
     _loadExamsAndSubjects();
+  }
+
+  AcademicClassModel? get _selectedClass {
+    for (final c in widget.classes) {
+      if (c.id == _selectedClassId) return c;
+    }
+    return null;
   }
 
   @override
@@ -68,13 +81,19 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
 
   double get _effectiveTotalMarks => double.tryParse(_totalMarksCtrl.text.trim()) ?? 100.0;
 
+  String _formatMarkNumber(double value) {
+    if (value % 1 == 0) return value.toStringAsFixed(0);
+    final twoDec = value.toStringAsFixed(2);
+    return twoDec.endsWith('0') ? value.toStringAsFixed(1) : twoDec;
+  }
+
   Future<void> _loadExamsAndSubjects() async {
     setState(() {
       _loadingMeta = true;
       _error = null;
     });
 
-    final res = await TeacherApiService.getExamsAndSubjects();
+    final res = await TeacherApiService.getExamsAndSubjects(classId: _selectedClassId);
     if (!mounted) return;
 
     if (res.success && res.data != null) {
@@ -84,16 +103,18 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
         _exams = exams;
         _subjects = subjects;
         _loadingMeta = false;
-        if (exams.isNotEmpty) {
-          _selectedExamId = exams.first.id;
-        }
+        _manualTotalMarksEdited = false;
+        _selectedExamId = exams.isNotEmpty ? exams.first.id : null;
         if (subjects.isNotEmpty) {
           _selectedSubjectId = subjects.first.id;
-          _totalMarksCtrl.text = subjects.first.fullMarks.toStringAsFixed(0);
+          _totalMarksCtrl.text = _formatMarkNumber(subjects.first.fullMarks);
+        } else {
+          _selectedSubjectId = null;
         }
+        _entries = [];
       });
       if (_selectedExamId != null && _effectiveSubjectName.isNotEmpty) {
-        _loadMarks();
+        await _loadMarks();
       }
     } else {
       setState(() {
@@ -114,7 +135,8 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
     final res = await TeacherApiService.getMarks(
       examId: _selectedExamId!,
       subjectName: _effectiveSubjectName,
-      classId: _selectedExam?.academicClassId,
+      classId: _selectedClassId ?? _selectedExam?.academicClassId,
+      sectionId: _selectedSectionId,
       defaultTotal: _effectiveTotalMarks,
     );
 
@@ -127,14 +149,17 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
       _markControllers.clear();
 
       for (final entry in res.data!) {
-        entry.totalMarks = _effectiveTotalMarks;
+        // Preserve server-returned per-entry totalMarks instead of blindly overriding
+        if (entry.totalMarks <= 0) {
+          entry.totalMarks = _effectiveTotalMarks;
+        }
         _markControllers[entry.studentId] = TextEditingController(
-          text: entry.obtainedMarks != null
-              ? (entry.obtainedMarks! % 1 == 0
-                  ? entry.obtainedMarks!.toStringAsFixed(0)
-                  : entry.obtainedMarks!.toStringAsFixed(1))
-              : '',
+          text: entry.obtainedMarks != null ? _formatMarkNumber(entry.obtainedMarks!) : '',
         );
+      }
+
+      if (res.data!.isNotEmpty && !_manualTotalMarksEdited && res.data!.first.totalMarks > 0) {
+        _totalMarksCtrl.text = _formatMarkNumber(res.data!.first.totalMarks);
       }
 
       setState(() {
@@ -160,8 +185,8 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
       return;
     }
 
-    final totalMarks = _effectiveTotalMarks;
-    if (totalMarks <= 0) {
+    final fallbackTotal = _effectiveTotalMarks;
+    if (fallbackTotal <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('পূর্ণমান ০ এর বেশি হতে হবে।'),
@@ -174,13 +199,16 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
     final payload = <Map<String, dynamic>>[];
     for (final entry in _entries) {
       final raw = _markControllers[entry.studentId]?.text.trim() ?? '';
+      // Blank marks are intentionally skipped (not overwritten with 0)
       if (raw.isEmpty) continue;
+      final entryFullMarks =
+          _manualTotalMarksEdited ? fallbackTotal : (entry.totalMarks > 0 ? entry.totalMarks : fallbackTotal);
       final val = double.tryParse(raw);
-      if (val == null || val < 0 || val > totalMarks) {
+      if (val == null || val < 0 || val > entryFullMarks) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '${entry.name} এর নম্বর ০ থেকে ${totalMarks.toStringAsFixed(0)} এর মধ্যে হতে হবে।',
+              '${entry.name} এর নম্বর ০ থেকে ${_formatMarkNumber(entryFullMarks)} এর মধ্যে হতে হবে।',
             ),
             backgroundColor: Colors.red,
           ),
@@ -190,14 +218,14 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
       payload.add({
         'student_id': entry.studentId,
         'obtained_marks': val,
-        'total_marks': totalMarks,
+        'total_marks': entryFullMarks,
       });
     }
 
     if (payload.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('অন্তত একজন শিক্ষার্থীর নম্বর লিখুন।'),
+          content: Text('অন্তত একজন শিক্ষার্থীর নম্বর লিখুন (ফাঁকা ঘর সংরক্ষিত হয় না)।'),
           backgroundColor: Colors.orange,
         ),
       );
@@ -222,6 +250,12 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
         backgroundColor: res.success ? const Color(0xFF059669) : Colors.red,
       ),
     );
+
+    // Reload fresh marks & server-computed grades/GPA immediately after saving
+    if (res.success) {
+      _manualTotalMarksEdited = false;
+      await _loadMarks();
+    }
   }
 
   @override
@@ -258,12 +292,90 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
                     )
                   : Column(
                       children: [
-                        // Exam & Subject Selection Panel
+                        // Class, Section, Exam & Subject Selection Panel
                         Container(
                           color: Colors.white,
                           padding: const EdgeInsets.all(14),
                           child: Column(
                             children: [
+                              if (widget.classes.isNotEmpty) ...[
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: DropdownButtonFormField<int?>(
+                                        value: widget.classes.any((c) => c.id == _selectedClassId)
+                                            ? _selectedClassId
+                                            : null,
+                                        isExpanded: true,
+                                        decoration: InputDecoration(
+                                          labelText: 'শ্রেণি',
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                        ),
+                                        items: [
+                                          const DropdownMenuItem<int?>(
+                                            value: null,
+                                            child: Text('সকল শ্রেণি'),
+                                          ),
+                                          ...widget.classes.map(
+                                            (c) => DropdownMenuItem<int?>(
+                                              value: c.id,
+                                              child: Text(c.name, overflow: TextOverflow.ellipsis),
+                                            ),
+                                          ),
+                                        ],
+                                        onChanged: (val) {
+                                          setState(() {
+                                            _selectedClassId = val;
+                                            _selectedSectionId = null;
+                                          });
+                                          _loadExamsAndSubjects();
+                                        },
+                                      ),
+                                    ),
+                                    if ((_selectedClass?.sections ?? const <SectionModel>[]).isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: DropdownButtonFormField<int?>(
+                                          value: (_selectedClass?.sections ?? const <SectionModel>[])
+                                                  .any((s) => s.id == _selectedSectionId)
+                                              ? _selectedSectionId
+                                              : null,
+                                          isExpanded: true,
+                                          decoration: InputDecoration(
+                                            labelText: 'শাখা',
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                          ),
+                                          items: [
+                                            const DropdownMenuItem<int?>(
+                                              value: null,
+                                              child: Text('সকল শাখা'),
+                                            ),
+                                            ...(_selectedClass?.sections ?? const <SectionModel>[]).map(
+                                              (s) => DropdownMenuItem<int?>(
+                                                value: s.id,
+                                                child: Text(s.name, overflow: TextOverflow.ellipsis),
+                                              ),
+                                            ),
+                                          ],
+                                          onChanged: (val) {
+                                            setState(() => _selectedSectionId = val);
+                                            _loadMarks();
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                              ],
                               DropdownButtonFormField<int>(
                                 value: _exams.any((e) => e.id == _selectedExamId)
                                     ? _selectedExamId
@@ -328,10 +440,11 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
                                             onChanged: (val) {
                                               setState(() {
                                                 _selectedSubjectId = val;
+                                                _manualTotalMarksEdited = false;
                                                 final sub = _selectedSubject;
                                                 if (sub != null) {
                                                   _totalMarksCtrl.text =
-                                                      sub.fullMarks.toStringAsFixed(0);
+                                                      _formatMarkNumber(sub.fullMarks);
                                                 }
                                               });
                                               _loadMarks();
@@ -361,6 +474,7 @@ class _TeacherMarksTabState extends State<TeacherMarksTab> {
                                       onChanged: (_) {
                                         final tot = _effectiveTotalMarks;
                                         setState(() {
+                                          _manualTotalMarksEdited = true;
                                           for (final e in _entries) {
                                             e.totalMarks = tot;
                                           }

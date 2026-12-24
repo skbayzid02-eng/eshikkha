@@ -10,8 +10,8 @@ class AcademicDetailsScreen extends StatefulWidget {
 
   const AcademicDetailsScreen({
     super.key,
-    this.studentId = 2,
-    this.studentName = 'Tanvir Ahmed',
+    this.studentId = 0,
+    this.studentName = 'Student',
     this.isGuardian = false,
   });
 
@@ -24,7 +24,11 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
   int _selectedSubjectIndex = 0;
   int _selectedSemesterIndex = 1; // 0 = SEM 1, 1 = SEM 2, 2 = SEM 3
   bool _isLoading = true;
+  bool _isDownloadingPdf = false;
   AcademicDetails? _academicDetails;
+  String? _loadError;
+  int? _selectedExamId;
+  String? _selectedYear;
 
   @override
   void initState() {
@@ -32,16 +36,26 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
     _loadAcademicDetails();
   }
 
-  Future<void> _loadAcademicDetails() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadAcademicDetails({int? examId, String? year}) async {
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+      if (examId != null) _selectedExamId = examId;
+      if (year != null) _selectedYear = year;
+    });
+    final sid = widget.studentId > 0 ? widget.studentId : ApiService.currentStudentId;
     final data = await ApiService.getAcademicResults(
-      studentId: widget.studentId,
+      studentId: sid,
+      examId: _selectedExamId,
+      year: _selectedYear,
       isGuardian: widget.isGuardian,
     );
 
     if (mounted) {
       setState(() {
         _academicDetails = data;
+        _loadError = data == null ? ApiService.lastResultsError : null;
+        _selectedSubjectIndex = 0;
         _isLoading = false;
       });
     }
@@ -131,16 +145,32 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
               ),
               const SizedBox(height: 20),
               ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Marksheet verified & downloaded! (PDF Document Ready)'),
-                      backgroundColor: const Color(0xFF2563EB),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
+                onPressed: _isDownloadingPdf
+                    ? null
+                    : () async {
+                        setState(() => _isDownloadingPdf = true);
+                        final result = await ApiService.downloadMarksheetPdf(
+                          details.pdfMarksheetUrl,
+                          examId: details.examId,
+                        );
+                        if (!mounted) return;
+                        setState(() => _isDownloadingPdf = false);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              result['message']?.toString() ??
+                                  (result['success'] == true
+                                      ? 'Marksheet downloaded!'
+                                      : 'Marksheet download failed.'),
+                            ),
+                            backgroundColor: result['success'] == true
+                                ? const Color(0xFF059669)
+                                : const Color(0xFFDC2626),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      },
                 icon: const Icon(Icons.print_rounded, color: Colors.white),
                 label: Text(
                   AppStrings.tr('download_marksheet_pdf'),
@@ -174,34 +204,156 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
     );
   }
 
+  Widget _buildEmptyResultsState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 400),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Icon(Icons.assessment_outlined, size: 32, color: Color(0xFF2563EB)),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                AppLanguage.isBangla ? 'কোনো পরীক্ষার ফলাফল পাওয়া যায়নি' : 'No Exam Results Available',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _loadError ??
+                    (AppLanguage.isBangla
+                        ? 'আপনার পরীক্ষার ফলাফল এখনো প্রকাশিত হয়নি। ফলাফল প্রকাশিত হলে এখানে GPA, গ্রেড ও মার্কশিট দেখতে পারবেন।'
+                        : 'No exam results have been published yet. Once published, your GPA, grades, and marksheet will appear here.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: () => _loadAcademicDetails(),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(AppLanguage.isBangla ? 'রিফ্রেশ করুন' : 'Refresh'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildYearWiseHistorySection() {
+    final history = _academicDetails?.yearWiseHistory ?? const [];
+    if (history.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            AppLanguage.isBangla ? 'বছরভিত্তিক পরীক্ষার ইতিহাস' : 'Year-wise Exam History',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: history.expand((yearBlock) {
+                final year = (yearBlock['year'] ?? '').toString();
+                final exams = yearBlock['exams'] is List ? yearBlock['exams'] as List : const [];
+                return exams.whereType<Map>().map((exam) {
+                  final exId = int.tryParse(exam['exam_id']?.toString() ?? '') ?? 0;
+                  final exName = (exam['exam_name'] ?? 'Exam').toString();
+                  final gpa = (exam['gpa'] as num?)?.toDouble() ?? 0.0;
+                  final isSelected = exId == _academicDetails?.examId;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(
+                        '$year • $exName (GPA ${gpa.toStringAsFixed(2)})',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: isSelected ? Colors.white : const Color(0xFF334155),
+                        ),
+                      ),
+                      selected: isSelected,
+                      selectedColor: const Color(0xFF2563EB),
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      onSelected: (_) {
+                        if (exId > 0) _loadAcademicDetails(examId: exId);
+                      },
+                    ),
+                  );
+                });
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: AppLanguage.current,
       builder: (context, lang, _) {
+        final hasResults = _academicDetails != null && _academicDetails!.hasResults;
         return Scaffold(
           backgroundColor: const Color(0xFFF8FAFC),
           appBar: _buildTopAppBar(),
           body: _isLoading
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: _loadAcademicDetails,
-                  child: SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Dual Tabs: [Internal Marks] [Grade Sheet]
-                        _buildDualTabs(),
-                        const SizedBox(height: 20),
+              : !hasResults
+                  ? _buildEmptyResultsState()
+                  : RefreshIndicator(
+                      onRefresh: () => _loadAcademicDetails(),
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Year-wise Exam History Selector
+                            _buildYearWiseHistorySection(),
 
-                        // Render active tab content
-                        if (_activeTab == 0) _buildInternalMarksTab() else _buildGradeSheetTab(),
-                      ],
+                            // Dual Tabs: [Internal Marks] [Grade Sheet]
+                            _buildDualTabs(),
+                            const SizedBox(height: 20),
+
+                            // Render active tab content
+                            if (_activeTab == 0) _buildInternalMarksTab() else _buildGradeSheetTab(),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
           bottomNavigationBar: _buildBottomNav(),
         );
       },

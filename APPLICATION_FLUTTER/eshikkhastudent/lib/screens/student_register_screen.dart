@@ -15,6 +15,7 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _institutionController = TextEditingController();
+  final _schoolCodeController = TextEditingController();
   final _rollController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
@@ -46,6 +47,7 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
     _nameController.dispose();
     _emailController.dispose();
     _institutionController.dispose();
+    _schoolCodeController.dispose();
     _rollController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -53,9 +55,12 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
   }
 
   Future<void> _handleRegister() async {
+    if (_isLoading) return;
+
     final name = _nameController.text.trim();
     final email = _emailController.text.trim();
     final institutionName = _institutionController.text.trim();
+    final schoolCode = _schoolCodeController.text.trim();
     final roll = _rollController.text.trim();
     final password = _passwordController.text;
     final confirmPassword = _confirmPasswordController.text;
@@ -65,6 +70,15 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
         _errorMessage = AppLanguage.isBangla
             ? 'দয়া করে নাম, ইমেইল, স্কুলের নাম, রোল ও পাসওয়ার্ড পূরণ করুন।'
             : 'Please fill in name, email, school name, roll number, and password.';
+      });
+      return;
+    }
+
+    if (schoolCode.isNotEmpty && !RegExp(r'^[A-Za-z0-9\-_]{3,40}$').hasMatch(schoolCode)) {
+      setState(() {
+        _errorMessage = AppLanguage.isBangla
+            ? 'সঠিক স্কুল কোড বা EIIN নম্বর লিখুন (যেমন: DRMC-101 বা 108210)।'
+            : 'Please enter a valid School Code or EIIN (e.g. DRMC-101 or 108210).';
       });
       return;
     }
@@ -123,15 +137,17 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
       name: name,
       email: email,
       password: password,
+      confirmPassword: confirmPassword,
       rollNumber: roll,
       className: _selectedClass!,
       group: _selectedGroup,
       institutionName: institutionName,
+      schoolCode: schoolCode.isNotEmpty ? schoolCode : null,
     );
 
     if (!mounted) return;
 
-    if (result['success'] == true) {
+    if (result['success'] == true && ApiService.currentStudentId > 0) {
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
@@ -343,6 +359,20 @@ class _StudentRegisterScreenState extends State<StudentRegisterScreen> {
                               decoration: _inputDecoration(
                                 hint: AppLanguage.isBangla ? 'আপনার স্কুল / প্রতিষ্ঠানের নাম লিখুন' : 'Enter your school name',
                                 icon: Icons.account_balance_outlined,
+                                iconColor: const Color(0xFF0284C7),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // 3.1 School Code / EIIN (Optional)
+                            _fieldLabel('3.1', AppLanguage.isBangla ? 'স্কুল কোড / EIIN (ঐচ্ছিক)' : 'School Code / EIIN (Optional)'),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _schoolCodeController,
+                              textCapitalization: TextCapitalization.characters,
+                              decoration: _inputDecoration(
+                                hint: AppLanguage.isBangla ? 'যেমন: DRMC-101 বা EIIN নম্বর' : 'e.g. DRMC-101 or EIIN',
+                                icon: Icons.qr_code_2_rounded,
                                 iconColor: const Color(0xFF0284C7),
                               ),
                             ),

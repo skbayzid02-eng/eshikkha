@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicYear;
+use App\Models\Attendance;
 use App\Models\Institution;
+use App\Models\PushNotification;
 use App\Models\Teacher;
 use App\Models\TeacherLeave;
 use App\Services\ActivityLogger;
@@ -338,6 +340,51 @@ class TeacherLeaveController extends Controller
             'reviewed_at' => now(),
         ]);
 
+        // 149: Sync approved leave days with Teacher Attendance records (for Attendance & Payroll/Salary accuracy)
+        $cursor = $teacherLeave->start_date->copy()->startOfDay();
+        $endDate = $teacherLeave->end_date->copy()->startOfDay();
+        while ($cursor->lte($endDate)) {
+            $dateStr = $cursor->toDateString();
+            $attExists = Attendance::where('institution_id', $institution->id)
+                ->where('teacher_id', $teacherLeave->teacher_id)
+                ->whereNull('student_id')
+                ->whereDate('date', $dateStr)
+                ->first();
+            if ($attExists) {
+                $attExists->update([
+                    'status' => 'leave',
+                    'remarks' => "অনুমোদিত ছুটি (#{$teacherLeave->id}): {$teacherLeave->title}",
+                ]);
+            } else {
+                Attendance::create([
+                    'institution_id' => $institution->id,
+                    'student_id' => null,
+                    'teacher_id' => $teacherLeave->teacher_id,
+                    'date' => $dateStr,
+                    'status' => 'leave',
+                    'remarks' => "অনুমোদিত ছুটি (#{$teacherLeave->id}): {$teacherLeave->title}",
+                ]);
+            }
+            $cursor->addDay();
+        }
+
+        // 148: Notify Teacher upon Leave Approval
+        $teacherUserId = $teacherLeave->teacher?->user_id;
+        if ($teacherUserId) {
+            PushNotification::create([
+                'institution_id' => $institution->id,
+                'user_id' => $teacherUserId,
+                'title' => 'ছুটির আবেদন অনুমোদিত হয়েছে',
+                'body' => "আপনার {$teacherLeave->days_count} দিনের {$teacherLeave->leaveTypeLabel()} ({$teacherLeave->start_date?->toDateString()} থেকে {$teacherLeave->end_date?->toDateString()}) অনুমোদন করা হয়েছে।",
+                'type' => 'teacher_leave_status',
+                'data' => [
+                    'teacher_leave_id' => $teacherLeave->id,
+                    'status' => TeacherLeave::STATUS_APPROVED,
+                    'days_count' => $teacherLeave->days_count,
+                ],
+            ]);
+        }
+
         $teacherName = $teacherLeave->teacher?->name ?? 'শিক্ষক';
 
         ActivityLogger::record(
@@ -382,6 +429,22 @@ class TeacherLeaveController extends Controller
             'reviewed_at' => now(),
         ]);
 
+        // 148: Notify Teacher upon Leave Rejection
+        $teacherUserId = $teacherLeave->teacher?->user_id;
+        if ($teacherUserId) {
+            PushNotification::create([
+                'institution_id' => $institution->id,
+                'user_id' => $teacherUserId,
+                'title' => 'ছুটির আবেদন প্রত্যাখ্যাত হয়েছে',
+                'body' => "আপনার ছুটির আবেদন ({$teacherLeave->start_date?->toDateString()} – {$teacherLeave->end_date?->toDateString()}) প্রত্যাখ্যাত হয়েছে। মন্তব্য: {$teacherLeave->admin_remarks}",
+                'type' => 'teacher_leave_status',
+                'data' => [
+                    'teacher_leave_id' => $teacherLeave->id,
+                    'status' => TeacherLeave::STATUS_REJECTED,
+                ],
+            ]);
+        }
+
         $teacherName = $teacherLeave->teacher?->name ?? 'শিক্ষক';
 
         ActivityLogger::record(
@@ -425,6 +488,14 @@ class TeacherLeaveController extends Controller
             'cancelled_at' => now(),
             'admin_remarks' => $validated['admin_remarks'] ?: 'ছুটি বাতিল করা হয়েছে',
         ]);
+
+        // Restore auto-synced leave attendance rows when an approved leave is cancelled
+        Attendance::where('institution_id', $institution->id)
+            ->where('teacher_id', $teacherLeave->teacher_id)
+            ->whereNull('student_id')
+            ->where('status', 'leave')
+            ->where('remarks', 'like', "%(#{$teacherLeave->id})%")
+            ->delete();
 
         $teacherName = $teacherLeave->teacher?->name ?? 'শিক্ষক';
 

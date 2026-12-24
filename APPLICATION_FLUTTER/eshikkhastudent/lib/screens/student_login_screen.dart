@@ -6,8 +6,13 @@ import 'student_register_screen.dart';
 
 class StudentLoginScreen extends StatefulWidget {
   final String? prefilledEmail;
+  final bool sessionExpired;
 
-  const StudentLoginScreen({super.key, this.prefilledEmail});
+  const StudentLoginScreen({
+    super.key,
+    this.prefilledEmail,
+    this.sessionExpired = false,
+  });
 
   @override
   State<StudentLoginScreen> createState() => _StudentLoginScreenState();
@@ -15,10 +20,12 @@ class StudentLoginScreen extends StatefulWidget {
 
 class _StudentLoginScreenState extends State<StudentLoginScreen> {
   late final TextEditingController _idController;
+  final _schoolCodeController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+  AuthErrorType _errorType = AuthErrorType.none;
 
   @override
   void initState() {
@@ -26,24 +33,66 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
     _idController = TextEditingController(
       text: widget.prefilledEmail ?? '',
     );
+    if (widget.sessionExpired) {
+      _errorType = AuthErrorType.sessionExpired;
+      _errorMessage = ApiService.lastLoginError ??
+          (AppLanguage.isBangla
+              ? 'আপনার সেশনের মেয়াদ শেষ হয়ে গেছে। অনুগ্রহ করে পুনরায় লগইন করুন।'
+              : 'Your session has expired. Please log in again.');
+    }
   }
 
   @override
   void dispose() {
     _idController.dispose();
+    _schoolCodeController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
   Future<void> _handleLogin() async {
+    if (_isLoading) return;
+
     final identifier = _idController.text.trim();
-    final password = _passwordController.text.trim();
+    final schoolCode = _schoolCodeController.text.trim();
+    final password = _passwordController.text;
 
     if (identifier.isEmpty || password.isEmpty) {
       setState(() {
+        _errorType = AuthErrorType.validation;
         _errorMessage = AppLanguage.isBangla
-            ? 'দয়া করে আইডি এবং পাসওয়ার্ড প্রদান করুন।'
-            : 'Please enter both ID and password.';
+            ? 'দয়া করে আইডি/ইমেইল এবং পাসওয়ার্ড প্রদান করুন।'
+            : 'Please enter both ID/email and password.';
+      });
+      return;
+    }
+
+    if (identifier.length < 3) {
+      setState(() {
+        _errorType = AuthErrorType.validation;
+        _errorMessage = AppLanguage.isBangla
+            ? 'সঠিক ইমেইল অথবা স্টুডেন্ট আইডি (কমপক্ষে ৩ অক্ষর) প্রদান করুন।'
+            : 'Please enter a valid email or Student ID (at least 3 characters).';
+      });
+      return;
+    }
+
+    if (schoolCode.isNotEmpty && !RegExp(r'^[A-Za-z0-9\-_]{3,40}$').hasMatch(schoolCode)) {
+      setState(() {
+        _errorType = AuthErrorType.validation;
+        _errorMessage = AppLanguage.isBangla
+            ? 'সঠিক স্কুল কোড বা EIIN নম্বর লিখুন (যেমন: DRMC-101 বা 108210)।'
+            : 'Please enter a valid School Code or EIIN (e.g. DRMC-101 or 108210).';
+      });
+      return;
+    }
+
+    if (password.length < 6) {
+      setState(() {
+        _errorType = AuthErrorType.validation;
+        _errorMessage = AppLanguage.isBangla
+            ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।'
+            : 'Password must be at least 6 characters.';
       });
       return;
     }
@@ -51,16 +100,18 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _errorType = AuthErrorType.none;
     });
 
     final success = await ApiService.studentLogin(
       identifier: identifier,
       password: password,
+      schoolCode: schoolCode.isNotEmpty ? schoolCode : null,
     );
 
     if (!mounted) return;
 
-    if (success) {
+    if (success && ApiService.currentStudentId > 0) {
       final sid = ApiService.currentStudentId;
       Navigator.pushReplacement(
         context,
@@ -69,6 +120,7 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
     } else {
       setState(() {
         _isLoading = false;
+        _errorType = ApiService.lastLoginErrorType;
         _errorMessage = ApiService.lastLoginError ??
             (AppLanguage.isBangla
                 ? 'স্কুলের দেওয়া ইমেইল/আইডি অথবা পাসওয়ার্ড সঠিক নয়। পুনরায় চেষ্টা করুন।'
@@ -102,8 +154,8 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
             TextField(
               controller: urlCtrl,
               decoration: InputDecoration(
-                labelText: 'Server URL',
-                hintText: 'http://192.168.0.7/eshikkha/public',
+                labelText: 'Server URL (HTTPS)',
+                hintText: ApiService.productionServerOrigin,
                 prefixIcon: const Icon(Icons.link),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
               ),
@@ -113,16 +165,13 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final preset in const [
-                  'http://192.168.0.7/eshikkha/public',
-                  'http://192.168.42.113/eshikkha/public',
-                  'http://eshikkha.test',
-                  'http://localhost:8000',
-                ])
-                  ActionChip(
-                    label: Text(preset.replaceFirst('http://', ''), style: const TextStyle(fontSize: 11)),
-                    onPressed: () => urlCtrl.text = preset,
+                ActionChip(
+                  label: Text(
+                    ApiService.productionServerOrigin.replaceFirst('https://', ''),
+                    style: const TextStyle(fontSize: 11),
                   ),
+                  onPressed: () => urlCtrl.text = ApiService.productionServerOrigin,
+                ),
               ],
             ),
           ],
@@ -134,7 +183,17 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
           ),
           ElevatedButton(
             onPressed: () {
-              ApiService.setServerOrigin(urlCtrl.text);
+              final saved = ApiService.setServerOrigin(urlCtrl.text);
+              if (!saved) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    backgroundColor: Color(0xFFDC2626),
+                    content: Text('সঠিক HTTPS প্রোডাকশন সার্ভার ডোমেইন দিন (যেমন: https://eshikkha.edu.bd)'),
+                  ),
+                );
+                return;
+              }
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -267,23 +326,42 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
                       const SizedBox(height: 16),
                     ],
 
-                    // Error Message Container
+                    // Error Message Container (distinct styling for network/server vs credentials/validation)
                     if (_errorMessage != null) ...[
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEE2E2),
+                          color: (_errorType == AuthErrorType.network || _errorType == AuthErrorType.server)
+                              ? const Color(0xFFFFFBEB)
+                              : const Color(0xFFFEE2E2),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                          border: Border.all(
+                            color: (_errorType == AuthErrorType.network || _errorType == AuthErrorType.server)
+                                ? const Color(0xFFFCD34D)
+                                : const Color(0xFFFCA5A5),
+                          ),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 20),
+                            Icon(
+                              (_errorType == AuthErrorType.network || _errorType == AuthErrorType.server)
+                                  ? Icons.cloud_off_rounded
+                                  : Icons.error_outline,
+                              color: (_errorType == AuthErrorType.network || _errorType == AuthErrorType.server)
+                                  ? const Color(0xFFD97706)
+                                  : const Color(0xFFDC2626),
+                              size: 20,
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 _errorMessage!,
-                                style: const TextStyle(color: Color(0xFF991B1B), fontSize: 13),
+                                style: TextStyle(
+                                  color: (_errorType == AuthErrorType.network || _errorType == AuthErrorType.server)
+                                      ? const Color(0xFF92400E)
+                                      : const Color(0xFF991B1B),
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           ],
@@ -324,6 +402,40 @@ class _StudentLoginScreenState extends State<StudentLoginScreen> {
                                   ? 'ভর্তির সময় দেওয়া Gmail বা আইডি কার্ডের নম্বর লিখুন'
                                   : 'Enter school-registered Gmail or ID card no',
                               prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFF5B4DF6)),
+                              filled: true,
+                              fillColor: const Color(0xFFF8FAFC),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: Color(0xFF5B4DF6), width: 1.5),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+
+                          Text(
+                            AppLanguage.isBangla
+                                ? 'স্কুল কোড / EIIN (ঐচ্ছিক)'
+                                : 'School Code / EIIN (Optional)',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155)),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _schoolCodeController,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: InputDecoration(
+                              hintText: AppLanguage.isBangla
+                                  ? 'যেমন: DRMC-101 বা EIIN নম্বর'
+                                  : 'e.g. DRMC-101 or EIIN number',
+                              prefixIcon: const Icon(Icons.account_balance_outlined, color: Color(0xFF5B4DF6)),
                               filled: true,
                               fillColor: const Color(0xFFF8FAFC),
                               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

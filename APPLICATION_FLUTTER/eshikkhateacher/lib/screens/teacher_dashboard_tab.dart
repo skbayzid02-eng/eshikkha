@@ -174,6 +174,36 @@ class TeacherDashboardTab extends StatelessWidget {
                       child: ListView(
                         padding: const EdgeInsets.all(16),
                         children: [
+                          if (dashboard?.isOfflineCached == true) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0xFFFCD34D)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.cloud_off_rounded, size: 18, color: Color(0xFFD97706)),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      TeacherLanguage.t(
+                                        'Offline Mode • Showing cached dashboard data',
+                                        'অফলাইন মোড • ইন্টারনেট না থাকায় সংরক্ষিত পুরোনো ড্যাশবোর্ড তথ্য দেখানো হচ্ছে',
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           // Teacher Hero Card
                           Container(
                             padding: const EdgeInsets.all(20),
@@ -200,14 +230,31 @@ class TeacherDashboardTab extends StatelessWidget {
                                     CircleAvatar(
                                       radius: 28,
                                       backgroundColor: const Color(0xFF059669),
-                                      child: Text(
-                                        teacher?.initials ?? 'T',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 18,
-                                        ),
-                                      ),
+                                      child: (teacher?.photo != null && teacher!.photo!.isNotEmpty)
+                                          ? ClipOval(
+                                              child: Image.network(
+                                                teacher.photo!,
+                                                width: 56,
+                                                height: 56,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, _, _) => Text(
+                                                  teacher.initials,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 18,
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                          : Text(
+                                              teacher?.initials ?? 'T',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 18,
+                                              ),
+                                            ),
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(
@@ -230,6 +277,17 @@ class TeacherDashboardTab extends StatelessWidget {
                                               fontSize: 12,
                                             ),
                                           ),
+                                          if (teacher != null && teacher.employeeId.isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              'ID: ${teacher.employeeId}',
+                                              style: const TextStyle(
+                                                color: Color(0xFFCBD5E1),
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
                                           if (institution != null) ...[
                                             const SizedBox(height: 6),
                                             Container(
@@ -244,13 +302,38 @@ class TeacherDashboardTab extends StatelessWidget {
                                                   color: const Color(0xFF059669).withValues(alpha: 0.5),
                                                 ),
                                               ),
-                                              child: Text(
-                                                institution.name,
-                                                style: const TextStyle(
-                                                  color: Color(0xFF34D399),
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (institution.logo != null && institution.logo!.isNotEmpty) ...[
+                                                    ClipRRect(
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      child: Image.network(
+                                                        institution.logo!,
+                                                        width: 16,
+                                                        height: 16,
+                                                        fit: BoxFit.cover,
+                                                        errorBuilder: (_, _, _) => const Icon(
+                                                          Icons.school_rounded,
+                                                          size: 14,
+                                                          color: Color(0xFF34D399),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                  ],
+                                                  Flexible(
+                                                    child: Text(
+                                                      institution.name,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        color: Color(0xFF34D399),
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ],

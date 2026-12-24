@@ -65,6 +65,8 @@ class DashboardData {
   final List<ClassRoutineModel> todayRoutines;
   final List<AcademicClassModel> classes;
   final List<NoticeModel> recentNotices;
+  final bool isOfflineCached;
+  final String? cachedAt;
 
   const DashboardData({
     required this.teacher,
@@ -75,6 +77,8 @@ class DashboardData {
     required this.todayRoutines,
     required this.classes,
     required this.recentNotices,
+    this.isOfflineCached = false,
+    this.cachedAt,
   });
 
   factory DashboardData.fromJson(Map<String, dynamic> json) {
@@ -102,6 +106,8 @@ class DashboardData {
           .whereType<Map<String, dynamic>>()
           .map(NoticeModel.fromJson)
           .toList(),
+      isOfflineCached: json['offline_cached'] == true,
+      cachedAt: json['cached_at']?.toString(),
     );
   }
 }

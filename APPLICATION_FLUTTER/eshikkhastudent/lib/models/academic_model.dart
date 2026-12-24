@@ -97,10 +97,10 @@ class AcademicMeritPosition {
 
   factory AcademicMeritPosition.fromJson(Map<String, dynamic> json) {
     return AcademicMeritPosition(
-      sectionRank: (json['section_rank'] as num?)?.toInt() ?? 1,
-      classRank: (json['class_rank'] as num?)?.toInt() ?? 3,
-      totalStudentsSection: (json['total_students_section'] as num?)?.toInt() ?? 45,
-      totalStudentsClass: (json['total_students_class'] as num?)?.toInt() ?? 180,
+      sectionRank: (json['section_rank'] as num?)?.toInt() ?? 0,
+      classRank: (json['class_rank'] as num?)?.toInt() ?? 0,
+      totalStudentsSection: (json['total_students_section'] as num?)?.toInt() ?? 0,
+      totalStudentsClass: (json['total_students_class'] as num?)?.toInt() ?? 0,
       badge: json['badge'] ?? '',
       description: json['description'] ?? '',
     );
@@ -108,6 +108,7 @@ class AcademicMeritPosition {
 }
 
 class AcademicDetails {
+  final bool hasResults;
   final Map<String, dynamic> student;
   final String examName;
   final int examId;
@@ -128,8 +129,10 @@ class AcademicDetails {
   final String status;
   final String remarks;
   final String pdfMarksheetUrl;
+  final List<Map<String, dynamic>> yearWiseHistory;
 
   AcademicDetails({
+    this.hasResults = false,
     required this.student,
     required this.examName,
     required this.examId,
@@ -150,31 +153,49 @@ class AcademicDetails {
     required this.status,
     required this.remarks,
     required this.pdfMarksheetUrl,
+    this.yearWiseHistory = const [],
   });
 
   factory AcademicDetails.fromJson(Map<String, dynamic> json) {
     final subList = json['subject_marks'] as List? ?? [];
+    final subjects = subList.map((e) => AcademicSubjectMark.fromJson(e)).toList();
+    final historyRaw = json['year_wise_history'] as List? ?? [];
+    final history = historyRaw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final totalPossible = (json['total_marks_possible'] as num?)?.toInt() ?? 0;
+    final totalObtained = (json['total_marks_obtained'] as num?)?.toInt() ?? 0;
+    final gpaVal = (json['gpa'] as num?)?.toDouble() ?? 0.0;
+    final cgpaVal = (json['cgpa'] as num?)?.toDouble() ?? 0.0;
+    final pctVal = (json['percentage'] as num?)?.toDouble() ?? 0.0;
+    final hasRes = json['has_results'] == true || subjects.isNotEmpty || totalPossible > 0;
+
     return AcademicDetails(
-      student: json['student'] as Map<String, dynamic>? ?? {},
-      examName: json['exam_name'] ?? '1st Midterm Examination 2026',
-      examId: (json['exam_id'] as num?)?.toInt() ?? 2,
-      examDate: json['exam_date'] ?? '15 Jun, 2026 to 18 Jun, 2026',
-      startDate: json['start_date'] ?? '15 Jun, 2026',
-      endDate: json['end_date'] ?? '18 Jun, 2026',
-      sessionYear: json['session_year'] ?? '2026',
-      subjectMarks: subList.map((e) => AcademicSubjectMark.fromJson(e)).toList(),
-      totalMarksPossible: (json['total_marks_possible'] as num?)?.toInt() ?? 800,
-      totalMarksObtained: (json['total_marks_obtained'] as num?)?.toInt() ?? 658,
-      grade: json['grade'] ?? 'A+',
-      gpa: (json['gpa'] as num?)?.toDouble() ?? 4.15,
-      cgpa: (json['cgpa'] as num?)?.toDouble() ?? 8.64,
-      gpaCgpaLabel: json['gpa_cgpa_label'] ?? 'GPA: 4.15 / 5.00 • CGPA: 8.64',
-      totalMarks: json['total_marks'] ?? '658 / 800 (82.25%)',
-      percentage: (json['percentage'] as num?)?.toDouble() ?? 82.25,
-      meritPosition: AcademicMeritPosition.fromJson(json['merit_position'] as Map<String, dynamic>? ?? {}),
-      status: json['status'] ?? 'promoted',
-      remarks: json['remarks'] ?? '',
-      pdfMarksheetUrl: json['pdf_marksheet_url'] ?? '',
+      hasResults: hasRes,
+      student: json['student'] is Map ? Map<String, dynamic>.from(json['student'] as Map) : {},
+      examName: (json['exam_name'] ?? '').toString(),
+      examId: (json['exam_id'] as num?)?.toInt() ?? 0,
+      examDate: (json['exam_date'] ?? '').toString(),
+      startDate: (json['start_date'] ?? '').toString(),
+      endDate: (json['end_date'] ?? '').toString(),
+      sessionYear: (json['session_year'] ?? '').toString(),
+      subjectMarks: subjects,
+      totalMarksPossible: totalPossible,
+      totalMarksObtained: totalObtained,
+      grade: (json['grade'] ?? (hasRes ? '' : 'N/A')).toString(),
+      gpa: gpaVal,
+      cgpa: cgpaVal,
+      gpaCgpaLabel: (json['gpa_cgpa_label'] ?? '').toString(),
+      totalMarks: (json['total_marks'] ?? '$totalObtained / $totalPossible (${pctVal.toStringAsFixed(1)}%)').toString(),
+      percentage: pctVal,
+      meritPosition: AcademicMeritPosition.fromJson(
+        json['merit_position'] is Map ? Map<String, dynamic>.from(json['merit_position'] as Map) : {},
+      ),
+      status: (json['status'] ?? (hasRes ? 'promoted' : 'no_results')).toString(),
+      remarks: (json['remarks'] ?? '').toString(),
+      pdfMarksheetUrl: (json['pdf_marksheet_url'] ?? '').toString(),
+      yearWiseHistory: history,
     );
   }
 }

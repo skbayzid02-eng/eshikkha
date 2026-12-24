@@ -50,42 +50,50 @@ class StudentProfile {
   });
 
   factory StudentProfile.fromJson(Map<String, dynamic> json) {
-    final cls = json['class'] as Map<String, dynamic>? ?? {};
-    final sec = json['section'] as Map<String, dynamic>? ?? {};
-    final inst = json['institution'] as Map<String, dynamic>? ?? {};
-    final guard = json['guardian'] as Map<String, dynamic>? ?? {};
+    final rawClass = json['class'] ?? json['academic_class'];
+    final cls = rawClass is Map ? Map<String, dynamic>.from(rawClass) : <String, dynamic>{};
+    final rawSection = json['section'];
+    final sec = rawSection is Map ? Map<String, dynamic>.from(rawSection) : <String, dynamic>{};
+    final rawInst = json['institution'];
+    final inst = rawInst is Map ? Map<String, dynamic>.from(rawInst) : <String, dynamic>{};
+    final rawGuard = json['guardian'];
+    final guard = rawGuard is Map ? Map<String, dynamic>.from(rawGuard) : <String, dynamic>{};
+
+    final resolvedClassName = (cls['name'] ?? json['class_name'] ?? '').toString().trim();
+    final resolvedSectionName = (sec['name'] ?? json['section_name'] ?? '').toString().trim();
+    final lowerClass = resolvedClassName.toLowerCase();
 
     return StudentProfile(
-      id: json['id'] ?? 2,
-      name: json['name'] ?? 'Tanvir Ahmed',
-      admissionNumber: json['admission_number'] ?? 'DRMC-ADM-2024-001',
-      rollNumber: json['roll_number'] ?? 1,
-      gender: json['gender'] ?? 'male',
-      bloodGroup: json['blood_group'] ?? 'B+',
-      photo: (json['photo_url'] ?? json['photo'] ?? '').toString(),
-      address: json['address'] ?? 'Dhanmondi, Dhaka',
-      status: json['status'] ?? 'active',
-      className: cls['name'] ?? json['class_name'] ?? 'Class 11 (HSC Science)',
-      group: json['group'] ?? cls['group'] ?? (
-        (cls['name'] ?? json['class_name'] ?? '').toString().toLowerCase().contains('science') ||
-        (cls['name'] ?? json['class_name'] ?? '').toString().contains('বিজ্ঞান') ? 'science' :
-        (cls['name'] ?? json['class_name'] ?? '').toString().toLowerCase().contains('humanities') ||
-        (cls['name'] ?? json['class_name'] ?? '').toString().contains('মানবিক') ? 'humanities' :
-        (cls['name'] ?? json['class_name'] ?? '').toString().toLowerCase().contains('business') ||
-        (cls['name'] ?? json['class_name'] ?? '').toString().contains('ব্যবসায়') ? 'business' : null
-      ),
-      sectionName: sec['name'] ?? json['section_name'] ?? 'Science A',
-      roomNumber: sec['room'] ?? 'Room 301',
-      institutionName: inst['name'] ?? 'Dhaka Residential Model College',
-      institutionCode: inst['code'] ?? 'DRMC-101',
-      institutionType: inst['type'] ?? 'college',
-      institutionEiin: inst['eiin'] ?? '108252',
+      id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
+      name: (json['name'] ?? '').toString().trim(),
+      admissionNumber: (json['admission_number'] ?? '').toString().trim(),
+      rollNumber: int.tryParse(json['roll_number']?.toString() ?? '') ?? 0,
+      gender: (json['gender'] ?? '').toString().trim(),
+      bloodGroup: (json['blood_group'] ?? '').toString().trim(),
+      photo: (json['photo_url'] ?? json['photo'] ?? '').toString().trim(),
+      address: (json['address'] ?? '').toString().trim(),
+      status: (json['status'] ?? 'active').toString().trim(),
+      className: resolvedClassName,
+      group: (json['group'] ?? cls['group'])?.toString() ??
+          (lowerClass.contains('science') || resolvedClassName.contains('বিজ্ঞান')
+              ? 'science'
+              : lowerClass.contains('humanities') || resolvedClassName.contains('মানবিক')
+                  ? 'humanities'
+                  : lowerClass.contains('business') || resolvedClassName.contains('ব্যবসায়')
+                      ? 'business'
+                      : null),
+      sectionName: resolvedSectionName,
+      roomNumber: (sec['room'] ?? sec['room_number'] ?? '').toString().trim(),
+      institutionName: (inst['name'] ?? json['institution_name'] ?? '').toString().trim(),
+      institutionCode: (inst['code'] ?? '').toString().trim(),
+      institutionType: (inst['type'] ?? '').toString().trim(),
+      institutionEiin: (inst['eiin'] ?? '').toString().trim(),
       hasHostel: inst['has_hostel'] == true || inst['has_hostel'] == 1 || inst['has_hostel'] == 'true',
-      guardianName: guard['name'] ?? json['guardian_name'] ?? 'Md. Rafiqul Islam Chowdhury',
-      fatherName: json['father_name'] ?? guard['father_name'] ?? guard['name'] ?? 'Md. Rafiqul Islam Chowdhury',
-      motherName: json['mother_name'] ?? guard['mother_name'] ?? 'Rokeya Begum',
-      guardianPhone: guard['phone'] ?? json['guardian_phone'] ?? '01711000000',
-      guardianRelation: guard['relation'] ?? json['guardian_relation'] ?? 'Father',
+      guardianName: (guard['name'] ?? json['guardian_name'] ?? '').toString().trim(),
+      fatherName: (json['father_name'] ?? guard['father_name'] ?? '').toString().trim(),
+      motherName: (json['mother_name'] ?? guard['mother_name'] ?? '').toString().trim(),
+      guardianPhone: (guard['phone'] ?? json['guardian_phone'] ?? '').toString().trim(),
+      guardianRelation: (guard['relation'] ?? json['guardian_relation'] ?? '').toString().trim(),
     );
   }
 }

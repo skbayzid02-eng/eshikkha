@@ -30,6 +30,7 @@ class StudentFeePayment extends Model
         'payment_method',
         'transaction_ref',
         'collected_by_user_id',
+        'collected_by_teacher_id',
         'collected_by_name',
         'collected_by_role',
         'source',

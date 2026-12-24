@@ -40,7 +40,7 @@ class _StudyProgressScreenState extends State<StudyProgressScreen> {
 
   int _totalChapters(StudySubjectItem s) {
     if (s.topics.isNotEmpty) return s.topics.length;
-    return s.chaptersCount > 0 ? s.chaptersCount : 6;
+    return s.chaptersCount > 0 ? s.chaptersCount : 0;
   }
 
   String _subjectKey(StudySubjectItem s) => s.code.isNotEmpty ? s.code : s.name;

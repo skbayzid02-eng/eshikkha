@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/offline_sync_manager.dart';
 import '../services/teacher_api_service.dart';
 
 class NotificationMessagingScreen extends StatefulWidget {
@@ -129,7 +130,7 @@ class _NotificationMessagingScreenState extends State<NotificationMessagingScree
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      'নতুন বার্তা পাঠান (শিক্ষার্থী / অ্যাডমিন)',
+                      'নতুন বার্তা পাঠান (শিক্ষক / শিক্ষার্থী / অ্যাডমিন)',
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                     ),
                     const SizedBox(height: 10),
@@ -500,18 +501,46 @@ class _InAppChatRoomScreenState extends State<InAppChatRoomScreen> {
     super.dispose();
   }
 
+  List<Map<String, dynamic>> _pendingMessagesForPeer() {
+    final pending = OfflineSyncManager.getOutbox()
+        .where((m) => (m['entity_type'] ?? '').toString() == 'chat_message');
+    final items = <Map<String, dynamic>>[];
+    for (final m in pending) {
+      final payload = m['payload'] is Map
+          ? Map<String, dynamic>.from(m['payload'] as Map)
+          : const <String, dynamic>{};
+      final receiverId = payload['receiver_user_id'] is int
+          ? payload['receiver_user_id'] as int
+          : int.tryParse('${payload['receiver_user_id']}');
+      if (receiverId != widget.peerUserId) continue;
+      items.add({
+        'id': m['client_mutation_id'] ?? 'pending_${items.length}',
+        'body': (payload['body'] ?? '').toString(),
+        'is_mine': true,
+        'is_read': false,
+        'is_pending': true,
+        'time_label': 'Pending Sync (অপেক্ষমাণ)',
+      });
+    }
+    return items;
+  }
+
   Future<void> _loadMessages({bool silent = false}) async {
     if (!silent) {
       setState(() => _loading = true);
     }
+    final pending = _pendingMessagesForPeer();
     final res = await TeacherApiService.getChatMessages(widget.peerUserId);
     if (!mounted) return;
     setState(() {
       _loading = false;
       if (res.success && res.data != null) {
         final raw = res.data!['messages'];
-        _messages =
+        final serverMsgs =
             raw is List ? raw.whereType<Map<String, dynamic>>().toList() : <Map<String, dynamic>>[];
+        _messages = [...serverMsgs, ...pending];
+      } else if (pending.isNotEmpty) {
+        _messages = pending;
       }
     });
     if (!silent) {
@@ -539,7 +568,19 @@ class _InAppChatRoomScreenState extends State<InAppChatRoomScreen> {
     setState(() => _sending = false);
 
     if (res.success) {
-      await _loadMessages(silent: true);
+      if (res.isOfflinePending) {
+        setState(() {
+          _messages = [
+            ..._messages.where((m) => m['is_pending'] != true),
+            ..._pendingMessagesForPeer(),
+          ];
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.message), backgroundColor: const Color(0xFFD97706)),
+        );
+      } else {
+        await _loadMessages(silent: true);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollCtrl.hasClients) {
           _scrollCtrl.animateTo(
@@ -598,6 +639,7 @@ class _InAppChatRoomScreenState extends State<InAppChatRoomScreen> {
                             itemBuilder: (_, i) {
                               final m = _messages[i];
                               final isMine = m['is_mine'] == true;
+                              final isPending = m['is_pending'] == true;
                               return Align(
                                 alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
                                 child: Container(
@@ -608,7 +650,9 @@ class _InAppChatRoomScreenState extends State<InAppChatRoomScreen> {
                                   ),
                                   constraints: const BoxConstraints(maxWidth: 320),
                                   decoration: BoxDecoration(
-                                    color: isMine ? const Color(0xFF059669) : Colors.white,
+                                    color: isPending
+                                        ? const Color(0xFFD97706)
+                                        : (isMine ? const Color(0xFF059669) : Colors.white),
                                     borderRadius: BorderRadius.circular(14),
                                     border: isMine
                                         ? null
@@ -625,14 +669,25 @@ class _InAppChatRoomScreenState extends State<InAppChatRoomScreen> {
                                         ),
                                       ),
                                       const SizedBox(height: 4),
-                                      Text(
-                                        (m['time_label'] ?? '').toString(),
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          color: isMine
-                                              ? const Color(0xFFD1FAE5)
-                                              : const Color(0xFF94A3B8),
-                                        ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (isPending) ...[
+                                            const Icon(Icons.schedule_rounded, size: 12, color: Colors.white),
+                                            const SizedBox(width: 4),
+                                          ],
+                                          Text(
+                                            (m['time_label'] ?? '').toString(),
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: isPending
+                                                  ? Colors.white
+                                                  : (isMine
+                                                      ? const Color(0xFFD1FAE5)
+                                                      : const Color(0xFF94A3B8)),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),

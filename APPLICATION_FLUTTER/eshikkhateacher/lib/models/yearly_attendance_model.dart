@@ -146,20 +146,43 @@ class StudentYearlyAttendance {
 class YearlyAttendanceReport {
   final int year;
   final int? selectedMonth;
+  final List<int> weeklyHolidays;
+  final Map<String, String> holidays;
+  final double yearlyPercentage;
+  final int yearlyTotalDays;
   final List<MonthlyAttendanceSummary> months;
   final List<StudentYearlyAttendance> studentsSummary;
 
   const YearlyAttendanceReport({
     required this.year,
     this.selectedMonth,
+    this.weeklyHolidays = const [DateTime.friday],
+    this.holidays = const {},
+    this.yearlyPercentage = 0.0,
+    this.yearlyTotalDays = 0,
     required this.months,
     required this.studentsSummary,
   });
 
   factory YearlyAttendanceReport.fromJson(Map<String, dynamic> json) {
+    final rawWeekly = json['weekly_holidays'] is List ? json['weekly_holidays'] as List : const [];
+    final weekly = rawWeekly.map((e) => _asInt(e, -1)).where((d) => d >= 1 && d <= 7).toList();
+    final rawHolidays = json['holidays'] is Map ? json['holidays'] as Map : const {};
+    final holidaysMap = <String, String>{
+      for (final entry in rawHolidays.entries)
+        entry.key.toString(): entry.value.toString(),
+    };
+    final yearlyMap = json['yearly_summary'] is Map
+        ? Map<String, dynamic>.from(json['yearly_summary'] as Map)
+        : const <String, dynamic>{};
+
     return YearlyAttendanceReport(
       year: _asInt(json['year'], DateTime.now().year),
       selectedMonth: json['selected_month'] != null ? _asInt(json['selected_month']) : null,
+      weeklyHolidays: weekly.isNotEmpty ? weekly : const [DateTime.friday],
+      holidays: holidaysMap,
+      yearlyPercentage: _asDouble(yearlyMap['percentage']),
+      yearlyTotalDays: _asInt(yearlyMap['total_days']),
       months: (json['months'] is List ? json['months'] as List : const [])
           .whereType<Map<String, dynamic>>()
           .map(MonthlyAttendanceSummary.fromJson)

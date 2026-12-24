@@ -2,6 +2,19 @@ import 'student_http_helper_stub.dart'
     if (dart.library.io) 'student_http_helper_io.dart'
     if (dart.library.js_interop) 'student_http_helper_web.dart' as impl;
 
+/// Optional global hook triggered whenever an authenticated request receives HTTP 401.
+void Function()? onUnauthorizedHttpResponse;
+
+bool hasAuthorizationHeader(Map<String, String>? headers) {
+  if (headers == null || headers.isEmpty) return false;
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'authorization' && entry.value.trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class StudentHttpResult {
   final int statusCode;
   final String body;

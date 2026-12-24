@@ -5,24 +5,32 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicClass;
 use App\Models\Attendance;
+use App\Models\BellSchedule;
 use App\Models\ClassAttendance;
 use App\Models\ClassReport;
 use App\Models\ClassRoutine;
 use App\Models\Exam;
 use App\Models\ExamResult;
+use App\Models\Fee;
 use App\Models\GateAttendance;
+use App\Models\GuardianStudent;
 use App\Models\Homework;
 use App\Models\HomeworkSubmission;
 use App\Models\Institution;
 use App\Models\Notice;
+use App\Models\SchoolCalendarEvent;
+use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
+use App\Models\StudentMessage;
 use App\Models\Subject;
+use App\Models\SyllabusChapter;
 use App\Models\Teacher;
 use App\Models\TeacherLeave;
 use App\Models\TeacherMessage;
 use App\Models\TeacherPayroll;
+use App\Models\TeachingMaterial;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Services\QrTokenService;
@@ -31,9 +39,12 @@ use App\Services\TeacherAcademicInsightsService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class TeacherApiController extends Controller
 {
@@ -122,12 +133,20 @@ class TeacherApiController extends Controller
             return null;
         }
 
+        $logoUrl = null;
+        if (! empty($institution->logo)) {
+            $logoUrl = str_starts_with($institution->logo, 'http://') || str_starts_with($institution->logo, 'https://')
+                ? $institution->logo
+                : asset('storage/'.ltrim($institution->logo, '/'));
+        }
+
         return [
             'id' => $institution->id,
             'name' => $institution->name,
             'code' => $institution->code,
             'eiin' => $institution->eiin,
             'type' => $institution->type,
+            'logo' => $logoUrl,
             'address' => $institution->address,
             'phone' => $institution->phone,
             'has_hostel' => (bool) ($institution->has_hostel ?? false),
@@ -136,15 +155,18 @@ class TeacherApiController extends Controller
 
     /**
      * Teacher Login supporting Email, Phone, or Employee ID.
+     * Prevents unlinked legacy Teacher records from being claimed without an Admin-issued activation code.
      */
     public function login(Request $request): JsonResponse
     {
         $identifier = trim((string) ($request->input('identifier') ?? $request->input('email', '')));
         $password = (string) $request->input('password', '');
+        $activationCode = trim((string) ($request->input('activation_code') ?? ''));
 
         if ($identifier === '' || $password === '') {
             return response()->json([
                 'success' => false,
+                'error_code' => 'validation_error',
                 'message' => 'ইমেইল/আইডি এবং পাসওয়ার্ড উভয়ই প্রয়োজন।',
             ], 422);
         }
@@ -152,6 +174,7 @@ class TeacherApiController extends Controller
         if (mb_strlen($password) < 6) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'validation_error',
                 'message' => 'পাসওয়ার্ড সর্বনিম্ন ৬ অক্ষরের হতে হবে।',
             ], 422);
         }
@@ -172,20 +195,41 @@ class TeacherApiController extends Controller
                 ->first();
 
             if ($teacher) {
+                if ($teacher->status === 'inactive') {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'account_inactive',
+                        'message' => 'আপনার শিক্ষক অ্যাকাউন্টটি নিষ্ক্রিয় রয়েছে। প্রতিষ্ঠানের অ্যাডমিনের সাথে যোগাযোগ করুন।',
+                    ], 403);
+                }
+
                 if ($teacher->user_id) {
                     $candidate = User::find($teacher->user_id);
                     if ($candidate && $candidate->role === 'teacher') {
                         $user = $candidate;
                     }
-                } elseif ($teacher->status === 'active') {
+                } else {
                     $existingByEmail = $teacher->email
-                        ? User::where('email', $teacher->email)->first()
+                        ? User::where('email', $teacher->email)->where('role', 'teacher')->first()
                         : null;
 
-                    if ($existingByEmail && $existingByEmail->role === 'teacher') {
+                    if ($existingByEmail) {
                         $teacher->update(['user_id' => $existingByEmail->id]);
                         $user = $existingByEmail;
-                    } elseif (! $existingByEmail) {
+                    } else {
+                        // SECURITY: Never allow claiming an unlinked teacher record with an arbitrary password.
+                        // Require an Admin-issued one-time activation code stored in Cache.
+                        $cacheKey = 'teacher_activation_code:'.$teacher->id;
+                        $expectedCode = Cache::get($cacheKey);
+
+                        if (! is_string($expectedCode) || $expectedCode === '' || $activationCode === '' || ! hash_equals($expectedCode, $activationCode)) {
+                            return response()->json([
+                                'success' => false,
+                                'error_code' => 'account_not_activated',
+                                'message' => 'আপনার শিক্ষক অ্যাকাউন্টটি এখনো সক্রিয় (Activate) করা হয়নি। প্রথমবার লগইনের জন্য প্রতিষ্ঠানের অ্যাডমিনের কাছ থেকে অস্থায়ী পাসওয়ার্ড বা অ্যাক্টিভেশন কোড সংগ্রহ করুন।',
+                            ], 403);
+                        }
+
                         $email = $teacher->email ?: strtolower((string) $teacher->employee_id).'@teacher.eshikkha.local';
                         $user = User::create([
                             'institution_id' => $teacher->institution_id,
@@ -197,6 +241,7 @@ class TeacherApiController extends Controller
                             'status' => 'active',
                         ]);
                         $teacher->update(['user_id' => $user->id]);
+                        Cache::forget($cacheKey);
                     }
                 }
             }
@@ -205,19 +250,21 @@ class TeacherApiController extends Controller
         if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'invalid_credentials',
                 'message' => 'ইমেইল/আইডি অথবা পাসওয়ার্ড সঠিক নয়।',
             ], 401);
         }
 
-        if ($user->status === 'inactive') {
-            return response()->json([
-                'success' => false,
-                'message' => 'আপনার শিক্ষক অ্যাকাউন্টটি নিষ্ক্রিয় রয়েছে। প্রতিষ্ঠানের অ্যাডমিনের সাথে যোগাযোগ করুন।',
-            ], 403);
-        }
-
         if (! $teacher) {
             $teacher = Teacher::where('user_id', $user->id)->first();
+        }
+
+        if ($user->status === 'inactive' || $teacher?->status === 'inactive') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'account_inactive',
+                'message' => 'আপনার শিক্ষক অ্যাকাউন্টটি নিষ্ক্রিয় রয়েছে। প্রতিষ্ঠানের অ্যাডমিনের সাথে যোগাযোগ করুন।',
+            ], 403);
         }
 
         $user->loadMissing('institution');
@@ -307,6 +354,125 @@ class TeacherApiController extends Controller
     }
 
     /**
+     * Update authenticated teacher's profile details and optional profile picture (Items 213 & 214).
+     */
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'designation' => ['nullable', 'string', 'max:120'],
+            'department' => ['nullable', 'string', 'max:120'],
+            'photo' => ['nullable', 'file', 'max:5120', 'mimes:jpg,jpeg,png,webp'],
+            'photo_base64' => ['nullable', 'string'],
+            'photo_name' => ['nullable', 'string', 'max:180'],
+        ]);
+
+        $user = $ctx['user'];
+        $teacher = $ctx['teacher'];
+        $institutionId = (int) ($ctx['institution_id'] ?? $user->institution_id ?? 0);
+
+        $storedPhotoPath = null;
+        if ($request->hasFile('photo')) {
+            $file = $request->file('photo');
+            if ($file && $file->isValid()) {
+                $ext = strtolower((string) $file->getClientOriginalExtension()) ?: 'jpg';
+                $storedPhotoPath = "teachers/photos/{$institutionId}/teacher_{$user->id}_".Str::random(8).".{$ext}";
+                Storage::disk('public')->put($storedPhotoPath, file_get_contents($file->getRealPath()));
+            }
+        } elseif (! empty($validated['photo_base64'])) {
+            $rawB64 = trim((string) $validated['photo_base64']);
+            if (str_contains($rawB64, ',')) {
+                $rawB64 = substr($rawB64, strpos($rawB64, ',') + 1);
+            }
+            $bytes = base64_decode($rawB64, true);
+            if ($bytes === false || $bytes === '') {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_photo_data',
+                    'message' => 'অবৈধ ছবির ডেটা। অনুগ্রহ করে JPG/PNG/WebP ছবি নির্বাচন করুন।',
+                ], 422);
+            }
+            if (strlen($bytes) > 5 * 1024 * 1024) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'photo_too_large',
+                    'message' => 'প্রোফাইল ছবির আকার সর্বোচ্চ ৫ মেগাবাইট (5 MB) হতে পারবে।',
+                ], 422);
+            }
+            $origName = (string) ($validated['photo_name'] ?? 'avatar.jpg');
+            $ext = strtolower((string) pathinfo($origName, PATHINFO_EXTENSION));
+            if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_photo_type',
+                    'message' => 'শুধুমাত্র JPG, PNG বা WebP ছবি আপলোড করা যাবে।',
+                ], 422);
+            }
+            $storedPhotoPath = "teachers/photos/{$institutionId}/teacher_{$user->id}_".Str::random(8).".{$ext}";
+            Storage::disk('public')->put($storedPhotoPath, $bytes);
+        }
+
+        if (isset($validated['name'])) {
+            $user->name = trim((string) $validated['name']);
+        }
+        if (array_key_exists('phone', $validated) && $validated['phone'] !== null) {
+            $user->phone = trim((string) $validated['phone']);
+        }
+        $user->save();
+
+        if ($teacher) {
+            if (isset($validated['name'])) {
+                $teacher->name = trim((string) $validated['name']);
+            }
+            if (array_key_exists('phone', $validated) && $validated['phone'] !== null) {
+                $teacher->phone = trim((string) $validated['phone']);
+            }
+            if (array_key_exists('designation', $validated) && $validated['designation'] !== null) {
+                $teacher->designation = trim((string) $validated['designation']);
+            }
+            if (array_key_exists('department', $validated) && $validated['department'] !== null) {
+                $teacher->department = trim((string) $validated['department']);
+            }
+            if ($storedPhotoPath !== null) {
+                if ($teacher->photo && Storage::disk('public')->exists($teacher->photo)) {
+                    Storage::disk('public')->delete($teacher->photo);
+                }
+                $teacher->photo = $storedPhotoPath;
+            }
+            $teacher->save();
+        }
+
+        $photoUrl = null;
+        if ($teacher?->photo) {
+            $photoUrl = str_starts_with($teacher->photo, 'http')
+                ? $teacher->photo
+                : url('storage/'.ltrim($teacher->photo, '/'));
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'প্রোফাইল সফলভাবে হালনাগাদ করা হয়েছে।',
+            'teacher' => [
+                'id' => $teacher?->id,
+                'user_id' => $user->id,
+                'employee_id' => $teacher?->employee_id,
+                'name' => $teacher?->name ?? $user->name,
+                'designation' => $teacher?->designation,
+                'department' => $teacher?->department,
+                'phone' => $teacher?->phone ?? $user->phone,
+                'email' => $teacher?->email ?? $user->email,
+                'photo' => $photoUrl,
+            ],
+        ]);
+    }
+
+    /**
      * Teacher Dashboard with live stats, classes, today's routine, and notices.
      */
     public function dashboard(Request $request): JsonResponse
@@ -326,18 +492,22 @@ class TeacherApiController extends Controller
             ->orderBy('numeric_level')
             ->get();
 
-        $totalStudents = Student::where('institution_id', $institutionId)->count();
+        $totalStudents = Student::where('institution_id', $institutionId)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', 'active');
+            })
+            ->count();
 
         $today = Carbon::today()->toDateString();
         $todayDay = Carbon::today()->format('l');
 
-        $todayClassAttendance = ClassAttendance::where('institution_id', $institutionId)
+        $classAttStudentIds = ClassAttendance::where('institution_id', $institutionId)
             ->whereDate('date', $today)
-            ->count();
-        $todayDailyAttendance = Attendance::where('institution_id', $institutionId)
+            ->pluck('student_id');
+        $dailyAttStudentIds = Attendance::where('institution_id', $institutionId)
             ->whereDate('date', $today)
-            ->count();
-        $todayAttendanceTaken = $todayClassAttendance + $todayDailyAttendance;
+            ->pluck('student_id');
+        $todayAttendanceTaken = $classAttStudentIds->merge($dailyAttStudentIds)->unique()->count();
 
         $todayReportsCount = ClassReport::where('institution_id', $institutionId)
             ->when($teacher, fn ($q) => $q->where('teacher_id', $teacher->id))
@@ -482,6 +652,29 @@ class TeacherApiController extends Controller
         $mode = $request->query('mode', 'class');
         $periodNumber = (int) ($request->query('period_number') ?? 1);
 
+        // Enforce institution ownership on class_id & section_id filters
+        if ($classId !== null && $classId !== '' && is_numeric($classId)) {
+            $classInst = AcademicClass::where('id', (int) $classId)->value('institution_id');
+            if ($classInst !== null && (int) $classInst !== (int) $institutionId) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'অন্য প্রতিষ্ঠানের শ্রেণির শিক্ষার্থী দেখার অনুমতি নেই।',
+                ], 403);
+            }
+        }
+
+        if ($sectionId !== null && $sectionId !== '' && is_numeric($sectionId)) {
+            $sectionInst = Section::where('id', (int) $sectionId)->value('institution_id');
+            if ($sectionInst !== null && (int) $sectionInst !== (int) $institutionId) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'অন্য প্রতিষ্ঠানের শাখার শিক্ষার্থী দেখার অনুমতি নেই।',
+                ], 403);
+            }
+        }
+
         $students = Student::where('institution_id', $institutionId)
             ->with(['academicClass:id,name', 'section:id,name'])
             ->when($classId, fn ($q) => $q->where('academic_class_id', $classId))
@@ -526,6 +719,11 @@ class TeacherApiController extends Controller
                 'class_name' => $student->academicClass?->name,
                 'section_id' => $student->section_id,
                 'section_name' => $student->section?->name,
+                'phone' => $student->phone,
+                'email' => $student->email,
+                'gender' => $student->gender,
+                'blood_group' => $student->blood_group,
+                'status' => $student->status ?? 'active',
                 'guardian_name' => $student->guardian_name,
                 'guardian_phone' => $student->guardian_phone,
                 'attendance_status' => $existingStatuses[$student->id] ?? null,
@@ -535,6 +733,56 @@ class TeacherApiController extends Controller
         return response()->json([
             'success' => true,
             'students' => $payload,
+        ]);
+    }
+
+    /**
+     * Single Student Detail with strict institution authorization.
+     */
+    public function getStudentDetail(Request $request, int $studentId): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = (int) $ctx['institution_id'];
+        $student = Student::with(['academicClass:id,name', 'section:id,name'])->find($studentId);
+
+        if (! $student) {
+            return response()->json([
+                'success' => false,
+                'message' => 'শিক্ষার্থী পাওয়া যায়নি।',
+            ], 404);
+        }
+
+        if ((int) $student->institution_id !== $institutionId) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষার্থীর তথ্য দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
+        return response()->json([
+            'success' => true,
+            'student' => [
+                'id' => $student->id,
+                'name' => $student->name,
+                'roll_number' => $student->roll_number,
+                'admission_number' => $student->admission_number,
+                'academic_class_id' => $student->academic_class_id,
+                'class_name' => $student->academicClass?->name,
+                'section_id' => $student->section_id,
+                'section_name' => $student->section?->name,
+                'phone' => $student->phone,
+                'email' => $student->email,
+                'gender' => $student->gender,
+                'blood_group' => $student->blood_group,
+                'status' => $student->status ?? 'active',
+                'guardian_name' => $student->guardian_name,
+                'guardian_phone' => $student->guardian_phone,
+            ],
         ]);
     }
 
@@ -690,7 +938,17 @@ class TeacherApiController extends Controller
             ->get()
             ->keyBy('student_id');
 
-        $entries = $students->map(function (Student $student) use ($existingResults) {
+        $subjectFullMarks = (float) (Subject::where('institution_id', $institutionId)
+            ->when($classId, function ($q) use ($classId) {
+                $q->where(function ($inner) use ($classId) {
+                    $inner->where('academic_class_id', $classId)
+                        ->orWhereNull('academic_class_id');
+                });
+            })
+            ->where('name', $validated['subject_name'])
+            ->value('full_marks') ?? 100.0);
+
+        $entries = $students->map(function (Student $student) use ($existingResults, $subjectFullMarks) {
             $result = $existingResults->get($student->id);
 
             return [
@@ -699,7 +957,7 @@ class TeacherApiController extends Controller
                 'roll_number' => $student->roll_number,
                 'admission_number' => $student->admission_number,
                 'obtained_marks' => $result ? (float) $result->obtained_marks : null,
-                'total_marks' => $result ? (float) $result->total_marks : 100.0,
+                'total_marks' => $result ? (float) $result->total_marks : $subjectFullMarks,
                 'grade' => $result?->grade,
                 'grade_point' => $result ? (float) $result->grade_point : null,
             ];
@@ -727,6 +985,7 @@ class TeacherApiController extends Controller
             return $this->unauthorizedRoleResponse();
         }
 
+        $teacher = $ctx['teacher'];
         $institutionId = $ctx['institution_id'];
 
         $validated = $request->validate([
@@ -743,12 +1002,55 @@ class TeacherApiController extends Controller
         if (! $exam) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'forbidden_exam',
                 'message' => 'নির্বাচিত পরীক্ষাটি আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
             ], 403);
         }
 
+        // Verify Subject belongs to this institution (and exam's class if specified)
+        if (! empty($validated['subject_id'])) {
+            $subject = Subject::where('institution_id', $institutionId)->find($validated['subject_id']);
+            if (! $subject || ($subject->academic_class_id && $exam->academic_class_id && (int) $subject->academic_class_id !== (int) $exam->academic_class_id)) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'unauthorized_class_subject',
+                    'message' => 'নির্বাচিত বিষয়টি এই শ্রেণি বা প্রতিষ্ঠানের অনুমোদিত নয়।',
+                ], 403);
+            }
+        }
+
+        // Enforce Teacher's assigned Class/Subject authorization when routines are configured
+        if ($teacher && $exam->academic_class_id) {
+            $assignedRoutines = ClassRoutine::where('institution_id', $institutionId)
+                ->where('teacher_id', $teacher->id)
+                ->get(['academic_class_id', 'subject']);
+
+            if ($assignedRoutines->isNotEmpty()) {
+                $allowedClassIds = $assignedRoutines->pluck('academic_class_id')->unique()->all();
+                if (! in_array($exam->academic_class_id, $allowedClassIds, true)) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'unauthorized_class_subject',
+                        'message' => 'এই শ্রেণির পরীক্ষার নম্বর দেওয়ার অনুমতি আপনার রুটিনে নির্ধারিত নেই।',
+                    ], 403);
+                }
+            }
+        }
+
+        // Reject any entry where obtained_marks > total_marks (never silently clamp)
+        foreach ($validated['marks'] as $item) {
+            if ((float) $item['obtained_marks'] > (float) $item['total_marks']) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'marks_exceed_full_marks',
+                    'message' => 'প্রাপ্ত নম্বর পূর্ণমানের (Full Marks) চেয়ে বেশি হতে পারবে না।',
+                ], 422);
+            }
+        }
+
         $studentIds = collect($validated['marks'])->pluck('student_id')->unique();
         $validStudentIds = Student::where('institution_id', $institutionId)
+            ->when($exam->academic_class_id, fn ($q) => $q->where('academic_class_id', $exam->academic_class_id))
             ->whereIn('id', $studentIds)
             ->pluck('id')
             ->flip();
@@ -759,8 +1061,8 @@ class TeacherApiController extends Controller
                 continue;
             }
 
-            $totalMarks = (float) $item['total_marks'];
-            $obtainedMarks = min((float) $item['obtained_marks'], $totalMarks);
+            $totalMarks = round((float) $item['total_marks'], 2);
+            $obtainedMarks = round((float) $item['obtained_marks'], 2);
             $pct = ($obtainedMarks / $totalMarks) * 100;
 
             [$grade, $point] = match (true) {
@@ -795,6 +1097,345 @@ class TeacherApiController extends Controller
             'success' => true,
             'saved_count' => $savedCount,
             'message' => 'পরীক্ষার ফলাফল সফলভাবে এন্ট্রি হয়েছে!',
+        ]);
+    }
+
+    /**
+     * Get real Guardian Messages sent by teachers of this institution (with delivered/read status).
+     */
+    public function getGuardianMessages(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = (int) $ctx['institution_id'];
+        $studentId = $request->query('student_id') ? (int) $request->query('student_id') : null;
+
+        $messages = StudentMessage::where('institution_id', $institutionId)
+            ->where('sender_role', 'teacher')
+            ->when($studentId, fn ($q) => $q->where('student_id', $studentId))
+            ->with(['student:id,name,roll_number,guardian_name,guardian_phone'])
+            ->latest('id')
+            ->limit(100)
+            ->get()
+            ->map(function (StudentMessage $msg) {
+                return [
+                    'id' => $msg->id,
+                    'student_id' => $msg->student_id,
+                    'student_name' => $msg->student?->name ?? 'শিক্ষার্থী',
+                    'guardian_name' => $msg->student?->guardian_name ?? 'অভিভাবক',
+                    'guardian_phone' => $msg->student?->guardian_phone ?? '-',
+                    'category' => $msg->category ?? 'general',
+                    'title' => $msg->title,
+                    'message' => $msg->message,
+                    'is_read' => (bool) $msg->is_read,
+                    'status' => $msg->is_read ? 'read' : 'delivered',
+                    'sent_at' => $msg->created_at?->toIso8601String(),
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'messages' => $messages,
+        ]);
+    }
+
+    /**
+     * Send a real message from Teacher to a Student's approved Guardian(s) with Push Notification
+     * and duplicate-send prevention.
+     */
+    public function sendGuardianMessage(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $user = $ctx['user'];
+        $teacher = $ctx['teacher'];
+        $institutionId = (int) $ctx['institution_id'];
+
+        $validated = $request->validate([
+            'student_id' => ['required', 'integer', 'exists:students,id'],
+            'category' => ['nullable', 'string', 'max:100'],
+            'title' => ['nullable', 'string', 'max:255'],
+            'message' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $student = Student::where('institution_id', $institutionId)
+            ->find($validated['student_id']);
+
+        if (! $student) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student',
+                'message' => 'এই শিক্ষার্থী আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
+            ], 403);
+        }
+
+        $senderName = $teacher?->name ?? $user->name;
+        $cleanMessage = trim($validated['message']);
+        $category = trim((string) ($validated['category'] ?? 'অভিভাবক যোগাযোগ'));
+        $title = trim((string) ($validated['title'] ?? $category));
+
+        // Prevent accidental duplicate message sends within 5 minutes
+        $duplicate = StudentMessage::where('institution_id', $institutionId)
+            ->where('student_id', $student->id)
+            ->where('sender_name', $senderName)
+            ->where('message', $cleanMessage)
+            ->where('created_at', '>=', Carbon::now()->subMinutes(5))
+            ->exists();
+
+        if ($duplicate) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'duplicate_message',
+                'message' => 'একই বার্তা ইতিমধ্যে এই অভিভাবকের কাছে পাঠানো হয়েছে।',
+            ], 409);
+        }
+
+        $msg = StudentMessage::create([
+            'institution_id' => $institutionId,
+            'student_id' => $student->id,
+            'sender_name' => $senderName,
+            'sender_role' => 'teacher',
+            'category' => $category,
+            'title' => $title,
+            'message' => $cleanMessage,
+            'sms_phone' => $student->guardian_phone,
+            'is_read' => false,
+        ]);
+
+        // Resolve approved Guardian User IDs for response metadata; NotificationService::notifyStudent
+        // notifies both the Student App and all approved Guardian accounts once without duplicates.
+        $guardianUserIds = GuardianStudent::where('student_id', $student->id)
+            ->where('status', 'approved')
+            ->pluck('guardian_user_id')
+            ->all();
+
+        NotificationService::notifyStudent(
+            $student,
+            "শিক্ষকের বার্তা ({$student->name}): {$title}",
+            "{$senderName}: {$cleanMessage}",
+            'guardian_message',
+            [
+                'student_message_id' => $msg->id,
+                'student_id' => $student->id,
+                'guardian_user_ids' => $guardianUserIds,
+                'category' => $category,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$student->name}-এর অভিভাবকের কাছে বার্তা সফলভাবে পাঠানো হয়েছে!",
+            'guardian_user_ids' => $guardianUserIds,
+            'message_record' => [
+                'id' => $msg->id,
+                'student_id' => $student->id,
+                'student_name' => $student->name,
+                'guardian_name' => $student->guardian_name ?? 'অভিভাবক',
+                'guardian_phone' => $student->guardian_phone ?? '-',
+                'category' => $category,
+                'title' => $title,
+                'message' => $cleanMessage,
+                'is_read' => false,
+                'status' => 'delivered',
+                'sent_at' => $msg->created_at?->toIso8601String(),
+            ],
+        ], 201);
+    }
+
+    /**
+     * Publish a new Class/Section Notice directly from Teacher App, notifying students & guardians.
+     */
+    public function createNotice(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = (int) $ctx['institution_id'];
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:255'],
+            'content' => ['nullable', 'string'],
+            'body' => ['nullable', 'string'],
+            'category' => ['nullable', 'in:class,exam,urgent'],
+            'academic_class_id' => ['nullable', 'integer', 'exists:academic_classes,id'],
+            'section_id' => ['nullable', 'integer', 'exists:sections,id'],
+        ]);
+
+        $content = trim((string) ($validated['content'] ?? $validated['body'] ?? ''));
+        if ($content === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'নোটিশের বিস্তারিত বিবরণ লিখুন।',
+            ], 422);
+        }
+
+        $classModel = null;
+        if (! empty($validated['academic_class_id'])) {
+            $classModel = AcademicClass::where('institution_id', $institutionId)
+                ->find($validated['academic_class_id']);
+            if (! $classModel) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
+                ], 403);
+            }
+        }
+
+        $sectionModel = null;
+        if (! empty($validated['section_id'])) {
+            $sectionModel = Section::where('institution_id', $institutionId)
+                ->when($classModel, fn ($q) => $q->where('academic_class_id', $classModel->id))
+                ->find($validated['section_id']);
+            if (! $sectionModel) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'নির্বাচিত শাখাটি এই শ্রেণির সাথে সামঞ্জস্যপূর্ণ নয়।',
+                ], 422);
+            }
+        }
+
+        $category = (string) ($validated['category'] ?? 'class');
+        $recipientType = $sectionModel ? 'section' : ($classModel ? 'class' : 'all');
+        $recipientId = $sectionModel?->id ?? $classModel?->id;
+        $recipientName = $sectionModel
+            ? ($classModel?->name ? "{$classModel->name} • {$sectionModel->name}" : $sectionModel->name)
+            : ($classModel?->name ?? 'সকল শ্রেণি');
+
+        $notice = Notice::create([
+            'institution_id' => $institutionId,
+            'title' => trim($validated['title']),
+            'content' => $content,
+            'audience' => 'students',
+            'scope_type' => $category,
+            'recipient_type' => $recipientType,
+            'recipient_id' => $recipientId,
+            'recipient_name' => $recipientName,
+            'published_at' => Carbon::today()->toDateString(),
+            'is_pinned' => $category === 'urgent',
+            'sent_via_push' => true,
+        ]);
+
+        // Notify targeted students & their approved guardians
+        $students = Student::where('institution_id', $institutionId)
+            ->when($classModel, fn ($q) => $q->where('academic_class_id', $classModel->id))
+            ->when($sectionModel, fn ($q) => $q->where('section_id', $sectionModel->id))
+            ->get();
+
+        foreach ($students as $st) {
+            NotificationService::notifyStudent(
+                $st,
+                $notice->title,
+                $notice->content,
+                'class_notice',
+                [
+                    'notice_id' => $notice->id,
+                    'category' => $category,
+                    'academic_class_id' => $classModel?->id,
+                    'section_id' => $sectionModel?->id,
+                ]
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'ক্লাসভিত্তিক নোটিশ সফলভাবে প্রকাশিত হয়েছে!',
+            'notice' => [
+                'id' => $notice->id,
+                'title' => $notice->title,
+                'content' => $notice->content,
+                'category' => $category,
+                'recipient_type' => $recipientType,
+                'recipient_id' => $recipientId,
+                'recipient_name' => $recipientName,
+                'academic_class_id' => $classModel?->id,
+                'section_id' => $sectionModel?->id,
+                'published_at' => $notice->published_at?->toDateString() ?? $notice->created_at?->toDateString(),
+                'is_pinned' => (bool) $notice->is_pinned,
+                'status' => 'synced',
+            ],
+        ], 201);
+    }
+
+    /**
+     * Edit an existing Notice belonging to the teacher's institution.
+     */
+    public function updateNotice(Request $request, Notice $notice): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $notice->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই নোটিশটি সম্পাদনা করার অনুমতি আপনার নেই।',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'title' => ['sometimes', 'required', 'string', 'max:255'],
+            'content' => ['nullable', 'string'],
+            'body' => ['nullable', 'string'],
+            'category' => ['nullable', 'in:class,exam,urgent'],
+        ]);
+
+        $nextContent = $validated['content'] ?? $validated['body'] ?? $notice->content;
+        $nextCategory = $validated['category'] ?? ($notice->scope_type ?: 'class');
+
+        $notice->update([
+            'title' => isset($validated['title']) ? trim($validated['title']) : $notice->title,
+            'content' => trim((string) $nextContent),
+            'scope_type' => $nextCategory,
+            'is_pinned' => $nextCategory === 'urgent',
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'নোটিশ সফলভাবে হালনাগাদ করা হয়েছে!',
+            'notice' => [
+                'id' => $notice->id,
+                'title' => $notice->title,
+                'content' => $notice->content,
+                'category' => $nextCategory,
+                'recipient_name' => $notice->recipient_name ?? 'সকল শ্রেণি',
+                'published_at' => $notice->published_at?->toDateString() ?? $notice->created_at?->toDateString(),
+                'is_pinned' => (bool) $notice->is_pinned,
+                'status' => 'synced',
+            ],
+        ]);
+    }
+
+    /**
+     * Delete an existing Notice belonging to the teacher's institution.
+     */
+    public function deleteNotice(Request $request, Notice $notice): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $notice->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই নোটিশটি মুছে ফেলার অনুমতি আপনার নেই।',
+            ], 403);
+        }
+
+        $notice->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'নোটিশ সফলভাবে মুছে ফেলা হয়েছে।',
         ]);
     }
 
@@ -915,9 +1556,19 @@ class TeacherApiController extends Controller
             'created_at' => $l->created_at?->toDateString(),
         ])->values();
 
+        $institution = Institution::find($institutionId);
+        $settings = is_array($institution?->id_card_settings) ? $institution->id_card_settings : [];
+        $leavePolicy = is_array($settings['leave_policy'] ?? null) ? $settings['leave_policy'] : [];
+        $allowBackdated = ! empty($leavePolicy['allow_backdated_leave']);
+        $maxBackdatedDays = $allowBackdated ? max(0, (int) ($leavePolicy['max_backdated_days'] ?? 3)) : 0;
+
         return response()->json([
             'success' => true,
             'year' => $year,
+            'policy' => [
+                'allow_backdated_leave' => $allowBackdated,
+                'max_backdated_days' => $maxBackdatedDays,
+            ],
             'summary' => [
                 'total_quota' => $totalQuota,
                 'used_days' => $usedDays,
@@ -962,6 +1613,33 @@ class TeacherApiController extends Controller
 
         $start = Carbon::parse($validated['start_date'])->startOfDay();
         $end = Carbon::parse($validated['end_date'])->startOfDay();
+        $today = Carbon::today();
+
+        // 150: Backdated Leave Policy control per Institution settings
+        $institution = Institution::find($institutionId);
+        $settings = is_array($institution?->id_card_settings) ? $institution->id_card_settings : [];
+        $leavePolicy = is_array($settings['leave_policy'] ?? null) ? $settings['leave_policy'] : [];
+        $allowBackdated = ! empty($leavePolicy['allow_backdated_leave']);
+        $maxBackdatedDays = $allowBackdated ? max(0, (int) ($leavePolicy['max_backdated_days'] ?? 3)) : 0;
+
+        if ($start->lt($today)) {
+            if (! $allowBackdated) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'backdated_leave_not_allowed',
+                    'message' => 'প্রতিষ্ঠানের নীতিমালা অনুযায়ী পূর্ববর্তী তারিখের (Backdated) ছুটির আবেদন অনুমোদিত নয়।',
+                ], 422);
+            }
+            $daysAgo = (int) $start->diffInDays($today);
+            if ($maxBackdatedDays > 0 && $daysAgo > $maxBackdatedDays) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'backdated_limit_exceeded',
+                    'message' => "সর্বোচ্চ {$maxBackdatedDays} দিন পূর্বের তারিখের জন্য ছুটির আবেদন করা যাবে।",
+                ], 422);
+            }
+        }
+
         $daysCount = (int) $start->diffInDays($end) + 1;
 
         $overlap = TeacherLeave::where('institution_id', $institutionId)
@@ -974,6 +1652,7 @@ class TeacherApiController extends Controller
         if ($overlap) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'overlapping_leave',
                 'message' => 'নির্বাচিত তারিখে আপনার ইতিমধ্যেই একটি ছুটির আবেদন রয়েছে।',
             ], 422);
         }
@@ -1028,11 +1707,57 @@ class TeacherApiController extends Controller
 
         $todayStr = Carbon::today()->toDateString();
 
+        $institution = Institution::find($institutionId);
+        $settings = is_array($institution?->id_card_settings) ? $institution->id_card_settings : [];
+        $weeklyHolidays = is_array($settings['weekly_holidays'] ?? null)
+            ? array_map('intval', $settings['weekly_holidays'])
+            : [Carbon::FRIDAY, Carbon::SATURDAY];
+
+        // Collect all holiday dates for the requested year (weekly off-days + SchoolCalendarEvent holidays)
+        $yearStart = Carbon::create($year, 1, 1);
+        $yearEnd = Carbon::create($year, 12, 31);
+        $calendarEvents = SchoolCalendarEvent::where('institution_id', $institutionId)
+            ->where(function ($q): void {
+                $q->where('is_school_closed', true)
+                    ->orWhereIn('event_type', [
+                        SchoolCalendarEvent::TYPE_GOVERNMENT_HOLIDAY,
+                        SchoolCalendarEvent::TYPE_INSTITUTION_HOLIDAY,
+                    ]);
+            })
+            ->whereDate('start_date', '<=', $yearEnd->toDateString())
+            ->where(function ($q) use ($yearStart): void {
+                $q->whereNull('end_date')->whereDate('start_date', '>=', $yearStart->toDateString())
+                    ->orWhereDate('end_date', '>=', $yearStart->toDateString());
+            })
+            ->get();
+
+        $holidayMap = [];
+        foreach ($calendarEvents as $ev) {
+            $cursor = $ev->start_date->copy()->max($yearStart);
+            $evEnd = ($ev->end_date ?? $ev->start_date)->copy()->min($yearEnd);
+            while ($cursor->lte($evEnd)) {
+                $holidayMap[$cursor->toDateString()] = $ev->title;
+                $cursor->addDay();
+            }
+        }
+
         $months = [];
         for ($m = 1; $m <= 12; $m++) {
+            $daysInMonth = Carbon::create($year, $m, 1)->daysInMonth;
+            $holidayDays = 0;
+            for ($d = 1; $d <= $daysInMonth; $d++) {
+                $dt = Carbon::create($year, $m, $d);
+                $ds = $dt->toDateString();
+                if (isset($holidayMap[$ds]) || in_array($dt->dayOfWeek, $weeklyHolidays, true)) {
+                    $holidayDays++;
+                }
+            }
             $months[$m] = [
                 'month' => $m,
                 'month_name_bn' => TeacherAcademicInsightsService::MONTHS[$m]['bn'],
+                'calendar_days' => $daysInMonth,
+                'holiday_days' => $holidayDays,
+                'working_days' => max(0, $daysInMonth - $holidayDays),
                 'present_days' => 0,
                 'on_time_days' => 0,
                 'late_days' => 0,
@@ -1043,7 +1768,14 @@ class TeacherApiController extends Controller
             ];
         }
 
+        $todayCarbon = Carbon::today();
+        $todayIsHoliday = isset($holidayMap[$todayStr]) || in_array($todayCarbon->dayOfWeek, $weeklyHolidays, true);
+        $todayHolidayTitle = $holidayMap[$todayStr] ?? ($todayIsHoliday ? 'সাপ্তাহিক ছুটি' : null);
+
         if (! $teacher) {
+            $yearWorking = array_sum(array_column($months, 'working_days'));
+            $yearHoliday = array_sum(array_column($months, 'holiday_days'));
+
             return response()->json([
                 'success' => true,
                 'year' => $year,
@@ -1051,23 +1783,37 @@ class TeacherApiController extends Controller
                 'today' => [
                     'date' => $todayStr,
                     'checked_in' => false,
+                    'checked_out' => false,
                     'status' => null,
                     'check_in_time' => null,
+                    'check_out_time' => null,
+                    'check_in_method' => null,
+                    'is_holiday' => $todayIsHoliday,
+                    'holiday_title' => $todayHolidayTitle,
                     'remarks' => null,
                 ],
                 'month_stats' => $months[$month],
+                'year_stats' => [
+                    'year' => $year,
+                    'working_days' => $yearWorking,
+                    'holiday_days' => $yearHoliday,
+                    'present_days' => 0,
+                    'on_time_days' => 0,
+                    'late_days' => 0,
+                    'absent_days' => 0,
+                    'leave_days' => 0,
+                    'total_days' => 0,
+                    'percentage' => 0.0,
+                ],
                 'months' => array_values($months),
                 'records' => [],
             ]);
         }
 
-        $yearStart = Carbon::create($year, 1, 1)->toDateString();
-        $yearEnd = Carbon::create($year, 12, 31)->toDateString();
-
         $allYearRows = Attendance::where('institution_id', $institutionId)
             ->where('teacher_id', $teacher->id)
             ->whereNull('student_id')
-            ->whereBetween('date', [$yearStart, $yearEnd])
+            ->whereBetween('date', [$yearStart->toDateString(), $yearEnd->toDateString()])
             ->orderByDesc('date')
             ->get();
 
@@ -1105,21 +1851,45 @@ class TeacherApiController extends Controller
             }
 
             if ($m === $month) {
+                $recCarbon = Carbon::parse($dateStr);
+                $isHol = isset($holidayMap[$dateStr]) || in_array($recCarbon->dayOfWeek, $weeklyHolidays, true);
                 $selectedMonthRecords[] = [
                     'id' => $row->id,
                     'date' => $dateStr,
                     'status' => $status,
                     'check_in_time' => $this->extractArrivalTime($row),
+                    'check_out_time' => $row->check_out_at?->format('h:i:s A'),
+                    'check_in_method' => $row->check_in_method ?? 'app',
+                    'is_holiday' => $isHol,
+                    'holiday_title' => $holidayMap[$dateStr] ?? ($isHol ? 'সাপ্তাহিক ছুটি' : null),
                     'remarks' => $row->remarks,
                 ];
             }
         }
+
+        $yearPresent = 0;
+        $yearOnTime = 0;
+        $yearLate = 0;
+        $yearAbsent = 0;
+        $yearLeave = 0;
+        $yearTotal = 0;
+        $yearWorking = 0;
+        $yearHoliday = 0;
 
         for ($m = 1; $m <= 12; $m++) {
             $t = $months[$m]['total_days'];
             $months[$m]['percentage'] = $t > 0
                 ? round(($months[$m]['present_days'] / $t) * 100, 1)
                 : 0.0;
+
+            $yearPresent += $months[$m]['present_days'];
+            $yearOnTime += $months[$m]['on_time_days'];
+            $yearLate += $months[$m]['late_days'];
+            $yearAbsent += $months[$m]['absent_days'];
+            $yearLeave += $months[$m]['leave_days'];
+            $yearTotal += $t;
+            $yearWorking += $months[$m]['working_days'];
+            $yearHoliday += $months[$m]['holiday_days'];
         }
 
         return response()->json([
@@ -1129,18 +1899,35 @@ class TeacherApiController extends Controller
             'today' => [
                 'date' => $todayStr,
                 'checked_in' => $todayRecord !== null,
+                'checked_out' => $todayRecord?->check_out_at !== null,
                 'status' => $todayRecord?->status,
                 'check_in_time' => $todayRecord ? $this->extractArrivalTime($todayRecord) : null,
+                'check_out_time' => $todayRecord?->check_out_at?->format('h:i:s A'),
+                'check_in_method' => $todayRecord?->check_in_method,
+                'is_holiday' => $todayIsHoliday,
+                'holiday_title' => $todayHolidayTitle,
                 'remarks' => $todayRecord?->remarks,
             ],
             'month_stats' => $months[$month],
+            'year_stats' => [
+                'year' => $year,
+                'working_days' => $yearWorking,
+                'holiday_days' => $yearHoliday,
+                'present_days' => $yearPresent,
+                'on_time_days' => $yearOnTime,
+                'late_days' => $yearLate,
+                'absent_days' => $yearAbsent,
+                'leave_days' => $yearLeave,
+                'total_days' => $yearTotal,
+                'percentage' => $yearTotal > 0 ? round(($yearPresent / $yearTotal) * 100, 1) : 0.0,
+            ],
             'months' => array_values($months),
             'records' => $selectedMonthRecords,
         ]);
     }
 
     /**
-     * Teacher self check-in or leave marking for today.
+     * Teacher self check-in or leave marking for today (with duplicate guard, late cutoff, and GPS/institution verification).
      */
     public function myAttendanceCheckIn(Request $request): JsonResponse
     {
@@ -1162,9 +1949,18 @@ class TeacherApiController extends Controller
         $validated = $request->validate([
             'status' => ['nullable', 'in:auto,present,late,leave'],
             'remarks' => ['nullable', 'string', 'max:255'],
+            'method' => ['nullable', 'in:app,gps,institution_qr'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'checked_in_at' => ['nullable', 'date'],
         ]);
 
-        $todayStr = Carbon::today()->toDateString();
+        $now = isset($validated['checked_in_at'])
+            ? Carbon::parse((string) $validated['checked_in_at'])
+            : Carbon::now();
+        $todayStr = $now->toDateString();
+
+        // 130: Strict duplicate check-in prevention on the same day
         $existing = Attendance::where('institution_id', $institutionId)
             ->where('teacher_id', $teacher->id)
             ->whereNull('student_id')
@@ -1173,28 +1969,83 @@ class TeacherApiController extends Controller
 
         if ($existing) {
             return response()->json([
-                'success' => true,
+                'success' => false,
+                'error_code' => 'duplicate_check_in',
                 'already_checked_in' => true,
                 'record' => [
                     'date' => $todayStr,
                     'status' => $existing->status,
                     'check_in_time' => $this->extractArrivalTime($existing),
+                    'check_out_time' => $existing->check_out_at?->format('h:i:s A'),
                     'remarks' => $existing->remarks,
                 ],
-                'message' => 'আজকের হাজিরা ইতিমধ্যে রেকর্ড করা হয়েছে ('.$this->extractArrivalTime($existing).')।',
-            ]);
+                'message' => 'আজকের Check-in ইতিমধ্যে সম্পন্ন হয়েছে ('.$this->extractArrivalTime($existing).')। একই দিনে পুনরায় Check-in করা যাবে না।',
+            ], 409);
         }
 
-        $now = $scanMoment;
-        $timeFormatted = $now->format('h:i:s A');
+        $institution = Institution::find($institutionId);
+        $settings = is_array($institution?->id_card_settings) ? $institution->id_card_settings : [];
         $requestedStatus = $validated['status'] ?? 'auto';
 
-        if ($requestedStatus === 'auto') {
-            $status = ($now->hour > 9 || ($now->hour === 9 && $now->minute > 15)) ? 'late' : 'present';
-        } else {
-            $status = $requestedStatus;
+        // 131: Verify GPS / Institution-configured check-in geofence when enabled (skipped for leave)
+        $geofence = is_array($settings['attendance_geofence'] ?? null) ? $settings['attendance_geofence'] : [];
+        $geofenceEnabled = ! empty($geofence['enabled'])
+            && isset($geofence['latitude'], $geofence['longitude']);
+
+        $lat = isset($validated['latitude']) ? (float) $validated['latitude'] : null;
+        $lng = isset($validated['longitude']) ? (float) $validated['longitude'] : null;
+
+        if ($requestedStatus !== 'leave' && $geofenceEnabled) {
+            if ($lat === null || $lng === null) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'gps_required',
+                    'message' => 'প্রতিষ্ঠানের নিয়ম অনুযায়ী Check-in করতে GPS লোকেশন চালু করা বাধ্যতামূলক।',
+                ], 422);
+            }
+
+            $radiusMeters = (float) ($geofence['radius_meters'] ?? 200);
+            $distanceMeters = $this->calculateHaversineMeters(
+                $lat,
+                $lng,
+                (float) $geofence['latitude'],
+                (float) $geofence['longitude']
+            );
+            if ($distanceMeters > $radiusMeters) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'outside_geofence',
+                    'distance_meters' => round($distanceMeters, 1),
+                    'allowed_radius_meters' => $radiusMeters,
+                    'message' => 'আপনি প্রতিষ্ঠানের নির্ধারিত সীমার ('.round($radiusMeters).' মিটার) বাইরে রয়েছেন।',
+                ], 422);
+            }
         }
 
+        // 126: Institution-configured late cutoff (default 09:15)
+        $cutoffStr = is_string($settings['late_cutoff_time'] ?? null) && preg_match('/^\d{1,2}:\d{2}$/', $settings['late_cutoff_time'])
+            ? $settings['late_cutoff_time']
+            : '09:15';
+        [$cutoffHour, $cutoffMin] = array_map('intval', explode(':', $cutoffStr));
+        $cutoffMoment = $now->copy()->setTime($cutoffHour, $cutoffMin, 0);
+
+        $lateMinutes = 0;
+        if ($requestedStatus === 'auto') {
+            if ($now->greaterThan($cutoffMoment)) {
+                $status = 'late';
+                $lateMinutes = (int) $cutoffMoment->diffInMinutes($now);
+            } else {
+                $status = 'present';
+            }
+        } else {
+            $status = $requestedStatus;
+            if ($status === 'late' && $now->greaterThan($cutoffMoment)) {
+                $lateMinutes = (int) $cutoffMoment->diffInMinutes($now);
+            }
+        }
+
+        $timeFormatted = $now->format('h:i:s A');
+        $method = $validated['method'] ?? ($lat !== null && $lng !== null ? 'gps' : 'app');
         $note = trim((string) ($validated['remarks'] ?? ''));
         $remarks = $status === 'leave'
             ? ($note !== '' ? "ছুটি: {$note}" : 'ছুটি (টিচার অ্যাপ)')
@@ -1206,6 +2057,10 @@ class TeacherApiController extends Controller
             'teacher_id' => $teacher->id,
             'date' => $todayStr,
             'status' => $status,
+            'check_in_at' => $status === 'leave' ? null : $now,
+            'check_in_method' => $method,
+            'check_in_lat' => $lat,
+            'check_in_lng' => $lng,
             'remarks' => $remarks,
         ]);
 
@@ -1213,9 +2068,13 @@ class TeacherApiController extends Controller
             'success' => true,
             'already_checked_in' => false,
             'record' => [
+                'id' => $record->id,
                 'date' => $todayStr,
                 'status' => $record->status,
                 'check_in_time' => $timeFormatted,
+                'check_out_time' => null,
+                'check_in_method' => $record->check_in_method,
+                'late_minutes' => $lateMinutes,
                 'remarks' => $record->remarks,
             ],
             'message' => match ($status) {
@@ -1223,12 +2082,104 @@ class TeacherApiController extends Controller
                 'late' => "আজকের হাজিরা রেকর্ড হয়েছে (দেরিতে আগমন: {$timeFormatted})।",
                 default => "আজকের হাজিরা সফলভাবে রেকর্ড হয়েছে (আগমন: {$timeFormatted})।",
             },
+        ], 201);
+    }
+
+    /**
+     * Teacher self check-out for today (Item 125).
+     */
+    public function myAttendanceCheckOut(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $teacher = $ctx['teacher'];
+        $institutionId = $ctx['institution_id'];
+        if (! $teacher) {
+            return response()->json([
+                'success' => false,
+                'message' => 'আপনার শিক্ষক প্রোফাইল প্রতিষ্ঠানের সাথে সংযুক্ত নয়।',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'remarks' => ['nullable', 'string', 'max:255'],
+            'checked_out_at' => ['nullable', 'date'],
         ]);
+
+        $now = isset($validated['checked_out_at'])
+            ? Carbon::parse((string) $validated['checked_out_at'])
+            : Carbon::now();
+        $todayStr = $now->toDateString();
+
+        $record = Attendance::where('institution_id', $institutionId)
+            ->where('teacher_id', $teacher->id)
+            ->whereNull('student_id')
+            ->whereDate('date', $todayStr)
+            ->first();
+
+        if (! $record) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'not_checked_in',
+                'message' => 'Check-out করার আগে আজকের Check-in সম্পন্ন করতে হবে।',
+            ], 422);
+        }
+
+        if ($record->check_out_at !== null) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'already_checked_out',
+                'message' => 'আজকের Check-out ইতিমধ্যে সম্পন্ন হয়েছে ('.$record->check_out_at->format('h:i:s A').')।',
+            ], 409);
+        }
+
+        $timeFormatted = $now->format('h:i:s A');
+        $note = trim((string) ($validated['remarks'] ?? ''));
+        $updatedRemarks = trim((string) $record->remarks);
+        $checkoutTag = "প্রস্থান: {$timeFormatted}".($note !== '' ? " • {$note}" : '');
+        $record->update([
+            'check_out_at' => $now,
+            'check_out_lat' => isset($validated['latitude']) ? (float) $validated['latitude'] : null,
+            'check_out_lng' => isset($validated['longitude']) ? (float) $validated['longitude'] : null,
+            'remarks' => $updatedRemarks !== '' ? "{$updatedRemarks} | {$checkoutTag}" : $checkoutTag,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'record' => [
+                'id' => $record->id,
+                'date' => $todayStr,
+                'status' => $record->status,
+                'check_in_time' => $this->extractArrivalTime($record),
+                'check_out_time' => $timeFormatted,
+                'remarks' => $record->remarks,
+            ],
+            'message' => "আজকের Check-out সফলভাবে রেকর্ড হয়েছে (প্রস্থান: {$timeFormatted})।",
+        ]);
+    }
+
+    protected function calculateHaversineMeters(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $earthRadius = 6371000.0;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) * sin($dLat / 2)
+            + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) * sin($dLng / 2);
+
+        return $earthRadius * 2 * atan2(sqrt($a), sqrt(1 - $a));
     }
 
     protected function extractArrivalTime(Attendance $att): string
     {
-        if (is_string($att->remarks) && preg_match('/(\d{1,2}:\d{2}\s?[AP]M)/i', $att->remarks, $m)) {
+        if ($att->check_in_at) {
+            return $att->check_in_at->format('h:i:s A');
+        }
+        if (is_string($att->remarks) && preg_match('/(\d{1,2}:\d{2}(?::\d{2})?\s?[AP]M)/i', $att->remarks, $m)) {
             return strtoupper($m[1]);
         }
 
@@ -1376,18 +2327,19 @@ class TeacherApiController extends Controller
                 $parsedAdmission = trim($matches[3]);
                 $verificationMethod = $qrType === 'ADMIT' ? 'admit_card' : 'id_card';
 
-                // Strict 1-to-1 match by unique student primary key within this institution
+                // Strict 1-to-1 match by unique student primary key AND admission number within this institution
                 $student = Student::where('institution_id', $institutionId)
                     ->where('id', $parsedId)
+                    ->where('admission_number', $parsedAdmission)
                     ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
                     ->first();
 
-                // Only fall back to admission_number if not found by ID (e.g. offline-registered client ID)
-                if (! $student && $parsedAdmission !== '') {
-                    $student = Student::where('institution_id', $institutionId)
-                        ->where('admission_number', $parsedAdmission)
-                        ->with(['academicClass:id,name', 'section:id,name', 'institution:id,name'])
-                        ->first();
+                if (! $student) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'forged',
+                        'message' => 'জাল বা অমিলযুক্ত QR কোড শনাক্ত হয়েছে। শিক্ষার্থী যাচাই ব্যর্থ হয়েছে।',
+                    ], 422);
                 }
                 $lookupCode = $parsedAdmission;
             }
@@ -1441,6 +2393,8 @@ class TeacherApiController extends Controller
             return response()->json([
                 'success' => true,
                 'duplicate' => true,
+                'server_verified' => true,
+                'verification_status' => 'server_verified',
                 'verified_by' => $verificationMethod,
                 'date' => $date,
                 'time' => $this->extractArrivalTime($existing),
@@ -1457,7 +2411,17 @@ class TeacherApiController extends Controller
         if ($override === 'present' || $override === 'late') {
             $status = $override;
         } else {
-            $status = ($now->hour > 9 || ($now->hour === 9 && $now->minute > 15)) ? 'late' : 'present';
+            // Apply Institution's configured late cutoff time (HH:MM), defaulting to 09:15
+            $institution = Institution::find($institutionId);
+            $cutoffRaw = is_array($institution?->id_card_settings)
+                ? (string) ($institution->id_card_settings['late_cutoff_time'] ?? '09:15')
+                : '09:15';
+            [$cutHour, $cutMinute] = array_pad(explode(':', $cutoffRaw), 2, '15');
+            $cutHourInt = max(0, min(23, (int) $cutHour));
+            $cutMinInt = max(0, min(59, (int) $cutMinute));
+            $status = ($now->hour > $cutHourInt || ($now->hour === $cutHourInt && $now->minute > $cutMinInt))
+                ? 'late'
+                : 'present';
         }
 
         $remarks = $status === 'late'
@@ -1543,6 +2507,8 @@ class TeacherApiController extends Controller
         return response()->json([
             'success' => true,
             'duplicate' => false,
+            'server_verified' => true,
+            'verification_status' => 'server_verified',
             'verified_by' => $verificationMethod,
             'date' => $date,
             'time' => $timeFormatted,
@@ -1695,8 +2661,16 @@ class TeacherApiController extends Controller
             $timelineStatus = 'past';
         }
 
+        $rawStatus = (string) ($hw->status ?? 'pending');
+        $isOverdue = $dueStr < $today && ! in_array($rawStatus, ['cancelled', 'completed'], true);
+        $displayStatus = $rawStatus === 'cancelled'
+            ? 'cancelled'
+            : ($isOverdue ? 'overdue' : $rawStatus);
+
         return [
             'id' => $hw->id,
+            'is_overdue' => $isOverdue,
+            'display_status' => $displayStatus,
             'institution_id' => $hw->institution_id,
             'teacher_id' => $hw->teacher_id,
             'teacher_name' => $hw->teacher?->name ?? 'শিক্ষক',
@@ -1744,6 +2718,7 @@ class TeacherApiController extends Controller
 
         $validated = $request->validate([
             'date' => ['required', 'date'],
+            'allow_edit' => ['nullable', 'boolean'],
             'attendances' => ['required', 'array', 'min:1'],
             'attendances.*.student_id' => ['required', 'integer', 'exists:students,id'],
             'attendances.*.status' => ['required', 'in:present,late,absent,left_early'],
@@ -1760,6 +2735,22 @@ class TeacherApiController extends Controller
             ->keyBy('id');
 
         $dateFormatted = Carbon::parse($validated['date'])->format('Y-m-d');
+        $allowEdit = (bool) ($validated['allow_edit'] ?? false);
+
+        if (! $allowEdit && $studentsById->isNotEmpty()) {
+            $alreadyExists = GateAttendance::where('institution_id', $institutionId)
+                ->whereIn('student_id', $studentsById->keys())
+                ->whereDate('date', $dateFormatted)
+                ->exists();
+
+            if ($alreadyExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'duplicate_attendance',
+                    'message' => 'এই তারিখের গেট হাজিরা ইতিমধ্যে জমা দেওয়া হয়েছে। পরিবর্তনের জন্য Edit নিশ্চিত করুন।',
+                ], 409);
+            }
+        }
         $savedCount = 0;
 
         foreach ($validated['attendances'] as $item) {
@@ -1842,6 +2833,7 @@ class TeacherApiController extends Controller
             'subject_name' => ['nullable', 'string', 'max:255'],
             'period_number' => ['nullable', 'integer', 'min:1', 'max:12'],
             'date' => ['required', 'date'],
+            'allow_edit' => ['nullable', 'boolean'],
             'attendances' => ['required', 'array', 'min:1'],
             'attendances.*.student_id' => ['required', 'integer', 'exists:students,id'],
             'attendances.*.status' => ['required', 'in:present,absent,late,excused'],
@@ -1854,8 +2846,23 @@ class TeacherApiController extends Controller
         if (! $classExists) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'invalid_class_section',
                 'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের আওতাভুক্ত নয়।',
             ], 403);
+        }
+
+        if (! empty($validated['section_id'])) {
+            $sectionValid = Section::where('institution_id', $institutionId)
+                ->where('id', $validated['section_id'])
+                ->where('academic_class_id', $validated['academic_class_id'])
+                ->exists();
+            if (! $sectionValid) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_class_section',
+                    'message' => 'নির্বাচিত শাখাটি এই শ্রেণির সাথে সামঞ্জস্যপূর্ণ নয়।',
+                ], 422);
+            }
         }
 
         $studentIds = collect($validated['attendances'])->pluck('student_id')->unique();
@@ -1866,6 +2873,40 @@ class TeacherApiController extends Controller
 
         $dateFormatted = Carbon::parse($validated['date'])->format('Y-m-d');
         $periodNumber = $validated['period_number'] ?? 1;
+        $allowEdit = (bool) ($validated['allow_edit'] ?? false);
+
+        // Enforce duplicate submission prevention & original-teacher edit permission
+        $existingRecords = ClassAttendance::where('institution_id', $institutionId)
+            ->where('academic_class_id', $validated['academic_class_id'])
+            ->whereDate('date', $dateFormatted)
+            ->where('period_number', $periodNumber)
+            ->whereIn('student_id', $validStudentIds->keys())
+            ->get()
+            ->keyBy('student_id');
+
+        if ($existingRecords->isNotEmpty()) {
+            $foreignTeacherRecord = $existingRecords->first(function (ClassAttendance $rec) use ($teacher): bool {
+                return $rec->teacher_id !== null
+                    && $teacher !== null
+                    && (int) $rec->teacher_id !== (int) $teacher->id;
+            });
+
+            if ($foreignTeacherRecord) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'edit_forbidden',
+                    'message' => 'অন্য শিক্ষকের জমা দেওয়া হাজিরা পরিবর্তন করার অনুমতি আপনার নেই।',
+                ], 403);
+            }
+
+            if (! $allowEdit) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'duplicate_attendance',
+                    'message' => 'এই পিরিয়ডের হাজিরা ইতিমধ্যে জমা দেওয়া হয়েছে। পরিবর্তন করতে চাইলে Edit নিশ্চিত করুন।',
+                ], 409);
+            }
+        }
         $savedCount = 0;
         $presentCount = 0;
         $lateCount = 0;
@@ -2000,9 +3041,42 @@ class TeacherApiController extends Controller
         }
 
         $dateStr = Carbon::parse($validated['date'])->format('Y-m-d');
+        $periodNumber = (int) ($validated['period_number'] ?? 1);
         $today = Carbon::today()->toDateString();
         $planType = $validated['plan_type']
             ?? (! $validated['class_conducted'] ? 'cancelled' : ($dateStr > $today ? 'planned' : 'completed'));
+
+        // Prevent duplicate Class Report for the same class/section/date/period
+        $duplicateExists = ClassReport::where('institution_id', $institutionId)
+            ->where('academic_class_id', $validated['academic_class_id'])
+            ->where('section_id', $validated['section_id'] ?? null)
+            ->whereDate('date', $dateStr)
+            ->where('period_number', $periodNumber)
+            ->exists();
+
+        if ($duplicateExists) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'duplicate_class_report',
+                'message' => 'এই তারিখের এই পিরিয়ডের ক্লাস রিপোর্ট ইতিমধ্যে জমা দেওয়া হয়েছে। পরিবর্তনের জন্য Edit ব্যবহার করুন।',
+            ], 409);
+        }
+
+        // Auto-populate present/absent counts from ClassAttendance if not explicitly passed
+        $presentCount = $validated['present_count'] ?? null;
+        $absentCount = $validated['absent_count'] ?? null;
+        if ($planType !== 'cancelled' && ($presentCount === null || $absentCount === null)) {
+            $periodAtt = ClassAttendance::where('institution_id', $institutionId)
+                ->where('academic_class_id', $validated['academic_class_id'])
+                ->when($validated['section_id'] ?? null, fn ($q, $sec) => $q->where('section_id', $sec))
+                ->whereDate('date', $dateStr)
+                ->where('period_number', $periodNumber)
+                ->get(['status']);
+            if ($periodAtt->isNotEmpty()) {
+                $presentCount ??= $periodAtt->whereIn('status', ['present', 'late'])->count();
+                $absentCount ??= $periodAtt->where('status', 'absent')->count();
+            }
+        }
 
         $report = ClassReport::create([
             'institution_id' => $institutionId,
@@ -2014,7 +3088,7 @@ class TeacherApiController extends Controller
             'book_name' => $validated['book_name'] ?? null,
             'chapter_name' => $validated['chapter_name'] ?? null,
             'page_number' => $validated['page_number'] ?? null,
-            'period_number' => $validated['period_number'] ?? 1,
+            'period_number' => $periodNumber,
             'date' => $dateStr,
             'class_conducted' => $planType === 'cancelled' ? false : true,
             'plan_type' => $planType,
@@ -2025,8 +3099,8 @@ class TeacherApiController extends Controller
             'next_class_date' => ! empty($validated['next_class_date'])
                 ? Carbon::parse($validated['next_class_date'])->format('Y-m-d')
                 : null,
-            'present_count' => $validated['present_count'] ?? null,
-            'absent_count' => $validated['absent_count'] ?? null,
+            'present_count' => $presentCount,
+            'absent_count' => $absentCount,
             'remarks' => $validated['remarks'] ?? null,
         ]);
 
@@ -2206,6 +3280,16 @@ class TeacherApiController extends Controller
             });
         }
 
+        $summaryRows = (clone $query)->get(['class_conducted', 'plan_type', 'homework_assigned', 'present_count', 'absent_count']);
+        $summary = [
+            'total_reports' => $summaryRows->count(),
+            'conducted_count' => $summaryRows->where('class_conducted', true)->count(),
+            'cancelled_count' => $summaryRows->filter(fn ($r) => ! $r->class_conducted || $r->plan_type === 'cancelled')->count(),
+            'with_homework_count' => $summaryRows->filter(fn ($r) => trim((string) ($r->homework_assigned ?? '')) !== '')->count(),
+            'total_present' => (int) $summaryRows->sum('present_count'),
+            'total_absent' => (int) $summaryRows->sum('absent_count'),
+        ];
+
         $paginated = $query->orderByDesc('date')->orderByDesc('id')->paginate(50);
         $formatted = $paginated->getCollection()->map(
             fn (ClassReport $r) => $this->formatClassReport($r, $teacher)
@@ -2214,6 +3298,7 @@ class TeacherApiController extends Controller
 
         return response()->json([
             'success' => true,
+            'summary' => $summary,
             'reports' => $paginated,
         ]);
     }
@@ -2260,6 +3345,31 @@ class TeacherApiController extends Controller
             ? Carbon::parse($validated['assigned_date'])->format('Y-m-d')
             : Carbon::today()->format('Y-m-d');
         $dueDate = Carbon::parse($validated['due_date'])->format('Y-m-d');
+
+        if ($dueDate < $assignedDate) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'invalid_date_range',
+                'message' => 'জমা দেওয়ার শেষ তারিখ পড়া দেওয়ার তারিখের আগে হতে পারবে না।',
+            ], 422);
+        }
+
+        $duplicateHw = Homework::where('institution_id', $institutionId)
+            ->where('academic_class_id', $validated['academic_class_id'])
+            ->where('section_id', $validated['section_id'] ?? null)
+            ->where('subject', $validated['subject'])
+            ->where('title', $validated['title'])
+            ->whereDate('due_date', $dueDate)
+            ->where('status', '!=', 'cancelled')
+            ->exists();
+
+        if ($duplicateHw) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'duplicate_homework',
+                'message' => 'একই শ্রেণি, বিষয় ও শিরোনামের হোমওয়ার্ক ইতিমধ্যে তৈরি করা হয়েছে।',
+            ], 409);
+        }
 
         $hw = Homework::create([
             'institution_id' => $institutionId,
@@ -2332,7 +3442,23 @@ class TeacherApiController extends Controller
             'assigned_date' => ['nullable', 'date'],
             'due_date' => ['sometimes', 'required', 'date'],
             'total_marks' => ['nullable', 'integer', 'min:1'],
+            'status' => ['nullable', 'in:pending,assigned,cancelled,completed'],
         ]);
+
+        $nextAssigned = array_key_exists('assigned_date', $validated) && $validated['assigned_date']
+            ? Carbon::parse($validated['assigned_date'])->format('Y-m-d')
+            : ($homework->assigned_date?->toDateString() ?? Carbon::today()->toDateString());
+        $nextDue = isset($validated['due_date'])
+            ? Carbon::parse($validated['due_date'])->format('Y-m-d')
+            : ($homework->due_date?->toDateString() ?? $nextAssigned);
+
+        if ($nextDue < $nextAssigned) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'invalid_date_range',
+                'message' => 'জমা দেওয়ার শেষ তারিখ পড়া দেওয়ার তারিখের আগে হতে পারবে না।',
+            ], 422);
+        }
 
         $homework->update([
             'subject' => $validated['subject'] ?? $homework->subject,
@@ -2347,13 +3473,10 @@ class TeacherApiController extends Controller
                 : $homework->page_number,
             'title' => $validated['title'] ?? $homework->title,
             'description' => $validated['description'] ?? $homework->description,
-            'assigned_date' => array_key_exists('assigned_date', $validated) && $validated['assigned_date']
-                ? Carbon::parse($validated['assigned_date'])->format('Y-m-d')
-                : $homework->assigned_date,
-            'due_date' => isset($validated['due_date'])
-                ? Carbon::parse($validated['due_date'])->format('Y-m-d')
-                : $homework->due_date,
+            'assigned_date' => $nextAssigned,
+            'due_date' => $nextDue,
             'total_marks' => $validated['total_marks'] ?? $homework->total_marks,
+            'status' => $validated['status'] ?? $homework->status,
         ]);
 
         $homework->load(['academicClass:id,name', 'section:id,name', 'teacher:id,name,designation']);
@@ -2886,12 +4009,32 @@ class TeacherApiController extends Controller
             return response()->json(['success' => false, 'message' => 'প্রতিষ্ঠান পাওয়া যায়নি।'], 404);
         }
 
-        $student = Student::where('id', $studentId)
-            ->where('institution_id', $institution->id)
-            ->first();
-
+        $student = Student::find($studentId);
         if (! $student) {
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থী পাওয়া যায়নি।'], 404);
+        }
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষার্থীর ফি সংগ্রহের অনুমতি নেই।',
+            ], 403);
+        }
+
+        // 162: Enforce assigned-class permission when institution restricts fee collection to class/routine teachers
+        $feeSettings = is_array($institution->id_card_settings) ? ($institution->id_card_settings['fee_collection_policy'] ?? []) : [];
+        if (! empty($feeSettings['assigned_class_teachers_only']) && $ctx['teacher']) {
+            $isAssigned = ClassRoutine::where('institution_id', $institution->id)
+                ->where('teacher_id', $ctx['teacher']->id)
+                ->where('academic_class_id', $student->academic_class_id)
+                ->exists();
+            if (! $isAssigned) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'unauthorized_fee_collection',
+                    'message' => 'এই শ্রেণির শিক্ষার্থীর ফি সংগ্রহের অনুমতি আপনার নেই।',
+                ], 403);
+            }
         }
 
         $validated = $request->validate([
@@ -2906,12 +4049,60 @@ class TeacherApiController extends Controller
             'notes' => 'nullable|string|max:255',
         ]);
 
+        // 162: Ensure referenced fee_id belongs strictly to this student & institution
+        if (! empty($validated['fee_id'])) {
+            $feeOwned = Fee::where('id', (int) $validated['fee_id'])
+                ->where('institution_id', $institution->id)
+                ->where('student_id', $student->id)
+                ->exists();
+            if (! $feeOwned) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_fee',
+                    'message' => 'নির্বাচিত ফি ইনভয়েসটি এই শিক্ষার্থীর নয়।',
+                ], 403);
+            }
+        }
+
+        // 157: Duplicate Payment protection (duplicate transaction_id OR identical payment within 60 seconds)
+        $trxId = trim((string) ($validated['transaction_id'] ?? ''));
+        if ($trxId !== '') {
+            $dupTrx = StudentFeePayment::where('institution_id', $institution->id)
+                ->where('transaction_ref', $trxId)
+                ->exists();
+            if ($dupTrx) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'duplicate_payment',
+                    'message' => "Transaction ID ({$trxId}) দিয়ে ইতিমধ্যে একটি পেমেন্ট সংরক্ষিত হয়েছে।",
+                ], 409);
+            }
+        }
+
+        $method = (string) ($validated['payment_method'] ?? 'Cash');
+        $recentDup = StudentFeePayment::where('institution_id', $institution->id)
+            ->where('student_id', $student->id)
+            ->where('amount', round((float) $validated['received_amount'], 2))
+            ->where('payment_method', $method)
+            ->when(! empty($validated['fee_id']), fn ($q) => $q->where('fee_id', (int) $validated['fee_id']))
+            ->where('paid_at', '>=', now()->subSeconds(60))
+            ->exists();
+        if ($recentDup) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'duplicate_payment',
+                'message' => 'একই পরিমাণ ও পদ্ধতির পেমেন্ট একটু আগেই গ্রহণ করা হয়েছে। ডুপ্লিকেট পেমেন্ট প্রতিরোধ করা হয়েছে।',
+            ], 409);
+        }
+
         if (empty($validated['fee_id']) && empty($validated['title'])) {
             $validated['title'] = $validated['category'] ?? 'শিক্ষার্থী ফি জমা';
         }
 
         $teacherName = $ctx['teacher']?->name ?: $ctx['user']->name;
+        $teacherId = $ctx['teacher']?->id;
         $ledgerService = app(StudentFeeLedgerService::class);
+        $beforeSummary = $ledgerService->buildStudentLedger($student)['summary'];
 
         $payment = $ledgerService->collectPayment(
             $institution,
@@ -2921,6 +4112,7 @@ class TeacherApiController extends Controller
             StudentFeePayment::SOURCE_TEACHER_APP,
             'teacher',
             $teacherName,
+            $teacherId,
         );
 
         $updatedLedger = $ledgerService->buildStudentLedger($student);
@@ -2931,15 +4123,19 @@ class TeacherApiController extends Controller
             'payment' => [
                 'id' => $payment->id,
                 'receipt_no' => $payment->receipt_no,
+                'receipt_url' => url("/api/student/payments/{$payment->id}/receipt"),
                 'category' => $payment->category,
                 'title' => $payment->title,
                 'amount' => round((float) $payment->amount, 2),
                 'payment_method' => $payment->payment_method,
+                'transaction_ref' => $payment->transaction_ref,
+                'collected_by_teacher_id' => $payment->collected_by_teacher_id,
                 'collected_by_name' => $payment->collected_by_name,
                 'source' => $payment->source,
                 'source_label' => $payment->sourceLabel(),
                 'paid_at' => $payment->paid_at?->toIso8601String(),
             ],
+            'ledger_before' => $beforeSummary,
             'summary' => $updatedLedger['summary'],
             'fees' => $updatedLedger['fees'],
             'payments' => $updatedLedger['payments'],
@@ -2961,12 +4157,16 @@ class TeacherApiController extends Controller
             return response()->json(['success' => false, 'message' => 'প্রতিষ্ঠান পাওয়া যায়নি।'], 404);
         }
 
-        $student = Student::where('id', $studentId)
-            ->where('institution_id', $institution->id)
-            ->first();
-
+        $student = Student::find($studentId);
         if (! $student) {
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থী পাওয়া যায়নি।'], 404);
+        }
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষার্থীর ফি চার্জ যুক্ত করার অনুমতি নেই।',
+            ], 403);
         }
 
         $validated = $request->validate([
@@ -2988,5 +4188,1050 @@ class TeacherApiController extends Controller
             'fees' => $updatedLedger['fees'],
             'payments' => $updatedLedger['payments'],
         ], 201);
+    }
+
+    /**
+     * List teaching materials for the teacher's institution, filterable by class, subject, and type.
+     */
+    public function getTeachingMaterials(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $query = TeachingMaterial::with(['academicClass:id,name', 'section:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name'])
+            ->where('institution_id', $ctx['institution_id']);
+
+        if ($request->filled('academic_class_id')) {
+            $query->where('academic_class_id', (int) $request->input('academic_class_id'));
+        }
+
+        if ($request->filled('subject')) {
+            $subjectFilter = trim((string) $request->input('subject'));
+            $query->where('subject_name', 'like', '%'.$subjectFilter.'%');
+        }
+
+        if ($request->filled('type') && in_array($request->input('type'), ['pdf', 'image', 'note'], true)) {
+            $query->where('type', $request->input('type'));
+        }
+
+        $materials = $query
+            ->orderBy('academic_class_id')
+            ->orderBy('subject_name')
+            ->latest()
+            ->get()
+            ->map(fn (TeachingMaterial $m): array => $m->toApiArray())
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'materials' => $materials,
+        ]);
+    }
+
+    /**
+     * Upload and create a real teaching material (PDF, Image, or Note) with strict type/size validation and storage check.
+     */
+    public function createTeachingMaterial(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'subject' => 'required_without:subject_name|nullable|string|max:150',
+            'subject_name' => 'required_without:subject|nullable|string|max:150',
+            'description' => 'nullable|string|max:5000',
+            'notes' => 'nullable|string|max:5000',
+            'type' => 'required|in:pdf,image,note',
+            'academic_class_id' => 'nullable|integer',
+            'section_id' => 'nullable|integer',
+            'subject_id' => 'nullable|integer',
+            'file' => 'nullable|file',
+            'file_base64' => 'nullable|string',
+            'file_name' => 'nullable|string|max:255',
+            'mime_type' => 'nullable|string|max:100',
+            'client_mutation_id' => 'nullable|string|max:120',
+        ]);
+
+        $institutionId = (int) $ctx['institution_id'];
+        $classId = isset($validated['academic_class_id']) ? (int) $validated['academic_class_id'] : null;
+        if ($classId !== null) {
+            $classExists = AcademicClass::where('id', $classId)
+                ->where('institution_id', $institutionId)
+                ->exists();
+            if (! $classExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের নয়।',
+                ], 403);
+            }
+        }
+
+        $sectionId = isset($validated['section_id']) ? (int) $validated['section_id'] : null;
+        if ($sectionId !== null) {
+            $sectionExists = Section::where('id', $sectionId)
+                ->where('institution_id', $institutionId)
+                ->when($classId !== null, fn ($q) => $q->where('academic_class_id', $classId))
+                ->exists();
+            if (! $sectionExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_section',
+                    'message' => 'নির্বাচিত শাখাটি সঠিক নয়।',
+                ], 422);
+            }
+        }
+
+        $clientMutationId = trim((string) ($validated['client_mutation_id'] ?? ''));
+        if ($clientMutationId !== '') {
+            $existing = TeachingMaterial::where('client_mutation_id', $clientMutationId)
+                ->where('institution_id', $institutionId)
+                ->first();
+            if ($existing) {
+                $existing->load(['academicClass:id,name', 'section:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+                return response()->json([
+                    'success' => true,
+                    'duplicate' => true,
+                    'message' => 'এই শিক্ষা উপকরণটি আগেই সংরক্ষিত হয়েছে।',
+                    'material' => $existing->toApiArray(),
+                ], 200);
+            }
+        }
+
+        $type = (string) $validated['type'];
+        $storedPath = null;
+        $storedFileName = null;
+        $storedMime = null;
+        $storedSize = null;
+
+        if ($type !== 'note') {
+            $fileResult = $this->validateAndStoreTeachingMaterialFile($request, $type, $institutionId);
+            if (! $fileResult['ok']) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => $fileResult['error_code'],
+                    'message' => $fileResult['message'],
+                ], 422);
+            }
+            $storedPath = $fileResult['path'];
+            $storedFileName = $fileResult['file_name'];
+            $storedMime = $fileResult['mime_type'];
+            $storedSize = $fileResult['file_size'];
+        }
+
+        $subjectName = trim((string) ($validated['subject_name'] ?? $validated['subject'] ?? ''));
+        $description = trim((string) ($validated['description'] ?? $validated['notes'] ?? ''));
+
+        $material = TeachingMaterial::create([
+            'institution_id' => $institutionId,
+            'teacher_id' => $ctx['teacher']?->id,
+            'academic_class_id' => $classId,
+            'section_id' => $sectionId,
+            'subject_id' => isset($validated['subject_id']) ? (int) $validated['subject_id'] : null,
+            'subject_name' => $subjectName,
+            'title' => trim((string) $validated['title']),
+            'description' => $description !== '' ? $description : null,
+            'type' => $type,
+            'file_path' => $storedPath,
+            'file_name' => $storedFileName,
+            'mime_type' => $storedMime,
+            'file_size' => $storedSize,
+            'client_mutation_id' => $clientMutationId !== '' ? $clientMutationId : null,
+            'created_by' => $ctx['user']->id,
+        ]);
+
+        $material->load(['academicClass:id,name', 'section:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'শিক্ষা উপকরণ সফলভাবে সার্ভারে সংরক্ষণ করা হয়েছে!',
+            'material' => $material->toApiArray(),
+        ], 201);
+    }
+
+    /**
+     * Edit title, description, subject, or class of an existing teaching material.
+     */
+    public function updateTeachingMaterial(Request $request, TeachingMaterial $material): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $material->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষা উপকরণ সম্পাদনার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'title' => 'sometimes|required|string|max:255',
+            'subject' => 'nullable|string|max:150',
+            'subject_name' => 'nullable|string|max:150',
+            'description' => 'nullable|string|max:5000',
+            'notes' => 'nullable|string|max:5000',
+            'academic_class_id' => 'nullable|integer',
+            'section_id' => 'nullable|integer',
+        ]);
+
+        if (array_key_exists('academic_class_id', $validated) && $validated['academic_class_id'] !== null) {
+            $classExists = AcademicClass::where('id', (int) $validated['academic_class_id'])
+                ->where('institution_id', $ctx['institution_id'])
+                ->exists();
+            if (! $classExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের নয়।',
+                ], 403);
+            }
+            $material->academic_class_id = (int) $validated['academic_class_id'];
+        }
+
+        if (isset($validated['title'])) {
+            $material->title = trim((string) $validated['title']);
+        }
+        if (isset($validated['subject_name']) || isset($validated['subject'])) {
+            $subjectName = trim((string) ($validated['subject_name'] ?? $validated['subject'] ?? ''));
+            if ($subjectName !== '') {
+                $material->subject_name = $subjectName;
+            }
+        }
+        if (array_key_exists('description', $validated) || array_key_exists('notes', $validated)) {
+            $desc = trim((string) ($validated['description'] ?? $validated['notes'] ?? ''));
+            $material->description = $desc !== '' ? $desc : null;
+        }
+        if (array_key_exists('section_id', $validated)) {
+            $material->section_id = $validated['section_id'] !== null ? (int) $validated['section_id'] : null;
+        }
+
+        $material->save();
+        $material->load(['academicClass:id,name', 'section:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'শিক্ষা উপকরণ হালনাগাদ করা হয়েছে।',
+            'material' => $material->toApiArray(),
+        ]);
+    }
+
+    /**
+     * Delete a teaching material and remove its stored file from server storage.
+     */
+    public function deleteTeachingMaterial(Request $request, TeachingMaterial $material): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $material->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষা উপকরণ মুছে ফেলার অনুমতি নেই।',
+            ], 403);
+        }
+
+        if ($material->file_path && Storage::disk('public')->exists($material->file_path)) {
+            Storage::disk('public')->delete($material->file_path);
+        }
+
+        $material->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'শিক্ষা উপকরণ এবং সংরক্ষিত ফাইল মুছে ফেলা হয়েছে।',
+        ]);
+    }
+
+    /**
+     * Validate file type/size (PDF/Image <= 10MB) and persist to public storage with post-write verification.
+     *
+     * @return array{ok: bool, error_code?: string, message?: string, path?: string, file_name?: string, mime_type?: string, file_size?: int}
+     */
+    private function validateAndStoreTeachingMaterialFile(Request $request, string $type, int $institutionId): array
+    {
+        $rawBytes = null;
+        $originalName = '';
+        $mimeType = '';
+
+        if ($request->hasFile('file')) {
+            $uploaded = $request->file('file');
+            if (! $uploaded || ! $uploaded->isValid()) {
+                return [
+                    'ok' => false,
+                    'error_code' => 'invalid_upload',
+                    'message' => 'ফাইল আপলোড সফল হয়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।',
+                ];
+            }
+            $rawBytes = file_get_contents($uploaded->getRealPath());
+            $originalName = (string) $uploaded->getClientOriginalName();
+            $mimeType = strtolower((string) ($uploaded->getMimeType() ?: $uploaded->getClientMimeType()));
+        } elseif ($request->filled('file_base64')) {
+            $b64 = trim((string) $request->input('file_base64'));
+            if (str_contains($b64, ',')) {
+                $b64 = substr($b64, strpos($b64, ',') + 1);
+            }
+            $decoded = base64_decode($b64, true);
+            if ($decoded === false || $decoded === '') {
+                return [
+                    'ok' => false,
+                    'error_code' => 'invalid_file_data',
+                    'message' => 'অবৈধ ফাইল ডেটা। অনুগ্রহ করে সঠিক PDF বা ছবি নির্বাচন করুন।',
+                ];
+            }
+            $rawBytes = $decoded;
+            $originalName = trim((string) $request->input('file_name', $type === 'pdf' ? 'material.pdf' : 'material.jpg'));
+            $mimeType = strtolower(trim((string) $request->input('mime_type', '')));
+        } else {
+            return [
+                'ok' => false,
+                'error_code' => 'file_required',
+                'message' => $type === 'pdf'
+                    ? 'অনুগ্রহ করে একটি প্রকৃত PDF ফাইল আপলোড করুন।'
+                    : 'অনুগ্রহ করে একটি প্রকৃত ছবি (JPG/PNG/WebP) আপলোড করুন।',
+            ];
+        }
+
+        if (! is_string($rawBytes) || $rawBytes === '') {
+            return [
+                'ok' => false,
+                'error_code' => 'empty_file',
+                'message' => 'ফাঁকা ফাইল আপলোড করা যাবে না।',
+            ];
+        }
+
+        $fileSize = strlen($rawBytes);
+        if ($fileSize > TeachingMaterial::MAX_FILE_SIZE_BYTES) {
+            return [
+                'ok' => false,
+                'error_code' => 'file_too_large',
+                'message' => 'ফাইলের আকার সর্বোচ্চ ১০ মেগাবাইট (10 MB) হতে পারবে।',
+            ];
+        }
+
+        $ext = strtolower((string) pathinfo($originalName, PATHINFO_EXTENSION));
+        $allowedPdfExts = ['pdf'];
+        $allowedImgExts = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+        if ($type === 'pdf') {
+            $mimeValid = $mimeType === '' || in_array($mimeType, TeachingMaterial::ALLOWED_PDF_MIMES, true);
+            $extValid = in_array($ext, $allowedPdfExts, true);
+            $hasPdfMagic = str_starts_with($rawBytes, '%PDF');
+            if (! $mimeValid || ! $extValid || ! $hasPdfMagic) {
+                return [
+                    'ok' => false,
+                    'error_code' => 'invalid_file_type',
+                    'message' => 'শুধুমাত্র বৈধ PDF (.pdf) ফাইল আপলোড করা যাবে।',
+                ];
+            }
+            $mimeType = 'application/pdf';
+            $ext = 'pdf';
+        } elseif ($type === 'image') {
+            $mimeValid = $mimeType === '' || in_array($mimeType, TeachingMaterial::ALLOWED_IMAGE_MIMES, true);
+            $extValid = in_array($ext, $allowedImgExts, true);
+            if (! $mimeValid || ! $extValid) {
+                return [
+                    'ok' => false,
+                    'error_code' => 'invalid_file_type',
+                    'message' => 'শুধুমাত্র বৈধ ছবি (JPG, PNG, WebP, GIF) আপলোড করা যাবে।',
+                ];
+            }
+            if ($mimeType === '' || $mimeType === 'image/jpg') {
+                $mimeType = match ($ext) {
+                    'png' => 'image/png',
+                    'webp' => 'image/webp',
+                    'gif' => 'image/gif',
+                    default => 'image/jpeg',
+                };
+            }
+        }
+
+        $safeBase = Str::slug(pathinfo($originalName, PATHINFO_FILENAME)) ?: 'material';
+        $storedName = $safeBase.'_'.Str::random(10).'.'.$ext;
+        $relativePath = "teaching-materials/{$institutionId}/{$storedName}";
+
+        Storage::disk('public')->put($relativePath, $rawBytes);
+
+        if (! Storage::disk('public')->exists($relativePath)) {
+            return [
+                'ok' => false,
+                'error_code' => 'storage_failed',
+                'message' => 'সার্ভারে ফাইল সংরক্ষণ নিশ্চিত করা যায়নি।',
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'path' => $relativePath,
+            'file_name' => $originalName !== '' ? basename($originalName) : $storedName,
+            'mime_type' => $mimeType,
+            'file_size' => $fileSize,
+        ];
+    }
+
+    /**
+     * List syllabus chapters for the teacher's institution, grouped/filterable by class, subject, and status, with completion percentages.
+     */
+    public function getSyllabusChapters(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $query = SyllabusChapter::with(['academicClass:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name'])
+            ->where('institution_id', $ctx['institution_id']);
+
+        if ($request->filled('academic_class_id')) {
+            $query->where('academic_class_id', (int) $request->input('academic_class_id'));
+        }
+        if ($request->filled('subject')) {
+            $query->where('subject_name', 'like', '%'.trim((string) $request->input('subject')).'%');
+        }
+        if ($request->filled('status') && in_array($request->input('status'), SyllabusChapter::ALLOWED_STATUSES, true)) {
+            $query->where('status', $request->input('status'));
+        }
+
+        $chapters = $query
+            ->orderBy('academic_class_id')
+            ->orderBy('subject_name')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'chapters' => $chapters->map(fn (SyllabusChapter $c): array => $c->toApiArray())->values(),
+            'summary' => SyllabusChapter::buildSummary($chapters),
+        ]);
+    }
+
+    /**
+     * Create a new syllabus chapter in the database.
+     */
+    public function createSyllabusChapter(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $validated = $request->validate([
+            'chapter' => 'required_without:chapter_title|nullable|string|max:255',
+            'chapter_title' => 'required_without:chapter|nullable|string|max:255',
+            'subject' => 'required_without:subject_name|nullable|string|max:150',
+            'subject_name' => 'required_without:subject|nullable|string|max:150',
+            'description' => 'nullable|string|max:2000',
+            'status' => 'nullable|in:pending,in_progress,completed',
+            'academic_class_id' => 'nullable|integer',
+            'subject_id' => 'nullable|integer',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
+            'client_mutation_id' => 'nullable|string|max:120',
+        ]);
+
+        $institutionId = (int) $ctx['institution_id'];
+        $classId = isset($validated['academic_class_id']) ? (int) $validated['academic_class_id'] : null;
+        if ($classId !== null) {
+            $classExists = AcademicClass::where('id', $classId)
+                ->where('institution_id', $institutionId)
+                ->exists();
+            if (! $classExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের নয়।',
+                ], 403);
+            }
+        }
+
+        $clientMutationId = trim((string) ($validated['client_mutation_id'] ?? ''));
+        if ($clientMutationId !== '') {
+            $existing = SyllabusChapter::where('client_mutation_id', $clientMutationId)
+                ->where('institution_id', $institutionId)
+                ->first();
+            if ($existing) {
+                $existing->load(['academicClass:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+                return response()->json([
+                    'success' => true,
+                    'duplicate' => true,
+                    'message' => 'এই অধ্যায়টি আগেই সংরক্ষিত হয়েছে।',
+                    'chapter' => $existing->toApiArray(),
+                ]);
+            }
+        }
+
+        $chapter = SyllabusChapter::create([
+            'institution_id' => $institutionId,
+            'teacher_id' => $ctx['teacher']?->id,
+            'academic_class_id' => $classId,
+            'subject_id' => isset($validated['subject_id']) ? (int) $validated['subject_id'] : null,
+            'subject_name' => trim((string) ($validated['subject_name'] ?? $validated['subject'] ?? '')),
+            'chapter_title' => trim((string) ($validated['chapter_title'] ?? $validated['chapter'] ?? '')),
+            'description' => trim((string) ($validated['description'] ?? '')) ?: null,
+            'status' => $validated['status'] ?? SyllabusChapter::STATUS_PENDING,
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+            'client_mutation_id' => $clientMutationId !== '' ? $clientMutationId : null,
+            'created_by' => $ctx['user']->id,
+        ]);
+
+        $chapter->load(['academicClass:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'নতুন অধ্যায় ডেটাবেজে সংরক্ষণ করা হয়েছে।',
+            'chapter' => $chapter->toApiArray(),
+        ], 201);
+    }
+
+    /**
+     * Update syllabus chapter status (pending / in_progress / completed) or edit chapter details.
+     */
+    public function updateSyllabusChapter(Request $request, SyllabusChapter $chapter): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $chapter->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের সিলেবাস সম্পাদনার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'chapter' => 'nullable|string|max:255',
+            'chapter_title' => 'nullable|string|max:255',
+            'subject' => 'nullable|string|max:150',
+            'subject_name' => 'nullable|string|max:150',
+            'description' => 'nullable|string|max:2000',
+            'status' => 'nullable|in:pending,in_progress,completed',
+            'academic_class_id' => 'nullable|integer',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
+        ]);
+
+        if (array_key_exists('academic_class_id', $validated) && $validated['academic_class_id'] !== null) {
+            $classExists = AcademicClass::where('id', (int) $validated['academic_class_id'])
+                ->where('institution_id', $ctx['institution_id'])
+                ->exists();
+            if (! $classExists) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের নয়।',
+                ], 403);
+            }
+            $chapter->academic_class_id = (int) $validated['academic_class_id'];
+        }
+
+        $newTitle = trim((string) ($validated['chapter_title'] ?? $validated['chapter'] ?? ''));
+        if ($newTitle !== '') {
+            $chapter->chapter_title = $newTitle;
+        }
+        $newSubject = trim((string) ($validated['subject_name'] ?? $validated['subject'] ?? ''));
+        if ($newSubject !== '') {
+            $chapter->subject_name = $newSubject;
+        }
+        if (array_key_exists('description', $validated)) {
+            $chapter->description = trim((string) ($validated['description'] ?? '')) ?: null;
+        }
+        if (isset($validated['status'])) {
+            $chapter->status = $validated['status'];
+        }
+        if (isset($validated['sort_order'])) {
+            $chapter->sort_order = (int) $validated['sort_order'];
+        }
+
+        $chapter->save();
+        $chapter->load(['academicClass:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'সিলেবাস অধ্যায় হালনাগাদ করা হয়েছে।',
+            'chapter' => $chapter->toApiArray(),
+        ]);
+    }
+
+    /**
+     * Delete a syllabus chapter from the database.
+     */
+    public function deleteSyllabusChapter(Request $request, SyllabusChapter $chapter): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        if ((int) $chapter->institution_id !== (int) $ctx['institution_id']) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের সিলেবাস মুছে ফেলার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $chapter->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'সিলেবাস অধ্যায় মুছে ফেলা হয়েছে।',
+        ]);
+    }
+
+    /**
+     * Real Student Performance & Weak Student Identification API + Class-wise Performance Report.
+     * Aggregates genuine Attendance, ExamResult, HomeworkSubmission, and Guardian data with zero synthetic fallback.
+     */
+    public function getStudentPerformance(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = (int) $ctx['institution_id'];
+        $classId = $request->filled('class_id')
+            ? (int) $request->input('class_id')
+            : ($request->filled('academic_class_id') ? (int) $request->input('academic_class_id') : null);
+        $sectionId = $request->filled('section_id') ? (int) $request->input('section_id') : null;
+
+        if ($classId !== null) {
+            $classOwned = AcademicClass::where('id', $classId)
+                ->where('institution_id', $institutionId)
+                ->exists();
+            if (! $classOwned) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'forbidden_institution',
+                    'message' => 'নির্বাচিত শ্রেণিটি আপনার প্রতিষ্ঠানের নয়।',
+                ], 403);
+            }
+        }
+
+        $students = Student::with(['academicClass:id,name', 'section:id,name'])
+            ->where('institution_id', $institutionId)
+            ->where('status', 'active')
+            ->when($classId !== null, fn ($q) => $q->where('academic_class_id', $classId))
+            ->when($sectionId !== null, fn ($q) => $q->where('section_id', $sectionId))
+            ->orderBy('academic_class_id')
+            ->orderBy('roll_number')
+            ->get();
+
+        if ($students->isEmpty()) {
+            return response()->json([
+                'success' => true,
+                'students' => [],
+                'weak_students' => [],
+                'class_report' => [
+                    'total_students' => 0,
+                    'weak_students_count' => 0,
+                    'average_attendance' => null,
+                    'average_exam_score' => null,
+                    'average_homework_rate' => null,
+                    'by_class' => [],
+                ],
+            ]);
+        }
+
+        $studentIds = $students->pluck('id')->all();
+        $classIds = $students->pluck('academic_class_id')->filter()->unique()->values()->all();
+
+        // 1. Real Attendance from ClassAttendance (primary) + Attendance (fallback when no ClassAttendance exists)
+        $classAttStats = ClassAttendance::where('institution_id', $institutionId)
+            ->whereIn('student_id', $studentIds)
+            ->selectRaw("student_id, COUNT(*) as total_days, SUM(CASE WHEN status IN ('present', 'late') THEN 1 ELSE 0 END) as present_days")
+            ->groupBy('student_id')
+            ->get()
+            ->keyBy('student_id');
+
+        $generalAttStats = Attendance::where('institution_id', $institutionId)
+            ->whereIn('student_id', $studentIds)
+            ->selectRaw("student_id, COUNT(*) as total_days, SUM(CASE WHEN status IN ('present', 'late') THEN 1 ELSE 0 END) as present_days")
+            ->groupBy('student_id')
+            ->get()
+            ->keyBy('student_id');
+
+        // 2. Real Exam Average from ExamResult
+        $examStats = ExamResult::where('institution_id', $institutionId)
+            ->whereIn('student_id', $studentIds)
+            ->where('total_marks', '>', 0)
+            ->selectRaw('student_id, COUNT(*) as exam_count, SUM(obtained_marks) as sum_obtained, SUM(total_marks) as sum_total')
+            ->groupBy('student_id')
+            ->get()
+            ->keyBy('student_id');
+
+        // 3. Real Homework Completion from active Homework & HomeworkSubmission
+        $activeHomeworks = Homework::where('institution_id', $institutionId)
+            ->whereIn('academic_class_id', $classIds)
+            ->where(function ($q): void {
+                $q->whereNull('status')->orWhere('status', '!=', 'cancelled');
+            })
+            ->get(['id', 'academic_class_id', 'section_id']);
+
+        $activeHomeworkIds = $activeHomeworks->pluck('id')->all();
+        $submissionsByStudent = empty($activeHomeworkIds)
+            ? collect()
+            : HomeworkSubmission::where('institution_id', $institutionId)
+                ->whereIn('student_id', $studentIds)
+                ->whereIn('homework_id', $activeHomeworkIds)
+                ->get(['student_id', 'homework_id'])
+                ->groupBy('student_id');
+
+        // 4. Real Guardian Links from approved GuardianStudent records
+        $guardianLinks = GuardianStudent::with('guardian:id,name,phone,email')
+            ->whereIn('student_id', $studentIds)
+            ->where('status', 'approved')
+            ->get()
+            ->groupBy('student_id');
+
+        $rows = [];
+        $weakRows = [];
+        $classBuckets = [];
+
+        foreach ($students as $student) {
+            $sid = (int) $student->id;
+
+            // Attendance calculation
+            $attRow = $classAttStats->get($sid) ?? $generalAttStats->get($sid);
+            $attTotal = $attRow ? (int) $attRow->total_days : 0;
+            $attPresent = $attRow ? (int) $attRow->present_days : 0;
+            $attendancePct = $attTotal > 0 ? round(($attPresent / $attTotal) * 100, 1) : null;
+
+            // Exam average calculation
+            $exRow = $examStats->get($sid);
+            $examCount = $exRow ? (int) $exRow->exam_count : 0;
+            $examSumTotal = $exRow ? (float) $exRow->sum_total : 0.0;
+            $examSumObtained = $exRow ? (float) $exRow->sum_obtained : 0.0;
+            $examAvg = ($examCount > 0 && $examSumTotal > 0)
+                ? round(($examSumObtained / $examSumTotal) * 100, 1)
+                : null;
+
+            // Homework completion calculation
+            $studentHomeworks = $activeHomeworks->filter(function (Homework $hw) use ($student): bool {
+                if ((int) $hw->academic_class_id !== (int) $student->academic_class_id) {
+                    return false;
+                }
+
+                return $hw->section_id === null || (int) $hw->section_id === (int) $student->section_id;
+            });
+            $assignedHwIds = $studentHomeworks->pluck('id')->all();
+            $assignedHwCount = count($assignedHwIds);
+            $submittedHwCount = 0;
+            if ($assignedHwCount > 0 && $submissionsByStudent->has($sid)) {
+                $submittedHwCount = $submissionsByStudent->get($sid)
+                    ->whereIn('homework_id', $assignedHwIds)
+                    ->pluck('homework_id')
+                    ->unique()
+                    ->count();
+            }
+            $homeworkRate = $assignedHwCount > 0
+                ? round(($submittedHwCount / $assignedHwCount) * 100, 1)
+                : null;
+
+            // Weak student identification strictly from real available data
+            $weakReasons = [];
+            if ($attendancePct !== null && $attendancePct < 75.0) {
+                $weakReasons[] = "কম উপস্থিতি ({$attendancePct}%)";
+            }
+            if ($examAvg !== null && $examAvg < 50.0) {
+                $weakReasons[] = "পরীক্ষায় কম নম্বর ({$examAvg}%)";
+            }
+            if ($homeworkRate !== null && $homeworkRate < 65.0) {
+                $weakReasons[] = "হোমওয়ার্ক অসম্পূর্ণ ({$homeworkRate}%)";
+            }
+
+            $availableMetrics = array_values(array_filter(
+                [$attendancePct, $examAvg, $homeworkRate],
+                static fn ($v): bool => $v !== null
+            ));
+            $overallScore = count($availableMetrics) > 0
+                ? round(array_sum($availableMetrics) / count($availableMetrics), 1)
+                : null;
+
+            // Real Guardian information
+            $approvedLink = $guardianLinks->get($sid)?->first();
+            $guardianName = $approvedLink?->guardian?->name ?: ($student->guardian_name ?: '');
+            $guardianPhone = $approvedLink?->guardian?->phone ?: ($student->guardian_phone ?: '');
+            $guardianUserId = $approvedLink?->guardian_user_id;
+
+            $isWeak = count($weakReasons) > 0;
+            $className = $student->academicClass?->name ?? 'অনির্ধারিত';
+
+            $entry = [
+                'student_id' => $sid,
+                'id' => $sid,
+                'name' => $student->name,
+                'roll_number' => (int) ($student->roll_number ?? 0),
+                'admission_number' => $student->admission_number ?? '',
+                'academic_class_id' => $student->academic_class_id,
+                'class_name' => $className,
+                'section_id' => $student->section_id,
+                'section_name' => $student->section?->name ?? '',
+                'guardian_name' => $guardianName,
+                'guardian_phone' => $guardianPhone,
+                'guardian_user_id' => $guardianUserId,
+                'attendance_percentage' => $attendancePct,
+                'attendance_present_days' => $attPresent,
+                'attendance_total_days' => $attTotal,
+                'exam_average' => $examAvg,
+                'exam_count' => $examCount,
+                'homework_completion_rate' => $homeworkRate,
+                'homework_submitted_count' => $submittedHwCount,
+                'homework_assigned_count' => $assignedHwCount,
+                'overall_score' => $overallScore,
+                'is_weak' => $isWeak,
+                'weak_reasons' => $weakReasons,
+            ];
+
+            $rows[] = $entry;
+            if ($isWeak) {
+                $weakRows[] = $entry;
+            }
+
+            $bucketKey = (int) ($student->academic_class_id ?? 0);
+            if (! isset($classBuckets[$bucketKey])) {
+                $classBuckets[$bucketKey] = [
+                    'academic_class_id' => $student->academic_class_id,
+                    'class_name' => $className,
+                    'student_count' => 0,
+                    'weak_count' => 0,
+                    'att_values' => [],
+                    'exam_values' => [],
+                    'hw_values' => [],
+                ];
+            }
+            $classBuckets[$bucketKey]['student_count']++;
+            if ($isWeak) {
+                $classBuckets[$bucketKey]['weak_count']++;
+            }
+            if ($attendancePct !== null) {
+                $classBuckets[$bucketKey]['att_values'][] = $attendancePct;
+            }
+            if ($examAvg !== null) {
+                $classBuckets[$bucketKey]['exam_values'][] = $examAvg;
+            }
+            if ($homeworkRate !== null) {
+                $classBuckets[$bucketKey]['hw_values'][] = $homeworkRate;
+            }
+        }
+
+        $avgOf = static fn (array $vals): ?float => count($vals) > 0
+            ? round(array_sum($vals) / count($vals), 1)
+            : null;
+
+        $byClass = [];
+        $allAtt = [];
+        $allExam = [];
+        $allHw = [];
+
+        foreach ($classBuckets as $b) {
+            $allAtt = array_merge($allAtt, $b['att_values']);
+            $allExam = array_merge($allExam, $b['exam_values']);
+            $allHw = array_merge($allHw, $b['hw_values']);
+
+            $byClass[] = [
+                'academic_class_id' => $b['academic_class_id'],
+                'class_name' => $b['class_name'],
+                'student_count' => $b['student_count'],
+                'weak_count' => $b['weak_count'],
+                'average_attendance' => $avgOf($b['att_values']),
+                'average_exam_score' => $avgOf($b['exam_values']),
+                'average_homework_rate' => $avgOf($b['hw_values']),
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'students' => $rows,
+            'weak_students' => $weakRows,
+            'class_report' => [
+                'total_students' => count($rows),
+                'weak_students_count' => count($weakRows),
+                'average_attendance' => $avgOf($allAtt),
+                'average_exam_score' => $avgOf($allExam),
+                'average_homework_rate' => $avgOf($allHw),
+                'by_class' => $byClass,
+            ],
+        ]);
+    }
+
+    /**
+     * Send push notifications to guardians of absent students for a given date/class/section (Item 139).
+     */
+    public function notifyAbsentGuardians(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $validated = $request->validate([
+            'date' => 'required|date',
+            'class_id' => 'nullable|integer',
+            'section_id' => 'nullable|integer',
+            'student_ids' => 'nullable|array',
+            'student_ids.*' => 'integer',
+            'message' => 'nullable|string|max:500',
+        ]);
+
+        $institutionId = (int) $ctx['institution_id'];
+        $dateStr = Carbon::parse((string) $validated['date'])->toDateString();
+
+        $absentStudentIds = [];
+        if (! empty($validated['student_ids'])) {
+            $absentStudentIds = array_map('intval', $validated['student_ids']);
+        } else {
+            $classAbsent = ClassAttendance::where('institution_id', $institutionId)
+                ->whereDate('date', $dateStr)
+                ->where('status', 'absent')
+                ->when(! empty($validated['class_id']), fn ($q) => $q->where('academic_class_id', (int) $validated['class_id']))
+                ->when(! empty($validated['section_id']), fn ($q) => $q->where('section_id', (int) $validated['section_id']))
+                ->pluck('student_id')
+                ->all();
+
+            $generalAbsent = Attendance::where('institution_id', $institutionId)
+                ->whereNotNull('student_id')
+                ->whereDate('date', $dateStr)
+                ->where('status', 'absent')
+                ->pluck('student_id')
+                ->all();
+
+            $absentStudentIds = array_values(array_unique(array_merge($classAbsent, $generalAbsent)));
+        }
+
+        if (empty($absentStudentIds)) {
+            return response()->json([
+                'success' => true,
+                'notified_students_count' => 0,
+                'notified_guardians_count' => 0,
+                'message' => 'নির্বাচিত তারিখে কোনো অনুপস্থিত শিক্ষার্থী পাওয়া যায়নি।',
+            ]);
+        }
+
+        $students = Student::where('institution_id', $institutionId)
+            ->whereIn('id', $absentStudentIds)
+            ->when(! empty($validated['class_id']), fn ($q) => $q->where('academic_class_id', (int) $validated['class_id']))
+            ->when(! empty($validated['section_id']), fn ($q) => $q->where('section_id', (int) $validated['section_id']))
+            ->get();
+
+        $notificationService = app(NotificationService::class);
+        $customMessage = trim((string) ($validated['message'] ?? ''));
+        $notifiedStudents = 0;
+        $notifiedGuardians = 0;
+
+        foreach ($students as $student) {
+            $body = $customMessage !== ''
+                ? $customMessage
+                : "আপনার সন্তান {$student->name} ({$dateStr}) তারিখে ক্লাসে অনুপস্থিত রয়েছে। অনুগ্রহ করে কারণ জানান।";
+
+            $notificationService->notifyStudent(
+                student: $student,
+                title: 'অনুপস্থিতি সতর্কতা',
+                body: $body,
+                type: 'absent_alert',
+                data: [
+                    'student_id' => $student->id,
+                    'date' => $dateStr,
+                    'status' => 'absent',
+                ],
+            );
+            $notifiedStudents++;
+            $notifiedGuardians += GuardianStudent::where('student_id', $student->id)
+                ->where('status', 'approved')
+                ->count();
+        }
+
+        return response()->json([
+            'success' => true,
+            'notified_students_count' => $notifiedStudents,
+            'notified_guardians_count' => $notifiedGuardians,
+            'message' => "{$notifiedStudents} জন অনুপস্থিত শিক্ষার্থীর অভিভাবককে নোটিফিকেশন পাঠানো হয়েছে।",
+        ]);
+    }
+
+    /**
+     * Return the institution's Auto Bell Schedule (periods, start/end times, tiffin break, closing bell)
+     * alongside the authenticated teacher's day-wise Class Routine (Items 221-229).
+     */
+    public function getBellSchedule(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveTeacherContext($request);
+        if (! $ctx) {
+            return $this->unauthorizedRoleResponse();
+        }
+
+        $institutionId = (int) $ctx['institution_id'];
+        $schedules = BellSchedule::where('institution_id', $institutionId)
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('bell_time')
+            ->get();
+
+        $periodCounter = 0;
+        $formattedBells = $schedules->map(function (BellSchedule $b) use (&$periodCounter): array {
+            $type = strtolower((string) ($b->bell_type ?: 'period'));
+            $isPeriod = in_array($type, ['period', 'class', 'class_start'], true);
+            $periodNum = $b->period_number;
+            if ($isPeriod) {
+                $periodCounter++;
+                $periodNum = $periodNum ?: $periodCounter;
+            }
+
+            return [
+                'id' => $b->id,
+                'title' => $b->title,
+                'bell_type' => $type,
+                'period_number' => $periodNum,
+                'start_time' => $b->bell_time,
+                'bell_time' => $b->bell_time,
+                'end_time' => $b->end_time,
+                'shift' => $b->shift ?? 'day',
+                'days' => is_array($b->days) ? $b->days : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'],
+                'ring_duration' => (int) ($b->ring_duration ?? 5),
+                'ring_count' => (int) ($b->ring_count ?? 1),
+                'sound_tone' => $b->sound_tone ?? 'classic',
+                'voice_announcement' => (bool) $b->voice_announcement,
+                'is_active' => (bool) $b->is_active,
+            ];
+        })->values();
+
+        $routines = ClassRoutine::with(['academicClass:id,name', 'section:id,name'])
+            ->where('institution_id', $institutionId)
+            ->when($ctx['teacher'], fn ($q) => $q->where('teacher_id', $ctx['teacher']->id))
+            ->orderBy('day')
+            ->orderBy('start_time')
+            ->get()
+            ->map(fn (ClassRoutine $r): array => [
+                'id' => $r->id,
+                'day' => $r->day,
+                'subject' => $r->subject,
+                'class_name' => $r->academicClass?->name ?? '',
+                'section_name' => $r->section?->name ?? '',
+                'start_time' => $r->start_time,
+                'end_time' => $r->end_time,
+                'room_number' => $r->room_number ?? '',
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'server_time' => now()->toIso8601String(),
+            'bell_schedules' => $formattedBells,
+            'routines' => $routines,
+        ]);
     }
 }

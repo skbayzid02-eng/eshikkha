@@ -4,7 +4,9 @@ import '../services/teacher_api_service.dart';
 import 'teacher_shell_screen.dart';
 
 class TeacherLoginScreen extends StatefulWidget {
-  const TeacherLoginScreen({super.key});
+  final bool sessionExpired;
+
+  const TeacherLoginScreen({super.key, this.sessionExpired = false});
 
   @override
   State<TeacherLoginScreen> createState() => _TeacherLoginScreenState();
@@ -17,6 +19,16 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
+  TeacherAuthErrorType _errorType = TeacherAuthErrorType.none;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.sessionExpired) {
+      _errorType = TeacherAuthErrorType.sessionExpired;
+      _errorMessage = 'আপনার সেশনের মেয়াদ শেষ হয়ে গেছে। অনুগ্রহ করে পুনরায় লগইন করুন।';
+    }
+  }
 
   @override
   void dispose() {
@@ -31,6 +43,7 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _errorType = TeacherAuthErrorType.none;
     });
 
     final result = await TeacherApiService.login(
@@ -46,7 +59,10 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
         MaterialPageRoute(builder: (_) => const TeacherShellScreen()),
       );
     } else {
-      setState(() => _errorMessage = result.message);
+      setState(() {
+        _errorMessage = result.message;
+        _errorType = result.errorType;
+      });
     }
   }
 
@@ -82,8 +98,8 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                 TextField(
                   controller: urlCtrl,
                   decoration: InputDecoration(
-                    labelText: 'Server URL',
-                    hintText: 'http://localhost:8000',
+                    labelText: 'Server URL (HTTPS)',
+                    hintText: TeacherApiService.productionServerOrigin,
                     prefixIcon: const Icon(Icons.link),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -93,24 +109,19 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final preset in const [
-                      'http://192.168.0.7/eshikkha/public',
-                      'http://192.168.42.113/eshikkha/public',
-                      'http://eshikkha.test',
-                      'http://localhost/eshikkha/public',
-                      'http://localhost:8000',
-                      'http://10.0.2.2:8000',
-                    ])
-                      ActionChip(
-                        label: Text(preset.replaceFirst('http://', ''), style: const TextStyle(fontSize: 11)),
-                        onPressed: () {
-                          urlCtrl.text = preset;
-                          setDialogState(() {
-                            statusMsg = null;
-                            statusOk = null;
-                          });
-                        },
+                    ActionChip(
+                      label: Text(
+                        TeacherApiService.productionServerOrigin.replaceFirst('https://', ''),
+                        style: const TextStyle(fontSize: 11),
                       ),
+                      onPressed: () {
+                        urlCtrl.text = TeacherApiService.productionServerOrigin;
+                        setDialogState(() {
+                          statusMsg = null;
+                          statusOk = null;
+                        });
+                      },
+                    ),
                   ],
                 ),
                 if (statusMsg != null) ...[
@@ -141,12 +152,11 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
               onPressed: checking
                   ? null
                   : () async {
-                      TeacherApiService.setServerOrigin(urlCtrl.text);
                       setDialogState(() {
                         checking = true;
                         statusMsg = null;
                       });
-                      final ping = await TeacherApiService.checkHealth();
+                      final ping = await TeacherApiService.checkHealthForOrigin(urlCtrl.text);
                       if (!ctx.mounted) return;
                       setDialogState(() {
                         checking = false;
@@ -163,11 +173,26 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                 backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
-                TeacherApiService.setServerOrigin(urlCtrl.text);
-                Navigator.of(ctx).pop();
-                setState(() {});
-              },
+              onPressed: checking
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        checking = true;
+                        statusMsg = null;
+                      });
+                      final verified = await TeacherApiService.verifyAndSetServerOrigin(urlCtrl.text);
+                      if (!ctx.mounted) return;
+                      if (verified.success) {
+                        Navigator.of(ctx).pop();
+                        if (mounted) setState(() {});
+                      } else {
+                        setDialogState(() {
+                          checking = false;
+                          statusOk = false;
+                          statusMsg = verified.message;
+                        });
+                      }
+                    },
               child: const Text('সংরক্ষণ'),
             ),
           ],
@@ -251,26 +276,50 @@ class _TeacherLoginScreenState extends State<TeacherLoginScreen> {
                     ),
                     const SizedBox(height: 28),
                     if (_errorMessage != null) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFFCA5A5)),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 20),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _errorMessage!,
-                                style: const TextStyle(color: Color(0xFF991B1B), fontSize: 13),
+                      Builder(
+                        builder: (_) {
+                          final isWarning = _errorType == TeacherAuthErrorType.sessionExpired ||
+                              _errorType == TeacherAuthErrorType.accountNotActivated ||
+                              _errorType == TeacherAuthErrorType.accountInactive;
+                          final icon = switch (_errorType) {
+                            TeacherAuthErrorType.accountInactive => Icons.block_rounded,
+                            TeacherAuthErrorType.accountNotActivated => Icons.verified_user_outlined,
+                            TeacherAuthErrorType.sessionExpired => Icons.lock_clock_outlined,
+                            TeacherAuthErrorType.network => Icons.wifi_off_rounded,
+                            TeacherAuthErrorType.server => Icons.cloud_off_rounded,
+                            _ => Icons.error_outline,
+                          };
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isWarning ? const Color(0xFFFFFBEB) : const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isWarning ? const Color(0xFFFCD34D) : const Color(0xFFFCA5A5),
                               ),
                             ),
-                          ],
-                        ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  icon,
+                                  color: isWarning ? const Color(0xFFD97706) : const Color(0xFFDC2626),
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _errorMessage!,
+                                    style: TextStyle(
+                                      color: isWarning ? const Color(0xFF92400E) : const Color(0xFF991B1B),
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
                     ],

@@ -15,6 +15,8 @@ class BellSchedule extends Model
         'academic_year_id',
         'title',
         'bell_time',
+        'end_time',
+        'period_number',
         'bell_type',
         'shift',
         'days',
@@ -33,6 +35,7 @@ class BellSchedule extends Model
     {
         return [
             'days' => 'array',
+            'period_number' => 'integer',
             'ring_duration' => 'integer',
             'ring_count' => 'integer',
             'voice_announcement' => 'boolean',

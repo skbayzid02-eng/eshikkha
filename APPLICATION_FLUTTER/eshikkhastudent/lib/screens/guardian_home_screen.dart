@@ -17,7 +17,9 @@ class GuardianHomeScreen extends StatefulWidget {
 
 class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
   List<ChildSummary> _children = [];
+  ChildSummary? _selectedChild;
   bool _isLoading = true;
+  String? _loadError;
 
   @override
   void initState() {
@@ -26,17 +28,32 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
   }
 
   Future<void> _loadChildren() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
     final data = await ApiService.getChildren();
     if (mounted) {
       setState(() {
         _children = data;
+        _loadError = ApiService.lastGuardianError;
+        if (_children.isEmpty) {
+          _selectedChild = null;
+        } else if (_selectedChild == null ||
+            !_children.any((c) => c.studentId == _selectedChild!.studentId)) {
+          _selectedChild = _children.first;
+        } else {
+          _selectedChild = _children.firstWhere(
+            (c) => c.studentId == _selectedChild!.studentId,
+          );
+        }
         _isLoading = false;
       });
     }
   }
 
   void _openChildDetail(ChildSummary child) {
+    setState(() => _selectedChild = child);
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -45,7 +62,7 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
           allChildren: _children,
         ),
       ),
-    );
+    ).then((_) => _loadChildren());
   }
 
   void _openAddChild() async {
@@ -84,13 +101,27 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
             actions: [
-              // Switch to Student Portal
+              // Switch to Student Portal (uses selected child's actual ID, never hardcoded 2)
               InkWell(
                 onTap: () {
+                  final targetStudentId = _selectedChild?.studentId ??
+                      (_children.isNotEmpty ? _children.first.studentId : ApiService.currentStudentId);
+                  if (targetStudentId <= 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          AppLanguage.isBangla
+                              ? 'অনুগ্রহ করে প্রথমে একজন সন্তান যুক্ত বা নির্বাচন করুন।'
+                              : 'Please add or select a child first.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => const StudentDashboardScreen(studentId: 2),
+                      builder: (_) => StudentDashboardScreen(studentId: targetStudentId),
                     ),
                   );
                 },
@@ -247,8 +278,52 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
                       ),
                       const SizedBox(height: 14),
 
-                      // List of Child Cards with 9 Attributes
-                      ..._children.map((child) => _buildChildCard(child)),
+                      // List of Child Cards or Empty State (no demo children)
+                      if (_children.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.family_restroom_rounded, size: 40, color: Color(0xFF94A3B8)),
+                              const SizedBox(height: 10),
+                              Text(
+                                _loadError ??
+                                    (AppLanguage.isBangla
+                                        ? 'এখনো কোনো সন্তান আপনার অভিভাবক অ্যাকাউন্টে যুক্ত নেই।'
+                                        : 'No children are linked to your guardian account yet.'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                              ),
+                              const SizedBox(height: 14),
+                              Wrap(
+                                spacing: 10,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: _loadChildren,
+                                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                                    label: Text(AppLanguage.isBangla ? 'রিফ্রেশ' : 'Refresh'),
+                                  ),
+                                  ElevatedButton.icon(
+                                    onPressed: _openAddChild,
+                                    icon: const Icon(Icons.person_add_alt_1, size: 16),
+                                    label: Text(AppStrings.tr('add_child')),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF2563EB),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ..._children.map((child) => _buildChildCard(child)),
                     ],
                   ),
                 ),
@@ -299,7 +374,9 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      AppStrings.tr('guardian_name'),
+                      (ApiService.currentGuardianProfile?['name']?.toString().trim().isNotEmpty == true)
+                          ? ApiService.currentGuardianProfile!['name'].toString()
+                          : AppStrings.tr('guardian_name'),
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
                     ),
                     Text(
@@ -316,7 +393,9 @@ class _GuardianHomeScreenState extends State<GuardianHomeScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Phone: 01711000000',
+                (ApiService.currentGuardianProfile?['phone']?.toString().trim().isNotEmpty == true)
+                    ? 'Phone: ${ApiService.currentGuardianProfile!['phone']}'
+                    : '${_children.length} ${AppStrings.tr('all_children')}',
                 style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11, fontFamily: 'monospace'),
               ),
               Container(

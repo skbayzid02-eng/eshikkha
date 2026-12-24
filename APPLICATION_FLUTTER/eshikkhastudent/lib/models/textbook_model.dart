@@ -69,6 +69,8 @@ class TextbookModel {
   final IconData icon;
   final String author;
   final String edition;
+  final int editionYear;
+  final bool isNewEdition;
   final int totalPages;
   final bool hasPdf;
   final String? pdfUrl;
@@ -91,6 +93,8 @@ class TextbookModel {
     required this.icon,
     required this.author,
     required this.edition,
+    this.editionYear = 2026,
+    this.isNewEdition = true,
     required this.totalPages,
     required this.hasPdf,
     this.pdfUrl,
@@ -176,6 +180,26 @@ class TextbookModel {
             .toList() ??
         [];
 
+    final editionStr = (json['edition'] ?? '২০২৬ শিক্ষাবর্ষ').toString();
+    final normalizedEdition = editionStr
+        .replaceAll('০', '0')
+        .replaceAll('১', '1')
+        .replaceAll('২', '2')
+        .replaceAll('৩', '3')
+        .replaceAll('৪', '4')
+        .replaceAll('৫', '5')
+        .replaceAll('৬', '6')
+        .replaceAll('৭', '7')
+        .replaceAll('৮', '8')
+        .replaceAll('৯', '9');
+    final yearMatch = RegExp(r'(20\d{2})').firstMatch(normalizedEdition);
+    final parsedEditionYear = (json['edition_year'] as num?)?.toInt() ??
+        (yearMatch != null ? int.tryParse(yearMatch.group(1)!) : null) ??
+        DateTime.now().year;
+    final parsedIsNew = json['is_new_edition'] is bool
+        ? json['is_new_edition'] as bool
+        : parsedEditionYear >= DateTime.now().year;
+
     return TextbookModel(
       id: json['id'] is int ? json['id'] : int.tryParse(json['id'].toString()) ?? 1,
       classLevel: json['class_level'] is int
@@ -192,7 +216,9 @@ class TextbookModel {
       coverColorEnd: _parseHexColor(json['cover_color_end'], const Color(0xFF1D4ED8)),
       icon: _parseIcon(json['icon']),
       author: json['author'] ?? 'জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)',
-      edition: json['edition'] ?? '২০২৬ শিক্ষাবর্ষ',
+      edition: editionStr,
+      editionYear: parsedEditionYear,
+      isNewEdition: parsedIsNew,
       totalPages: json['total_pages'] is int
           ? json['total_pages']
           : int.tryParse(json['total_pages'].toString()) ?? 100,

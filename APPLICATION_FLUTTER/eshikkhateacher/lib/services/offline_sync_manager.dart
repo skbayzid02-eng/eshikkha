@@ -8,19 +8,24 @@ import 'http_transport_stub.dart'
     if (dart.library.io) 'http_transport_io.dart'
     if (dart.library.js_interop) 'http_transport_web.dart' as raw_transport;
 import 'http_transport_types.dart';
+import 'teacher_secure_token_storage.dart';
 
 class TeacherOfflineStatus {
   final bool isOnline;
+  final bool hasConfirmedOnline;
   final bool isSyncing;
   final int pendingCount;
+  final int failedCount;
   final int syncedCount;
   final int conflictCount;
   final String? lastSyncedAt;
 
   const TeacherOfflineStatus({
-    this.isOnline = true,
+    this.isOnline = false,
+    this.hasConfirmedOnline = false,
     this.isSyncing = false,
     this.pendingCount = 0,
+    this.failedCount = 0,
     this.syncedCount = 0,
     this.conflictCount = 0,
     this.lastSyncedAt,
@@ -28,16 +33,20 @@ class TeacherOfflineStatus {
 
   TeacherOfflineStatus copyWith({
     bool? isOnline,
+    bool? hasConfirmedOnline,
     bool? isSyncing,
     int? pendingCount,
+    int? failedCount,
     int? syncedCount,
     int? conflictCount,
     String? lastSyncedAt,
   }) {
     return TeacherOfflineStatus(
       isOnline: isOnline ?? this.isOnline,
+      hasConfirmedOnline: hasConfirmedOnline ?? this.hasConfirmedOnline,
       isSyncing: isSyncing ?? this.isSyncing,
       pendingCount: pendingCount ?? this.pendingCount,
+      failedCount: failedCount ?? this.failedCount,
       syncedCount: syncedCount ?? this.syncedCount,
       conflictCount: conflictCount ?? this.conflictCount,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
@@ -46,12 +55,26 @@ class TeacherOfflineStatus {
 }
 
 class OfflineSyncManager {
-  static const String _outboxKey = 'eshikkha_teacher_offline_outbox_v1';
-  static const String _syncedHistoryKey = 'eshikkha_teacher_offline_synced_v1';
+  static const int maxPushBatchSize = 50;
+  static const String _legacyOutboxKey = 'eshikkha_teacher_offline_outbox_v1';
+  static const String _legacySyncedHistoryKey = 'eshikkha_teacher_offline_synced_v1';
   static const String _cacheIndexKey = 'eshikkha_teacher_offline_cache_v1';
+  static const String _localListIndexKey = 'eshikkha_teacher_local_lists_v1';
   static const String _serverTsKey = 'eshikkha_teacher_server_ts_v1';
-  static const String _tokenKey = 'eshikkha_teacher_token';
+  static const String _activeUserIdKey = 'eshikkha_teacher_active_uid_v1';
+  static const String _activeInstitutionIdKey = 'eshikkha_teacher_active_inst_v1';
   static const String _originKey = 'eshikkha_teacher_server_origin';
+
+  static int? _activeUserId;
+  static int? _activeInstitutionId;
+
+  static int? get activeUserId => _activeUserId ?? int.tryParse(raw_transport.readLocalValue(_activeUserIdKey) ?? '');
+  static int? get activeInstitutionId =>
+      _activeInstitutionId ?? int.tryParse(raw_transport.readLocalValue(_activeInstitutionIdKey) ?? '');
+
+  static String get _scopePrefix => 'u${activeUserId ?? 0}_i${activeInstitutionId ?? 0}';
+  static String get _outboxKey => 'eshikkha_teacher_outbox_${_scopePrefix}_v2';
+  static String get _syncedHistoryKey => 'eshikkha_teacher_synced_${_scopePrefix}_v2';
 
   static final ValueNotifier<TeacherOfflineStatus> status =
       ValueNotifier<TeacherOfflineStatus>(const TeacherOfflineStatus());
@@ -85,11 +108,18 @@ class OfflineSyncManager {
     return 't-$now-$rand';
   }
 
-  static String _cacheKeyForUri(Uri uri) => 'cache_${uri.path}?${uri.query}';
+  static const Duration defaultCacheTtl = Duration(hours: 24);
 
-  static void cacheGetResponse(Uri uri, String body) {
+  /// Item 202: Cache keys strictly include active Teacher User ID & Institution ID.
+  static String _cacheKeyForUri(Uri uri) => 'cache_${_scopePrefix}_${uri.path}?${uri.query}';
+
+  static void cacheGetResponse(Uri uri, String body, {DateTime? cachedAtOverride}) {
     try {
-      raw_transport.writeLocalValue(_cacheKeyForUri(uri), body);
+      final envelope = jsonEncode({
+        'cached_at': (cachedAtOverride ?? DateTime.now()).toIso8601String(),
+        'body': body,
+      });
+      raw_transport.writeLocalValue(_cacheKeyForUri(uri), envelope);
       final rawIndex = raw_transport.readLocalValue(_cacheIndexKey);
       final keys = rawIndex != null ? (jsonDecode(rawIndex) as List).cast<String>().toSet() : <String>{};
       keys.add(_cacheKeyForUri(uri));
@@ -97,18 +127,121 @@ class OfflineSyncManager {
     } catch (_) {}
   }
 
-  static String? readCachedGetResponse(Uri uri) {
-    return raw_transport.readLocalValue(_cacheKeyForUri(uri));
+  /// Reads cached GET response only if it has NOT expired beyond [maxAge] (default 24h),
+  /// tagging JSON payloads with `offline_cached: true` and `cached_at`.
+  static String? readCachedGetResponse(Uri uri, {Duration? maxAge}) {
+    final key = _cacheKeyForUri(uri);
+    final raw = raw_transport.readLocalValue(key);
+    if (raw == null || raw.isEmpty) return null;
+
+    final ttl = maxAge ?? defaultCacheTtl;
+    String body = raw;
+    String? cachedAtIso;
+
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is Map<String, dynamic> && parsed.containsKey('body') && parsed.containsKey('cached_at')) {
+        cachedAtIso = parsed['cached_at']?.toString();
+        body = (parsed['body'] ?? '').toString();
+        final cachedAt = cachedAtIso != null ? DateTime.tryParse(cachedAtIso) : null;
+        if (cachedAt != null && DateTime.now().difference(cachedAt) > ttl) {
+          raw_transport.removeLocalValue(key);
+          return null;
+        }
+      }
+    } catch (_) {}
+
+    if (body.isEmpty) return null;
+    try {
+      final decodedBody = jsonDecode(body);
+      if (decodedBody is Map<String, dynamic>) {
+        decodedBody['offline_cached'] = true;
+        if (cachedAtIso != null) {
+          decodedBody['cached_at'] = cachedAtIso;
+        }
+        return jsonEncode(decodedBody);
+      }
+    } catch (_) {}
+    return body;
+  }
+
+  /// Items 199 & 206: Safely wipe ALL cached GET responses (chat, students, profile),
+  /// local lists, offline bundle, outbox, and synced history on Logout.
+  static void clearUserDataOnLogout() {
+    try {
+      final rawIndex = raw_transport.readLocalValue(_cacheIndexKey);
+      if (rawIndex != null && rawIndex.isNotEmpty) {
+        final keys = (jsonDecode(rawIndex) as List).cast<String>();
+        for (final key in keys) {
+          raw_transport.removeLocalValue(key);
+        }
+      }
+    } catch (_) {}
+    try {
+      final rawLocalIndex = raw_transport.readLocalValue(_localListIndexKey);
+      if (rawLocalIndex != null && rawLocalIndex.isNotEmpty) {
+        final keys = (jsonDecode(rawLocalIndex) as List).cast<String>();
+        for (final key in keys) {
+          raw_transport.removeLocalValue(key);
+        }
+      }
+    } catch (_) {}
+    raw_transport.removeLocalValue(_cacheIndexKey);
+    raw_transport.removeLocalValue(_localListIndexKey);
+    raw_transport.removeLocalValue(_outboxKey);
+    raw_transport.removeLocalValue(_syncedHistoryKey);
+    raw_transport.removeLocalValue(_legacyOutboxKey);
+    raw_transport.removeLocalValue(_legacySyncedHistoryKey);
+    raw_transport.removeLocalValue('eshikkha_teacher_offline_bundle_v1');
+    raw_transport.removeLocalValue(_serverTsKey);
+    raw_transport.removeLocalValue(_activeUserIdKey);
+    raw_transport.removeLocalValue(_activeInstitutionIdKey);
+    _activeUserId = null;
+    _activeInstitutionId = null;
+    status.value = const TeacherOfflineStatus(
+      isOnline: false,
+      hasConfirmedOnline: false,
+      isSyncing: false,
+      pendingCount: 0,
+      failedCount: 0,
+      syncedCount: 0,
+      conflictCount: 0,
+      lastSyncedAt: null,
+    );
+  }
+
+  /// Items 198, 200, 201: Isolate offline cache, outbox, and synced history by Teacher ID & Institution ID.
+  static void switchActiveTeacher(int teacherUserId, {int? institutionId}) {
+    final prevUid = activeUserId;
+    final prevInst = activeInstitutionId;
+    final changedUser = prevUid != null && prevUid != teacherUserId;
+    final changedInst = institutionId != null && prevInst != null && prevInst != institutionId;
+    if (changedUser || changedInst) {
+      clearUserDataOnLogout();
+    }
+    _activeUserId = teacherUserId;
+    raw_transport.writeLocalValue(_activeUserIdKey, '$teacherUserId');
+    if (institutionId != null) {
+      _activeInstitutionId = institutionId;
+      raw_transport.writeLocalValue(_activeInstitutionIdKey, '$institutionId');
+    }
+    _refreshStatusFromDisk();
   }
 
   static void saveLocalJsonList(String key, List<Map<String, dynamic>> list) {
     try {
-      raw_transport.writeLocalValue('teacher_local_$key', jsonEncode(list));
+      final scopedKey = 'teacher_local_${_scopePrefix}_$key';
+      raw_transport.writeLocalValue(scopedKey, jsonEncode(list));
+      final rawIndex = raw_transport.readLocalValue(_localListIndexKey);
+      final keys = rawIndex != null ? (jsonDecode(rawIndex) as List).cast<String>().toSet() : <String>{};
+      keys.add(scopedKey);
+      raw_transport.writeLocalValue(_localListIndexKey, jsonEncode(keys.toList()));
     } catch (_) {}
   }
 
   static List<Map<String, dynamic>>? readLocalJsonList(String key) {
-    final raw = raw_transport.readLocalValue('teacher_local_$key');
+    final scopedKey = 'teacher_local_${_scopePrefix}_$key';
+    final raw = raw_transport.readLocalValue(scopedKey);
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
@@ -171,6 +304,7 @@ class OfflineSyncManager {
       case 'class_report':
         return 'ক্লাস রিপোর্ট / বাতিল রিপোর্ট';
       case 'class_notice':
+      case 'notice':
         return 'ক্লাসভিত্তিক নোটিশ';
       case 'guardian_message':
         return 'অভিভাবক বার্তা';
@@ -178,6 +312,10 @@ class OfflineSyncManager {
         return 'সিলেবাস অগ্রগতি';
       case 'teaching_material':
         return 'শিক্ষা উপকরণ';
+      case 'teacher_attendance':
+        return 'শিক্ষকের নিজস্ব হাজিরা';
+      case 'chat_message':
+        return 'ইন-অ্যাপ চ্যাট বার্তা';
       default:
         return entityType;
     }
@@ -203,9 +341,11 @@ class OfflineSyncManager {
   static void _refreshStatusFromDisk() {
     final outbox = getOutbox();
     final synced = getSyncedHistory();
+    final failed = outbox.where((m) => (m['sync_status'] ?? '') == 'failed').length;
     final lastTs = raw_transport.readLocalValue(_serverTsKey);
     status.value = status.value.copyWith(
       pendingCount: outbox.length,
+      failedCount: failed,
       syncedCount: synced.length,
       lastSyncedAt: lastTs,
     );
@@ -220,11 +360,35 @@ class OfflineSyncManager {
         path.endsWith('/api/teacher/gate-attendance')) {
       return 'attendance_bulk';
     }
-    if (path.endsWith('/api/teacher/homework')) {
+    if (path.endsWith('/api/teacher/homework') ||
+        RegExp(r'/api/teacher/homework/\d+$').hasMatch(path)) {
       return 'homework';
     }
-    if (path.endsWith('/api/teacher/class-reports')) {
+    if (path.endsWith('/api/teacher/class-reports') ||
+        RegExp(r'/api/teacher/class-reports/\d+$').hasMatch(path)) {
       return 'class_report';
+    }
+    if (path.endsWith('/api/teacher/guardian-messages')) {
+      return 'guardian_message';
+    }
+    if (path.endsWith('/api/teacher/notices') ||
+        RegExp(r'/api/teacher/notices/\d+$').hasMatch(path)) {
+      return 'notice';
+    }
+    if (path.endsWith('/api/teacher/materials') ||
+        RegExp(r'/api/teacher/materials/\d+$').hasMatch(path)) {
+      return 'teaching_material';
+    }
+    if (path.endsWith('/api/teacher/syllabus-chapters') ||
+        RegExp(r'/api/teacher/syllabus-chapters/\d+$').hasMatch(path)) {
+      return 'syllabus_progress';
+    }
+    if (path.endsWith('/api/teacher/my-attendance/check-in') ||
+        path.endsWith('/api/teacher/my-attendance/check-out')) {
+      return 'teacher_attendance';
+    }
+    if (path.endsWith('/api/teacher/chat/messages')) {
+      return 'chat_message';
     }
     return null;
   }
@@ -260,15 +424,34 @@ class OfflineSyncManager {
     String? detail,
   }) {
     final outbox = getOutbox();
+    final normalized = normalizePayload(entityType, payload);
+    final payloadJson = jsonEncode(normalized);
+    final nowUtc = DateTime.now().toUtc();
+
+    // 195: Deduplicate identical rapid mutation already queued within 3 seconds
+    for (final existing in outbox) {
+      if (existing['entity_type'] == entityType &&
+          existing['operation'] == operation &&
+          jsonEncode(existing['payload']) == payloadJson) {
+        final ts = DateTime.tryParse((existing['client_updated_at'] ?? '').toString());
+        if (ts != null && nowUtc.difference(ts).inSeconds.abs() <= 3) {
+          return existing;
+        }
+      }
+    }
+
     final item = <String, dynamic>{
       'client_mutation_id': _generateMutationId(),
+      'owner_user_id': activeUserId,
+      'owner_institution_id': activeInstitutionId,
       'entity_type': entityType,
       'operation': operation,
+      'sync_status': 'pending',
       'title': title ?? labelForEntityType(entityType),
       'detail': detail ?? '',
-      'payload': normalizePayload(entityType, payload),
+      'payload': normalized,
       'base_version_at': raw_transport.readLocalValue(_serverTsKey),
-      'client_updated_at': DateTime.now().toUtc().toIso8601String(),
+      'client_updated_at': nowUtc.toIso8601String(),
     };
     outbox.insert(0, item);
     _saveOutbox(outbox);
@@ -295,8 +478,8 @@ class OfflineSyncManager {
         timeout: timeout,
       );
 
-      if (!status.value.isOnline) {
-        status.value = status.value.copyWith(isOnline: true);
+      if (!status.value.isOnline || !status.value.hasConfirmedOnline) {
+        status.value = status.value.copyWith(isOnline: true, hasConfirmedOnline: true);
         if (!isSyncEndpoint && getOutbox().isNotEmpty) {
           unawaited(syncNow());
         }
@@ -317,7 +500,9 @@ class OfflineSyncManager {
         }
       }
 
-      if (upperMethod == 'POST' && !isSyncEndpoint && !isAuthEndpoint) {
+      if ((upperMethod == 'POST' || upperMethod == 'PUT' || upperMethod == 'DELETE') &&
+          !isSyncEndpoint &&
+          !isAuthEndpoint) {
         final entityType = mapPathToEntityType(uri.path);
         if (entityType != null) {
           Map<String, dynamic> decodedPayload = {};
@@ -327,38 +512,51 @@ class OfflineSyncManager {
               if (d is Map<String, dynamic>) decodedPayload = d;
             } catch (_) {}
           }
+          final idMatch = RegExp(r'/(\d+)$').firstMatch(uri.path);
+          if ((upperMethod == 'PUT' || upperMethod == 'DELETE') && idMatch != null) {
+            decodedPayload['id'] = int.tryParse(idMatch.group(1)!) ?? decodedPayload['id'];
+          }
+          final op = upperMethod == 'DELETE'
+              ? 'delete'
+              : (upperMethod == 'PUT' ? 'update' : 'upsert');
           final queued = enqueueMutation(
             entityType: entityType,
+            operation: op,
             payload: decodedPayload,
             detail: entityType == 'qr_attendance'
                 ? 'QR: ${decodedPayload['qr_data'] ?? ''} • সময়: ${decodedPayload['scanned_time'] ?? ''}'
-                : null,
+                : (upperMethod == 'PUT'
+                    ? 'অফলাইন সম্পাদনা (Edit Pending Sync)'
+                    : (upperMethod == 'DELETE' ? 'অফলাইন মুছে ফেলা (Delete Pending Sync)' : null)),
           );
           if (entityType == 'qr_attendance') {
             final scanTime = (decodedPayload['scanned_time'] ?? '').toString();
             final scanDate = (decodedPayload['date'] ?? DateTime.now().toIso8601String().substring(0, 10)).toString();
             return HttpResponseData(
-              statusCode: 200,
+              statusCode: 202,
               body: jsonEncode({
-                'success': true,
+                'success': false,
                 'offline_queued': true,
+                'server_verified': false,
+                'verification_status': 'offline_queued',
                 'client_mutation_id': queued['client_mutation_id'],
                 'date': scanDate,
                 'time': scanTime,
                 'scanned_at': decodedPayload['scanned_at'],
-                'attendance_status': decodedPayload['status_override'] == 'late' ? 'late' : 'present',
+                'attendance_status': 'pending_sync',
                 'message':
-                    'অফলাইনে QR হাজিরা সংরক্ষিত হয়েছে${scanTime.isNotEmpty ? ' ($scanTime)' : ''} — নেট ফিরলেই অটো সিঙ্ক হয়ে স্টুডেন্ট অ্যাপে নোটিফিকেশন যাবে।',
+                    'অফলাইন Pending Sync: QR স্ক্যান কিউতে সংরক্ষিত হয়েছে${scanTime.isNotEmpty ? ' ($scanTime)' : ''} — ইন্টারনেট ফিরলে সার্ভার যাচাই করে নিশ্চিত করবে।',
               }),
             );
           }
           return HttpResponseData(
-            statusCode: 200,
+            statusCode: 202,
             body: jsonEncode({
               'success': true,
               'offline_queued': true,
+              'sync_status': 'pending',
               'client_mutation_id': queued['client_mutation_id'],
-              'message': 'অফলাইনে সংরক্ষিত হয়েছে — ইন্টারনেট ফিরলেই স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।',
+              'message': 'অফলাইনে Pending Sync হিসেবে সংরক্ষিত হয়েছে — ইন্টারনেট ফিরলেই স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।',
             }),
           );
         }
@@ -370,8 +568,12 @@ class OfflineSyncManager {
 
   static Future<void> syncNow() async {
     if (_syncInProgress) return;
-    final token = raw_transport.readLocalValue(_tokenKey);
+    // Item 204: Strictly read token from encrypted TeacherSecureTokenStorage (never plaintext)
+    final token = TeacherSecureTokenStorage.readToken();
     if (token == null || token.isEmpty) return;
+
+    final currentUid = activeUserId;
+    final currentInst = activeInstitutionId;
 
     final origin = raw_transport.readLocalValue(_originKey) ?? raw_transport.defaultServerOrigin();
     _syncInProgress = true;
@@ -384,8 +586,22 @@ class OfflineSyncManager {
         'Authorization': 'Bearer $token',
       };
 
-      // 1. Push queued offline mutations idempotently
-      final outbox = getOutbox();
+      // Item 201: Strictly prevent syncing any pending item that belongs to another Teacher or Institution
+      final outbox = getOutbox().where((item) {
+        final itemUid = item['owner_user_id'] is int
+            ? item['owner_user_id'] as int
+            : int.tryParse('${item['owner_user_id']}');
+        final itemInst = item['owner_institution_id'] is int
+            ? item['owner_institution_id'] as int
+            : int.tryParse('${item['owner_institution_id']}');
+        if (currentUid != null && itemUid != null && itemUid != currentUid) {
+          return false;
+        }
+        if (currentInst != null && itemInst != null && itemInst != currentInst) {
+          return false;
+        }
+        return true;
+      }).toList();
       int conflictsDetected = status.value.conflictCount;
 
       // 1a. Replay queued offline QR attendance scans directly with original scanned_at timestamp
@@ -434,47 +650,66 @@ class OfflineSyncManager {
       }
 
       if (standardOutbox.isNotEmpty) {
-        final pushRes = await raw_transport.sendHttpRequest(
-          method: 'POST',
-          uri: Uri.parse('$origin/api/teacher/sync/push'),
-          headers: headers,
-          body: jsonEncode({'operations': standardOutbox}),
-          timeout: const Duration(seconds: 15),
-        );
+        // Chunk operations into batches of maxPushBatchSize (50 <= backend max 100), oldest-first
+        final chronological = standardOutbox.reversed.toList();
+        for (int offset = 0; offset < chronological.length; offset += maxPushBatchSize) {
+          final end = (offset + maxPushBatchSize > chronological.length)
+              ? chronological.length
+              : offset + maxPushBatchSize;
+          final batch = chronological.sublist(offset, end);
 
-        if (pushRes.statusCode == 200) {
-          final decoded = jsonDecode(pushRes.body);
-          if (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>) {
-            final data = decoded['data'] as Map<String, dynamic>;
-            final results = (data['results'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-            final completedIds = <String>{};
+          final pushRes = await raw_transport.sendHttpRequest(
+            method: 'POST',
+            uri: Uri.parse('$origin/api/teacher/sync/push'),
+            headers: headers,
+            body: jsonEncode({'operations': batch}),
+            timeout: const Duration(seconds: 20),
+          );
 
-            for (final r in results) {
-              final st = (r['status'] ?? '').toString();
-              final cid = (r['client_mutation_id'] ?? '').toString();
-              if (st == 'applied' || st == 'duplicate' || st == 'conflict_preserved' || st == 'conflict_merged') {
-                completedIds.add(cid);
+          if (pushRes.statusCode == 200) {
+            final decoded = jsonDecode(pushRes.body);
+            if (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>) {
+              final data = decoded['data'] as Map<String, dynamic>;
+              final results = (data['results'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
+              final completedIds = <String>{};
+              final failedMessages = <String, String>{};
+
+              for (final r in results) {
+                final st = (r['status'] ?? '').toString();
+                final cid = (r['client_mutation_id'] ?? '').toString();
+                if (st == 'applied' || st == 'duplicate' || st == 'conflict_preserved' || st == 'conflict_merged') {
+                  completedIds.add(cid);
+                } else if (st == 'failed') {
+                  failedMessages[cid] = (r['message'] ?? 'সিঙ্ক ব্যর্থ হয়েছে।').toString();
+                }
+                if (st == 'conflict_preserved') {
+                  conflictsDetected++;
+                }
               }
-              if (st == 'conflict_preserved') {
-                conflictsDetected++;
+
+              final history = getSyncedHistory();
+              final remaining = <Map<String, dynamic>>[];
+              for (final item in getOutbox()) {
+                final cid = item['client_mutation_id']?.toString() ?? '';
+                if (completedIds.contains(cid)) {
+                  history.insert(0, {
+                    ...item,
+                    'sync_status': 'synced',
+                    'synced_at': DateTime.now().toIso8601String(),
+                  });
+                } else if (failedMessages.containsKey(cid)) {
+                  remaining.add({
+                    ...item,
+                    'sync_status': 'failed',
+                    'last_error': failedMessages[cid],
+                  });
+                } else {
+                  remaining.add(item);
+                }
               }
+              _saveSyncedHistory(history);
+              _saveOutbox(remaining);
             }
-
-            final history = getSyncedHistory();
-            final remaining = <Map<String, dynamic>>[];
-            for (final item in getOutbox()) {
-              final cid = item['client_mutation_id']?.toString() ?? '';
-              if (completedIds.contains(cid)) {
-                history.insert(0, {
-                  ...item,
-                  'synced_at': DateTime.now().toIso8601String(),
-                });
-              } else {
-                remaining.add(item);
-              }
-            }
-            _saveSyncedHistory(history);
-            _saveOutbox(remaining);
           }
         }
       }

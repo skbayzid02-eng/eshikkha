@@ -27,16 +27,24 @@ use App\Models\StudentExamSummary;
 use App\Models\StudentFeePayment;
 use App\Models\StudentLeave;
 use App\Models\StudentMessage;
+use App\Models\Subject;
+use App\Models\SyllabusChapter;
+use App\Models\Teacher;
+use App\Models\TeachingMaterial;
 use App\Models\Textbook;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\NotificationService;
 use App\Services\QrTokenService;
 use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StudentApiController extends Controller
 {
@@ -266,118 +274,201 @@ class StudentApiController extends Controller
     }
 
     /**
-     * Register a new Student.
-     * Required fields: name, email, password, roll_number, class_name (e.g. Class 1).
+     * Register / activate a school-enrolled Student account.
+     * Required fields: name, email, password, password_confirmation, roll_number, class_name, institution_name.
      */
     public function register(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'password' => 'required|string|min:6',
-            'roll_number' => 'required|string|max:50',
-            'class_name' => 'required|string|max:100',
-            'institution_name' => 'required|string|max:255',
-            'group' => 'nullable|string|in:science,humanities,business',
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'roll_number' => ['required', 'string', 'max:50'],
+            'class_name' => ['required', 'string', 'max:100'],
+            'institution_name' => ['required', 'string', 'max:255'],
+            'school_code' => ['nullable', 'string', 'max:100'],
+            'group' => ['nullable', 'string', 'in:science,humanities,business'],
+        ], [
+            'password.min' => 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
+            'password.confirmed' => 'পাসওয়ার্ড এবং কনফার্ম পাসওয়ার্ড মেলেনি।',
         ]);
 
         $cleanEmail = strtolower(trim($validated['email']));
-        $user = User::where('email', $cleanEmail)->first();
+        $schoolCode = trim((string) ($validated['school_code'] ?? ''));
 
-        $student = $user
-            ? Student::where('user_id', $user->id)
-                ->with(['academicClass', 'section', 'institution', 'user'])
-                ->first()
-            : null;
+        $matchedInstitution = null;
+        if ($schoolCode !== '') {
+            $matchedInstitution = Institution::whereRaw('LOWER(code) = ?', [strtolower($schoolCode)])
+                ->orWhere('eiin', $schoolCode)
+                ->first();
 
-        if (! $user || ! $student || ! $student->institution_id) {
-            return response()->json([
-                'success' => false,
-                'error_code' => 'not_enrolled_in_school',
-                'message' => 'এই ইমেইলটি বিদ্যালয়ের অ্যাডমিন প্যানেলে ভর্তি করা নেই। আপনার বিদ্যালয়ে ভর্তির সময় দেওয়া সঠিক Gmail ব্যবহার করুন।',
-            ], 403);
+            if (! $matchedInstitution) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_school_code',
+                    'message' => 'প্রদত্ত স্কুল কোড (School Code / EIIN) সঠিক নয়। সঠিক স্কুল কোড যাচাই করে আবার চেষ্টা করুন।',
+                ], 422);
+            }
         }
 
-        if ($student->status && $student->status !== 'active') {
+        return DB::transaction(function () use ($validated, $cleanEmail, $matchedInstitution): JsonResponse {
+            $user = User::whereRaw('LOWER(email) = ?', [$cleanEmail])
+                ->lockForUpdate()
+                ->first();
+
+            $student = $user
+                ? Student::where('user_id', $user->id)
+                    ->with(['academicClass', 'section', 'institution', 'user'])
+                    ->lockForUpdate()
+                    ->first()
+                : null;
+
+            if (! $user || ! $student || ! $student->institution_id) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'not_enrolled_in_school',
+                    'message' => 'এই ইমেইলটি বিদ্যালয়ের অ্যাডমিন প্যানেলে ভর্তি করা নেই। আপনার বিদ্যালয়ে ভর্তির সময় দেওয়া সঠিক Gmail ব্যবহার করুন।',
+                ], 403);
+            }
+
+            if ($matchedInstitution && (int) $student->institution_id !== (int) $matchedInstitution->id) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'school_student_mismatch',
+                    'message' => 'প্রদত্ত স্কুল কোডের সাথে এই শিক্ষার্থীর তথ্য মেলেনি।',
+                ], 422);
+            }
+
+            if ($student->status && $student->status !== 'active') {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'student_inactive',
+                    'message' => 'এই শিক্ষার্থীর অ্যাকাউন্টটি বর্তমানে সক্রিয় নয়। বিদ্যালয়ের অফিসে যোগাযোগ করুন।',
+                ], 403);
+            }
+
+            // Prevent duplicate registration / retry overwrite once account is already activated
+            $alreadyActivated = $user->tokens()->where('name', 'student_app')->exists()
+                || $user->last_login_at !== null;
+
+            if ($alreadyActivated) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'already_registered',
+                    'message' => 'এই শিক্ষার্থী অ্যাকাউন্টটি ইতিমধ্যেই রেজিস্টার্ড হয়েছে। অনুগ্রহ করে লগইন করুন।',
+                ], 409);
+            }
+
+            // Activate Student App account with chosen password while preserving all school-admin profile details
+            $user->forceFill([
+                'password' => Hash::make($validated['password']),
+                'last_login_at' => now(),
+            ])->save();
+
+            $instEnabled = (bool) ($student->institution?->student_app_enabled ?? false);
+            $pricePerDevice = (int) ($student->institution?->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
+
+            StudentAppSubscription::firstOrCreate(
+                ['student_id' => $student->id],
+                [
+                    'institution_id' => $student->institution_id,
+                    'status' => $instEnabled ? 'active' : 'pending',
+                    'allowed_devices' => 1,
+                    'price_per_device' => $pricePerDevice,
+                    'total_amount' => $pricePerDevice,
+                    'approved_at' => $instEnabled ? now() : null,
+                ]
+            );
+
+            $user->forceFill(['last_login_at' => now()])->save();
+
+            $token = $user->createToken('student_app')->plainTextToken;
+
+            $studentArray = $student->toArray();
+            $studentArray['id'] = (int) $student->id;
+            $studentArray['email'] = $user->email;
+            $studentArray['photo_url'] = $student->photo_url;
+            $studentArray['class_name'] = $student->academicClass?->name ?? $validated['class_name'];
+
             return response()->json([
-                'success' => false,
-                'error_code' => 'student_inactive',
-                'message' => 'এই শিক্ষার্থীর অ্যাকাউন্টটি বর্তমানে সক্রিয় নয়। বিদ্যালয়ের অফিসে যোগাযোগ করুন।',
-            ], 403);
-        }
-
-        // Activate Student App account with chosen password while preserving all school-admin profile details
-        $user->update([
-            'password' => Hash::make($validated['password']),
-        ]);
-
-        $instEnabled = (bool) ($student->institution?->student_app_enabled ?? false);
-        $pricePerDevice = (int) ($student->institution?->student_app_price_per_device ?? StudentAppSubscription::DEFAULT_PRICE_PER_DEVICE);
-
-        StudentAppSubscription::firstOrCreate(
-            ['student_id' => $student->id],
-            [
-                'institution_id' => $student->institution_id,
-                'status' => $instEnabled ? 'active' : 'pending',
-                'allowed_devices' => 1,
-                'price_per_device' => $pricePerDevice,
-                'total_amount' => $pricePerDevice,
-                'approved_at' => $instEnabled ? now() : null,
-            ]
-        );
-
-        $token = $user->createToken('student_app')->plainTextToken;
-
-        $studentArray = $student->toArray();
-        $studentArray['email'] = $user->email;
-        $studentArray['photo_url'] = $student->photo_url;
-        $studentArray['class_name'] = $student->academicClass?->name ?? $validated['class_name'];
-
-        return response()->json([
-            'success' => true,
-            'message' => 'স্টুডেন্ট অ্যাপ সফলভাবে অ্যাক্টিভ হয়েছে!',
-            'token' => $token,
-            'student' => $studentArray,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-            ],
-        ], 200);
+                'success' => true,
+                'message' => 'স্টুডেন্ট অ্যাপ সফলভাবে অ্যাক্টিভ হয়েছে!',
+                'token' => $token,
+                'student' => $studentArray,
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->role,
+                ],
+            ], 200);
+        });
     }
 
     /**
-     * Student Login (Email, Phone, or Admission Number).
+     * Student Login (Email, Phone, Admission Number, or ID Card Number with optional School Code).
      */
     public function login(Request $request): JsonResponse
     {
-        $identifier = trim($request->input('identifier') ?? $request->input('email', ''));
+        $identifier = trim((string) ($request->input('identifier') ?? $request->input('email', '')));
         $password = (string) $request->input('password', '');
+        $schoolCode = trim((string) $request->input('school_code', ''));
 
         if ($identifier === '' || $password === '') {
             return response()->json([
                 'success' => false,
+                'error_code' => 'validation_error',
                 'message' => 'ইমেইল অথবা আইডি এবং পাসওয়ার্ড প্রয়োজন। (Identifier and password are required)',
             ], 422);
         }
 
-        $user = User::where(function ($q) use ($identifier) {
-            $q->where('email', $identifier)
+        if (mb_strlen($password) < 6) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'password_too_short',
+                'message' => 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে। (Password must be at least 6 characters)',
+            ], 422);
+        }
+
+        $matchedInstitution = null;
+        if ($schoolCode !== '') {
+            $matchedInstitution = Institution::whereRaw('LOWER(code) = ?', [strtolower($schoolCode)])
+                ->orWhere('eiin', $schoolCode)
+                ->first();
+
+            if (! $matchedInstitution) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'invalid_school_code',
+                    'message' => 'প্রদত্ত স্কুল কোড (School Code / EIIN) সঠিক নয়। সঠিক স্কুল কোড যাচাই করে আবার চেষ্টা করুন।',
+                ], 422);
+            }
+        }
+
+        $lowerIdentifier = strtolower($identifier);
+        $user = User::where(function ($q) use ($identifier, $lowerIdentifier) {
+            $q->whereRaw('LOWER(email) = ?', [$lowerIdentifier])
                 ->orWhere('phone', $identifier);
         })->where('role', 'student')->first();
 
         // Also check if any user with this email exists
         if (! $user) {
-            $user = User::where('email', $identifier)->first();
+            $user = User::whereRaw('LOWER(email) = ?', [$lowerIdentifier])->first();
         }
 
         // Also allow login with admission number or ID card number
         $student = null;
         if (! $user) {
-            $student = Student::where('admission_number', $identifier)
-                ->orWhere('id_card_number', $identifier)
-                ->first();
+            $studentQuery = Student::where(function ($q) use ($identifier) {
+                $q->where('admission_number', $identifier)
+                    ->orWhere('id_card_number', $identifier);
+            });
+
+            if ($matchedInstitution) {
+                $studentQuery->where('institution_id', $matchedInstitution->id);
+            }
+
+            $student = $studentQuery->first();
             if ($student && $student->user) {
                 $user = $student->user;
             }
@@ -386,6 +477,7 @@ class StudentApiController extends Controller
         if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
+                'error_code' => 'invalid_credentials',
                 'message' => 'প্রদত্ত ইমেইল/আইডি অথবা পাসওয়ার্ড সঠিক নয়। স্কুলের দেওয়া ইমেইল বা আইডি কার্ডের নম্বর ব্যবহার করুন।',
             ], 401);
         }
@@ -396,6 +488,14 @@ class StudentApiController extends Controller
                 ->first();
         } else {
             $student->loadMissing(['academicClass', 'section', 'institution', 'studentAppSubscription']);
+        }
+
+        if ($matchedInstitution && $student && (int) $student->institution_id !== (int) $matchedInstitution->id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'school_student_mismatch',
+                'message' => 'প্রদত্ত স্কুল কোডের সাথে এই শিক্ষার্থীর আইডি/ইমেইল মেলেনি।',
+            ], 422);
         }
 
         if (! $student || ! $student->institution_id) {
@@ -503,6 +603,10 @@ class StudentApiController extends Controller
             ];
         }
 
+        $user->forceFill(['last_login_at' => now()])->save();
+
+        $user->forceFill(['last_login_at' => now()])->save();
+
         $token = $user->createToken('student_app')->plainTextToken;
 
         return response()->json([
@@ -583,35 +687,36 @@ class StudentApiController extends Controller
                 'photo_managed_by' => 'institution_admin',
                 'address' => $student->address,
                 'status' => $student->status,
-                'father_name' => $student->father_name ?? $student->guardian_name ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-                'mother_name' => $student->mother_name ?? 'আমিনা বেগম (Amina Begum)',
+                'father_name' => $student->father_name ?? $student->guardian_name ?? '',
+                'mother_name' => $student->mother_name ?? '',
                 'guardian' => [
-                    'name' => $student->guardian_name ?? 'মাহমুদুল হাসান',
-                    'father_name' => $student->father_name ?? $student->guardian_name ?? 'মাহমুদুল হাসান (Mahmudul Hasan)',
-                    'mother_name' => $student->mother_name ?? 'আমিনা বেগম (Amina Begum)',
+                    'name' => $student->guardian_name ?? '',
+                    'father_name' => $student->father_name ?? $student->guardian_name ?? '',
+                    'mother_name' => $student->mother_name ?? '',
                     'phone' => $student->guardian_phone,
                     'relation' => $student->guardian_relation,
                 ],
                 'class' => [
                     'id' => $student->academic_class_id,
-                    'name' => $student->academicClass?->name ?? 'একাদশ শ্রেণি',
+                    'name' => $student->academicClass?->name ?? '',
+                    'group' => $student->academicClass?->group,
                     'medium' => $student->academicClass?->medium ?? 'bangla',
                 ],
                 'section' => [
                     'id' => $student->section_id,
-                    'name' => $student->section?->name ?? 'বিজ্ঞান-১',
-                    'room' => $student->section?->room_number ?? 'Room 301',
-                    'shift' => $student->section?->shift ?? 'morning',
+                    'name' => $student->section?->name ?? '',
+                    'room' => $student->section?->room_number ?? '',
+                    'shift' => $student->section?->shift ?? '',
                 ],
                 'institution' => [
                     'id' => $student->institution?->id,
-                    'name' => $student->institution?->name ?? 'ঢাকা রেসিডেনসিয়াল মডেল কলেজ',
-                    'code' => $student->institution?->code ?? 'DRMC-101',
-                    'eiin' => $student->institution?->eiin ?? '108252',
-                    'type' => $student->institution?->type ?? 'college',
-                    'address' => $student->institution?->address ?? 'Mirpur Road, Mohammadpur, Dhaka',
-                    'phone' => $student->institution?->phone ?? '01711223344',
-                    'email' => $student->institution?->email ?? 'info@drmc.edu.bd',
+                    'name' => $student->institution?->name ?? '',
+                    'code' => $student->institution?->code ?? '',
+                    'eiin' => $student->institution?->eiin ?? '',
+                    'type' => $student->institution?->type ?? '',
+                    'address' => $student->institution?->address ?? '',
+                    'phone' => $student->institution?->phone ?? '',
+                    'email' => $student->institution?->email ?? '',
                 ],
             ],
         ]);
@@ -639,15 +744,15 @@ class StudentApiController extends Controller
         }
 
         $fees = Fee::where('student_id', $student->id)->orderBy('due_date', 'desc')->get();
-        $totalPayable = $fees->sum('amount');
-        $totalPaid = $fees->where('status', 'paid')->sum('paid_amount');
-        $dueAmount = $fees->where('status', '!=', 'paid')->sum('amount');
+        $totalPayable = (float) $fees->sum('amount');
+        $totalPaid = (float) $fees->sum('paid_amount');
+        $dueAmount = (float) $fees->sum(function ($fee) {
+            if ($fee->status === 'paid') {
+                return 0.0;
+            }
 
-        if ($fees->isEmpty()) {
-            $totalPayable = 18500.0;
-            $totalPaid = 15000.0;
-            $dueAmount = 3500.0;
-        }
+            return max(0.0, (float) $fee->amount - (float) ($fee->paid_amount ?? 0));
+        });
 
         $notices = Notice::where(function ($q) use ($student) {
             $q->where('institution_id', $student->institution_id)->orWhereNull('institution_id');
@@ -905,14 +1010,17 @@ class StudentApiController extends Controller
 
         $totalAttendanceDays = Attendance::where('student_id', $student->id)->count();
         $presentDays = Attendance::where('student_id', $student->id)->where('status', 'present')->count();
-        $attendancePercentage = $totalAttendanceDays > 0 ? round(($presentDays / $totalAttendanceDays) * 100, 1) : 96.5;
+        $attendancePercentage = $totalAttendanceDays > 0 ? round(($presentDays / $totalAttendanceDays) * 100, 1) : 0.0;
 
         // Results summary
         $results = ExamResult::where('student_id', $student->id)->get();
         $totalObtained = $results->sum('obtained_marks');
         $totalPossible = $results->sum('total_marks');
-        $overallPercentage = $totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 1) : 64.6;
-        $avgGpa = $results->count() > 0 ? round($results->avg('grade_point'), 2) : 5.00;
+        $overallPercentage = $totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 1) : 0.0;
+        $avgGpa = $results->count() > 0 ? round($results->avg('grade_point'), 2) : 0.00;
+        $letterGrade = $results->count() === 0
+            ? 'N/A'
+            : ($avgGpa >= 5.0 ? 'A+' : ($avgGpa >= 4.0 ? 'A' : ($avgGpa >= 3.5 ? 'A-' : ($avgGpa >= 3.0 ? 'B' : ($avgGpa >= 2.0 ? 'C' : ($avgGpa >= 1.0 ? 'D' : 'F'))))));
 
         // Homework / Assignments
         $homeworks = Homework::where('academic_class_id', $student->academic_class_id)
@@ -948,8 +1056,12 @@ class StudentApiController extends Controller
             $q->where('institution_id', $student->institution_id)->orWhereNull('institution_id');
         })->whereIn('audience', ['all', 'students'])->latest()->take(3)->get();
 
-        // Fees
-        $unpaidFees = Fee::where('student_id', $student->id)->where('status', 'unpaid')->get();
+        // Fees (real calculation from database)
+        $allFees = Fee::where('student_id', $student->id)->get();
+        $unpaidFees = $allFees->where('status', '!=', 'paid')->values();
+        $totalPayableFees = (float) $allFees->sum('amount');
+        $totalPaidFees = (float) $allFees->sum('paid_amount');
+        $totalDueFees = (float) $unpaidFees->sum(fn ($f) => max(0.0, (float) $f->amount - (float) ($f->paid_amount ?? 0)));
 
         $classLevel = $this->resolveClassLevel($student->academicClass?->name);
         $textbooksData = $this->getTextbooksForLevel($classLevel);
@@ -958,19 +1070,25 @@ class StudentApiController extends Controller
             'success' => true,
             'student' => $student,
             'attendance' => [
-                'today_status' => $todayAttendance ? $todayAttendance->status : 'present',
-                'today_remarks' => $todayAttendance ? $todayAttendance->remarks : 'RFID Gate Entry: 07:54 AM',
+                'today_status' => $todayAttendance ? $todayAttendance->status : 'not_marked',
+                'today_remarks' => $todayAttendance ? (string) ($todayAttendance->remarks ?? '') : '',
                 'percentage' => $attendancePercentage,
-                'total_days' => max($totalAttendanceDays, 28),
-                'present_days' => max($presentDays, 27),
+                'total_days' => $totalAttendanceDays,
+                'present_days' => $presentDays,
             ],
             'results_summary' => [
                 'overall_percentage' => $overallPercentage,
                 'gpa' => $avgGpa,
-                'letter_grade' => $avgGpa >= 4.0 ? 'A+' : ($avgGpa >= 3.5 ? 'A' : 'B'),
+                'letter_grade' => $letterGrade,
                 'total_subjects' => $results->count(),
                 'passed_subjects' => $results->where('obtained_marks', '>=', 33)->count(),
                 'failed_subjects' => $results->where('obtained_marks', '<', 33)->count(),
+            ],
+            'fees_summary' => [
+                'total_payable' => $totalPayableFees,
+                'total_paid' => $totalPaidFees,
+                'due_amount' => $totalDueFees,
+                'unpaid_count' => $unpaidFees->count(),
             ],
             'textbooks' => $textbooksData['books'],
             'textbooks_summary' => [
@@ -1007,6 +1125,10 @@ class StudentApiController extends Controller
         $student = $this->resolveStudent($request);
         if (! $student) {
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return $this->forbiddenStudentResponse();
         }
 
         $signed = $qrTokenService->generateForStudent($student);
@@ -1049,9 +1171,60 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return $this->forbiddenStudentResponse();
+        }
+
         return response()->json([
             'success' => true,
             'today_attendance' => $this->buildTodayAttendancePayload($student),
+        ]);
+    }
+
+    /**
+     * Real Teachers Directory for the authenticated student's institution.
+     */
+    public function teachers(Request $request): JsonResponse
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return $this->forbiddenStudentResponse();
+        }
+
+        $themes = ['blue', 'orange', 'emerald', 'purple', 'teal'];
+
+        $teachers = Teacher::where('institution_id', $student->institution_id)
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', 'active');
+            })
+            ->orderBy('name')
+            ->get()
+            ->values()
+            ->map(function ($teacher, int $idx) use ($themes) {
+                return [
+                    'id' => $teacher->id,
+                    'name' => $teacher->name,
+                    'bangla_name' => $teacher->name,
+                    'subject' => $teacher->department ?: 'সাধারণ বিষয়',
+                    'designation' => $teacher->designation ?: 'শিক্ষক',
+                    'qualification' => $teacher->qualification ?: '',
+                    'room' => '',
+                    'office_hours' => '',
+                    'phone' => $teacher->phone ?: '',
+                    'email' => $teacher->email ?: '',
+                    'is_class_teacher' => false,
+                    'color_theme' => $themes[$idx % count($themes)],
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'teachers' => $teachers,
+            'total' => $teachers->count(),
         ]);
     }
 
@@ -1102,6 +1275,38 @@ class StudentApiController extends Controller
     /**
      * 5. Attendance History.
      */
+    /**
+     * Ensure a logged-in student cannot request another student's records via ?student_id=...
+     */
+    protected function forbiddenStudentResponse(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'error_code' => 'forbidden_student_id',
+            'message' => 'অন্য শিক্ষার্থীর তথ্য দেখার অনুমতি নেই।',
+        ], 403);
+    }
+
+    protected function hasMismatchedStudentId(Request $request, Student $student): bool
+    {
+        $user = $request->user();
+        if (! $user || $user->role !== 'student') {
+            return false;
+        }
+
+        $requestedId = $request->query('student_id') ?? $request->input('student_id');
+        if ($requestedId === null || $requestedId === '') {
+            return false;
+        }
+
+        $parsed = (int) $requestedId;
+
+        return $parsed > 0 && $parsed !== (int) $student->id;
+    }
+
+    /**
+     * 3. Attendance History (Daily & Monthly Summary).
+     */
     public function attendanceHistory(Request $request): JsonResponse
     {
         $student = $this->resolveStudent($request);
@@ -1110,23 +1315,53 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর উপস্থিতির তথ্য দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $attendances = Attendance::where('student_id', $student->id)
             ->orderBy('date', 'desc')
-            ->take(30)
+            ->take(60)
             ->get();
 
-        $total = max($attendances->count(), 1);
+        $total = $attendances->count();
         $present = $attendances->where('status', 'present')->count();
         $late = $attendances->where('status', 'late')->count();
         $absent = $attendances->where('status', 'absent')->count();
+        $leave = $attendances->where('status', 'leave')->count();
+
+        $monthlySummary = $attendances->groupBy(fn ($att) => Carbon::parse($att->date)->format('F Y'))
+            ->map(function ($records, $monthName) {
+                $mTotal = $records->count();
+                $mPresent = $records->where('status', 'present')->count();
+                $mLate = $records->where('status', 'late')->count();
+
+                return [
+                    'month_name' => $monthName,
+                    'total_days' => $mTotal,
+                    'present_count' => $mPresent,
+                    'late_count' => $mLate,
+                    'absent_count' => $records->where('status', 'absent')->count(),
+                    'leave_count' => $records->where('status', 'leave')->count(),
+                    'percentage' => $mTotal > 0 ? round((($mPresent + $mLate) / $mTotal) * 100, 1) : 0.0,
+                ];
+            })->values();
 
         return response()->json([
             'success' => true,
+            'student_id' => $student->id,
             'student_name' => $student->name,
-            'attendance_percentage' => round(($present / $total) * 100, 1),
+            'attendance_percentage' => $total > 0 ? round((($present + $late) / $total) * 100, 1) : 0.0,
+            'total_days' => $total,
             'present_count' => $present,
             'late_count' => $late,
             'absent_count' => $absent,
+            'leave_count' => $leave,
+            'monthly_summary' => $monthlySummary,
             'attendances' => $attendances,
         ]);
     }
@@ -1159,20 +1394,21 @@ class StudentApiController extends Controller
         $absentCount = $allAttendances->where('status', 'absent')->count();
         $leaveCount = $allAttendances->where('status', 'leave')->count();
 
-        $overallPercentage = $totalDays > 0 ? round((($presentCount + $lateCount) / $totalDays) * 100, 1) : 92.5;
+        $overallPercentage = $totalDays > 0 ? round((($presentCount + $lateCount) / $totalDays) * 100, 1) : 0.0;
 
-        // 1. Today's Status
+        // 1. Today's Status (real DB only, no fake 'present' / '07:54 AM' fallback)
+        $todayStatus = $todayAttendance ? $todayAttendance->status : 'pending';
         $todayData = [
             'is_present' => $todayAttendance && in_array($todayAttendance->status, ['present', 'late']),
-            'status' => $todayAttendance ? $todayAttendance->status : 'present',
-            'status_label' => match ($todayAttendance ? $todayAttendance->status : 'present') {
+            'status' => $todayStatus,
+            'status_label' => match ($todayStatus) {
                 'present' => 'উপস্থিত (Present)',
                 'late' => 'দেরিতে উপস্থিতি (Late)',
                 'absent' => 'অনুপস্থিত (Absent)',
                 'leave' => 'ছুটিতে (On Leave)',
                 default => 'অপেক্ষমান (Pending)',
             },
-            'remarks' => $todayAttendance ? $todayAttendance->remarks : 'RFID Gate Entry: 07:54 AM',
+            'remarks' => $todayAttendance ? (string) ($todayAttendance->remarks ?? '') : '',
             'time' => $todayEntryTime,
             'date' => $today,
         ];
@@ -1263,6 +1499,14 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর উপস্থিতির তথ্য দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $analytics = $this->getAttendanceAnalyticsData($student);
 
         return response()->json([
@@ -1317,6 +1561,138 @@ class StudentApiController extends Controller
     /**
      * 6. Exam Results.
      */
+    /**
+     * Compute official Bangladesh 5.00-scale Grade & Grade Point from percentage.
+     *
+     * @return array{grade: string, point: float}
+     */
+    protected function gradeFromPercentage(float $percentage): array
+    {
+        if ($percentage >= 80.0) {
+            return ['grade' => 'A+', 'point' => 5.00];
+        }
+        if ($percentage >= 70.0) {
+            return ['grade' => 'A', 'point' => 4.00];
+        }
+        if ($percentage >= 60.0) {
+            return ['grade' => 'A-', 'point' => 3.50];
+        }
+        if ($percentage >= 50.0) {
+            return ['grade' => 'B', 'point' => 3.00];
+        }
+        if ($percentage >= 40.0) {
+            return ['grade' => 'C', 'point' => 2.00];
+        }
+        if ($percentage >= 33.0) {
+            return ['grade' => 'D', 'point' => 1.00];
+        }
+
+        return ['grade' => 'F', 'point' => 0.00];
+    }
+
+    /**
+     * Map overall GPA (0.00 - 5.00) to Letter Grade.
+     */
+    protected function letterGradeFromGpa(float $gpa, bool $hasFailedSubject = false): string
+    {
+        if ($hasFailedSubject || $gpa < 1.0) {
+            return 'F';
+        }
+        if ($gpa >= 5.0) {
+            return 'A+';
+        }
+        if ($gpa >= 4.0) {
+            return 'A';
+        }
+        if ($gpa >= 3.5) {
+            return 'A-';
+        }
+        if ($gpa >= 3.0) {
+            return 'B';
+        }
+        if ($gpa >= 2.0) {
+            return 'C';
+        }
+
+        return 'D';
+    }
+
+    /**
+     * Build year-wise exam history for a student (descending by year).
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function buildYearWiseHistory(Student $student, ?string $filterYear = null): array
+    {
+        $allResults = ExamResult::where('student_id', $student->id)
+            ->with('exam')
+            ->get();
+
+        if ($allResults->isEmpty()) {
+            return [];
+        }
+
+        $byExam = $allResults->groupBy('exam_id')->map(function ($examRows) use ($student) {
+            $exam = $examRows->first()?->exam;
+            $year = (string) ($exam?->session_year
+                ?: ($exam?->start_date ? Carbon::parse($exam->start_date)->format('Y') : null)
+                ?: ($examRows->first()?->created_at?->format('Y') ?? date('Y')));
+
+            $totalPossible = (float) $examRows->sum('total_marks');
+            $totalObtained = (float) $examRows->sum('obtained_marks');
+            $percentage = $totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 2) : 0.0;
+
+            $hasFailed = false;
+            $points = [];
+            foreach ($examRows as $row) {
+                $rowMax = (float) ($row->total_marks ?: 100);
+                $rowPct = $rowMax > 0 ? ((float) $row->obtained_marks / $rowMax) * 100.0 : 0.0;
+                $computed = $this->gradeFromPercentage($rowPct);
+                if ($computed['grade'] === 'F') {
+                    $hasFailed = true;
+                }
+                $points[] = $computed['point'];
+            }
+
+            $gpa = $hasFailed ? 0.00 : (count($points) > 0 ? round(array_sum($points) / count($points), 2) : 0.00);
+            $grade = $this->letterGradeFromGpa($gpa, $hasFailed);
+
+            return [
+                'year' => $year,
+                'exam_id' => (int) ($exam?->id ?? 0),
+                'exam_name' => $exam?->title ?? 'Examination',
+                'total_obtained' => (int) round($totalObtained),
+                'total_possible' => (int) round($totalPossible),
+                'percentage' => $percentage,
+                'gpa' => $gpa,
+                'grade' => $grade,
+                'status' => $hasFailed ? 'failed' : 'promoted',
+                'pdf_marksheet_url' => $exam?->id
+                    ? url("/api/student/marksheet/{$exam->id}/pdf?student_id={$student->id}")
+                    : '',
+            ];
+        });
+
+        if ($filterYear !== null && trim($filterYear) !== '') {
+            $byExam = $byExam->filter(fn ($row) => $row['year'] === trim($filterYear));
+        }
+
+        return $byExam
+            ->groupBy('year')
+            ->sortKeysDesc()
+            ->map(function ($exams, $year) {
+                return [
+                    'year' => (string) $year,
+                    'exams' => $exams->values()->all(),
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * 5. Exam Results & Grades (Real DB + Year-wise History + Ownership Check).
+     */
     public function results(Request $request): JsonResponse
     {
         $student = $this->resolveStudent($request);
@@ -1325,57 +1701,105 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
-        $results = ExamResult::where('student_id', $student->id)
-            ->with('exam')
-            ->get();
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর পরীক্ষার ফলাফল দেখার অনুমতি নেই।',
+            ], 403);
+        }
 
-        $totalMarksObtained = $results->sum('obtained_marks');
-        $totalMarksMax = $results->sum('total_marks');
-        $averageGpa = $results->count() > 0 ? round($results->avg('grade_point'), 2) : 0.00;
+        $filterYear = $request->query('year') ? trim((string) $request->query('year')) : null;
+        $resultsQuery = ExamResult::where('student_id', $student->id)->with('exam');
+        $results = $resultsQuery->get();
+
+        if ($filterYear !== null && $filterYear !== '') {
+            $results = $results->filter(function ($r) use ($filterYear) {
+                $examYear = (string) ($r->exam?->session_year
+                    ?: ($r->exam?->start_date ? Carbon::parse($r->exam->start_date)->format('Y') : null)
+                    ?: ($r->created_at?->format('Y') ?? ''));
+
+                return $examYear === $filterYear;
+            })->values();
+        }
+
+        $totalMarksObtained = (float) $results->sum('obtained_marks');
+        $totalMarksMax = (float) $results->sum('total_marks');
         $overallPercentage = $totalMarksMax > 0 ? round(($totalMarksObtained / $totalMarksMax) * 100, 1) : 0.0;
 
-        $terms = [
-            [
-                'term_name' => '1st Midterm',
-                'term_period' => '15 Sep to 18 Sep',
-                'status_badge' => 'Promoted',
-                'is_promoted' => true,
-                'results' => $results->map(function ($r) {
-                    return [
-                        'id' => $r->id,
-                        'subject' => $r->subject_name,
-                        'marks' => $r->obtained_marks,
-                        'total_marks' => $r->total_marks,
-                        'status' => $r->obtained_marks >= 33 ? 'PASS' : 'FAILED',
-                        'grade' => $r->grade,
-                        'date' => '28/08/2026',
-                    ];
-                }),
-            ],
-            [
-                'term_name' => '2nd Midterm',
-                'term_period' => '15 Sep to 18 Sep',
-                'status_badge' => '3 Failed',
-                'is_promoted' => false,
-                'results' => [],
-            ],
-            [
-                'term_name' => '3rd Midterm',
-                'term_period' => '15 Sep to 18 Sep',
-                'status_badge' => 'Promoted',
-                'is_promoted' => true,
-                'results' => [],
-            ],
-        ];
+        $hasFailed = false;
+        $points = [];
+        foreach ($results as $r) {
+            $maxM = (float) ($r->total_marks ?: 100);
+            $pct = $maxM > 0 ? ((float) $r->obtained_marks / $maxM) * 100.0 : 0.0;
+            $computed = $this->gradeFromPercentage($pct);
+            if ($computed['grade'] === 'F') {
+                $hasFailed = true;
+            }
+            $points[] = $computed['point'];
+        }
+
+        $averageGpa = $results->isEmpty()
+            ? 0.00
+            : ($hasFailed ? 0.00 : round(array_sum($points) / count($points), 2));
+        $letterGrade = $results->isEmpty()
+            ? 'N/A'
+            : $this->letterGradeFromGpa($averageGpa, $hasFailed);
+
+        $terms = $results
+            ->groupBy(fn ($r) => $r->exam?->title ?? $r->exam?->name ?? 'Examination')
+            ->map(function ($examResults, $examName) {
+                $failedCount = $examResults->filter(function ($r) {
+                    $maxM = (float) ($r->total_marks ?: 100);
+                    $pct = $maxM > 0 ? ((float) $r->obtained_marks / $maxM) * 100.0 : 0.0;
+
+                    return $pct < 33.0;
+                })->count();
+                $firstExam = $examResults->first()?->exam;
+                $period = ($firstExam?->start_date && $firstExam?->end_date)
+                    ? Carbon::parse($firstExam->start_date)->format('d M, Y').' to '.Carbon::parse($firstExam->end_date)->format('d M, Y')
+                    : '';
+
+                return [
+                    'exam_id' => (int) ($firstExam?->id ?? 0),
+                    'term_name' => $examName,
+                    'term_period' => $period,
+                    'status_badge' => $failedCount === 0 ? 'Promoted' : "{$failedCount} Failed",
+                    'is_promoted' => $failedCount === 0,
+                    'results' => $examResults->map(function ($r) {
+                        $maxM = (float) ($r->total_marks ?: 100);
+                        $pct = $maxM > 0 ? ((float) $r->obtained_marks / $maxM) * 100.0 : 0.0;
+                        $computed = $this->gradeFromPercentage($pct);
+
+                        return [
+                            'id' => $r->id,
+                            'subject' => $r->subject_name,
+                            'marks' => $r->obtained_marks,
+                            'total_marks' => $r->total_marks,
+                            'status' => $computed['grade'] === 'F' ? 'FAILED' : 'PASS',
+                            'grade' => $computed['grade'],
+                            'grade_point' => $computed['point'],
+                            'date' => $r->created_at?->format('d/m/Y') ?? '',
+                        ];
+                    })->values()->all(),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $yearWiseHistory = $this->buildYearWiseHistory($student, $filterYear);
 
         return response()->json([
             'success' => true,
+            'has_results' => $results->isNotEmpty(),
+            'student_id' => $student->id,
             'student_name' => $student->name,
-            'class_name' => $student->academicClass?->name ?? 'Class 11',
-            'overall_percentage' => $overallPercentage > 0 ? $overallPercentage : 58.0,
+            'class_name' => $student->academicClass?->name ?? '',
+            'overall_percentage' => $overallPercentage,
             'gpa' => $averageGpa,
-            'letter_grade' => $averageGpa >= 4.0 ? 'A+' : 'A',
+            'letter_grade' => $letterGrade,
             'terms' => $terms,
+            'year_wise_history' => $yearWiseHistory,
             'raw_results' => $results,
         ]);
     }
@@ -1393,45 +1817,102 @@ class StudentApiController extends Controller
      * 9. মেধাক্রম (প্রতিষ্ঠানের নীতিমালা অনুযায়ী)
      * 10. PDF মার্কশিট
      */
-    public function buildAcademicDetails(Student $student, ?int $examId = null): array
+    public function buildAcademicDetails(Student $student, ?int $examId = null, ?string $filterYear = null): array
     {
         $exam = null;
         if ($examId) {
-            $exam = Exam::find($examId);
+            $exam = Exam::where('institution_id', $student->institution_id)->find($examId);
         }
 
         if (! $exam) {
-            $exam = Exam::where('institution_id', $student->institution_id)
-                ->where('academic_class_id', $student->academic_class_id)
-                ->latest()
-                ->first()
-                ?? Exam::where('institution_id', $student->institution_id)->first()
-                ?? Exam::first();
+            // Prefer latest exam that actually has results for this student
+            $latestResultExamId = ExamResult::where('student_id', $student->id)
+                ->orderByDesc('exam_id')
+                ->value('exam_id');
+            if ($latestResultExamId) {
+                $exam = Exam::where('institution_id', $student->institution_id)->find($latestResultExamId);
+            }
+            if (! $exam) {
+                $exam = Exam::where('institution_id', $student->institution_id)
+                    ->where('academic_class_id', $student->academic_class_id)
+                    ->latest()
+                    ->first();
+            }
         }
 
-        $examResults = ExamResult::where('student_id', $student->id)
-            ->where('exam_id', $exam?->id)
-            ->with('internalItems')
-            ->get();
+        $examResults = $exam
+            ? ExamResult::where('student_id', $student->id)
+                ->where('exam_id', $exam->id)
+                ->with('internalItems')
+                ->get()
+            : collect();
 
-        $summary = StudentExamSummary::where('student_id', $student->id)
-            ->where('exam_id', $exam?->id)
-            ->first();
+        $summary = $exam
+            ? StudentExamSummary::where('student_id', $student->id)
+                ->where('exam_id', $exam->id)
+                ->first()
+            : null;
 
-        $totalPossible = $summary ? $summary->total_marks_possible : ($examResults->sum('total_marks') ?: 800);
-        $totalObtained = $summary ? $summary->total_marks_obtained : ($examResults->sum('obtained_marks') ?: 658);
-        $gpa = $summary ? $summary->gpa : 4.15;
-        $cgpa = $summary ? ($summary->cgpa ?: 8.64) : 8.64;
-        $grade = $summary ? $summary->grade : 'A+';
-        $sectionRank = $summary ? $summary->section_merit_rank : 1;
-        $classRank = $summary ? $summary->class_merit_rank : 3;
-        $totalSecStudents = $summary ? $summary->total_students_section : 45;
-        $totalClassStudents = $summary ? $summary->total_students_class : 180;
-        $percentage = $summary ? $summary->percentage : ($totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 2) : 82.25);
-        $status = $summary ? $summary->status : 'promoted';
-        $remarks = $summary ? $summary->remarks : 'অসাধারণ ফলাফল! মেধাক্রমে সেকশনে ১ম এবং কলেজে ৩য় স্থান অধিকার করেছে।';
+        $hasResults = $examResults->isNotEmpty() || $summary !== null;
+        $yearWiseHistory = $this->buildYearWiseHistory($student, $filterYear);
+
+        $totalPossible = 0;
+        $totalObtained = 0;
+        $gpa = 0.00;
+        $cgpa = 0.00;
+        $grade = 'N/A';
+        $sectionRank = 0;
+        $classRank = 0;
+        $totalSecStudents = 0;
+        $totalClassStudents = 0;
+        $percentage = 0.0;
+        $status = 'no_results';
+        $remarks = '';
+
+        if ($hasResults) {
+            $totalPossible = $summary ? (int) $summary->total_marks_possible : (int) $examResults->sum('total_marks');
+            $totalObtained = $summary ? (int) $summary->total_marks_obtained : (int) $examResults->sum('obtained_marks');
+            $percentage = $summary
+                ? (float) $summary->percentage
+                : ($totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 2) : 0.0);
+
+            $hasFailed = false;
+            $points = [];
+            foreach ($examResults as $r) {
+                $maxM = (float) ($r->total_marks ?: 100);
+                $pct = $maxM > 0 ? ((float) $r->obtained_marks / $maxM) * 100.0 : 0.0;
+                $computed = $this->gradeFromPercentage($pct);
+                if ($computed['grade'] === 'F') {
+                    $hasFailed = true;
+                }
+                $points[] = $computed['point'];
+            }
+
+            if ($summary) {
+                $gpa = (float) $summary->gpa;
+                $grade = (string) ($summary->grade ?: $this->letterGradeFromGpa($gpa, $hasFailed));
+                $cgpa = (float) ($summary->cgpa ?: $gpa);
+                $sectionRank = (int) ($summary->section_merit_rank ?? 0);
+                $classRank = (int) ($summary->class_merit_rank ?? 0);
+                $totalSecStudents = (int) ($summary->total_students_section ?? 0);
+                $totalClassStudents = (int) ($summary->total_students_class ?? 0);
+                $status = (string) ($summary->status ?? ($hasFailed ? 'failed' : 'promoted'));
+                $remarks = (string) ($summary->remarks ?? '');
+            } else {
+                $gpa = $hasFailed ? 0.00 : (count($points) > 0 ? round(array_sum($points) / count($points), 2) : 0.00);
+                $grade = $this->letterGradeFromGpa($gpa, $hasFailed);
+                // Compute cumulative GPA across all student exams (5.00 scale)
+                $allExamGpas = collect($yearWiseHistory)->flatMap(fn ($y) => $y['exams'])->pluck('gpa');
+                $cgpa = $allExamGpas->isNotEmpty() ? round($allExamGpas->avg(), 2) : $gpa;
+                $status = $hasFailed ? 'failed' : 'promoted';
+            }
+        }
 
         $subjectMarks = $examResults->map(function ($r) {
+            $maxM = (float) ($r->total_marks ?: 100);
+            $pct = $maxM > 0 ? ((float) $r->obtained_marks / $maxM) * 100.0 : 0.0;
+            $computed = $this->gradeFromPercentage($pct);
+
             $internalItems = $r->internalItems->map(function ($item) {
                 return [
                     'name' => $item->item_name,
@@ -1446,66 +1927,73 @@ class StudentApiController extends Controller
                 'id' => $r->id,
                 'subject' => $r->subject_name,
                 'credits' => $r->credits ?: 3,
-                'total_marks' => $r->total_marks,
-                'theory_marks' => $r->theory_marks ?: round($r->obtained_marks * 0.5),
-                'practical_marks' => $r->practical_marks ?: 0,
-                'internal_marks' => $r->internal_marks ?: round($r->obtained_marks * 0.5),
-                'obtained_marks' => $r->obtained_marks,
-                'highest_marks' => $r->highest_marks ?: min(100, $r->obtained_marks + 8),
-                'grade' => $r->grade,
-                'grade_point' => $r->grade_point,
-                'attendance_rate' => $r->internalItems->isNotEmpty() ? $r->internalItems->first()->attendance_rate : 85.0,
+                'total_marks' => (int) $r->total_marks,
+                'theory_marks' => (int) ($r->theory_marks ?? 0),
+                'practical_marks' => (int) ($r->practical_marks ?? 0),
+                'internal_marks' => (int) ($r->internal_marks ?? 0),
+                'obtained_marks' => (int) $r->obtained_marks,
+                'highest_marks' => (int) ($r->highest_marks ?? $r->obtained_marks),
+                'grade' => $computed['grade'],
+                'grade_point' => $computed['point'],
+                'attendance_rate' => $r->internalItems->isNotEmpty() ? (float) $r->internalItems->first()->attendance_rate : 0.0,
                 'internal_items' => $internalItems,
-                'status' => $r->obtained_marks >= 33 ? 'PASS' : 'FAILED',
+                'status' => $computed['grade'] === 'F' ? 'FAILED' : 'PASS',
             ];
-        });
+        })->values();
 
-        $startDate = $exam?->start_date ? Carbon::parse($exam->start_date)->format('d M, Y') : '15 Jun, 2026';
-        $endDate = $exam?->end_date ? Carbon::parse($exam->end_date)->format('d M, Y') : '18 Jun, 2026';
+        $startDate = $exam?->start_date ? Carbon::parse($exam->start_date)->format('d M, Y') : '';
+        $endDate = $exam?->end_date ? Carbon::parse($exam->end_date)->format('d M, Y') : '';
+        $examDateRange = ($startDate !== '' && $endDate !== '') ? "{$startDate} to {$endDate}" : $startDate;
+        $sessionYear = (string) ($exam?->session_year
+            ?: ($exam?->start_date ? Carbon::parse($exam->start_date)->format('Y') : date('Y')));
 
         return [
+            'has_results' => $hasResults,
             'student' => [
                 'id' => $student->id,
                 'name' => $student->name,
                 'admission_number' => $student->admission_number,
                 'roll_number' => $student->roll_number,
-                'class_name' => $student->academicClass?->name ?? 'Class 11',
-                'section_name' => $student->section?->name ?? 'Science A',
-                'institution_name' => $student->institution?->name ?? 'Dhaka Residential Model College',
-                'institution_code' => $student->institution?->code ?? 'DRMC-101',
-                'institution_eiin' => $student->institution?->eiin ?? '108252',
+                'class_name' => $student->academicClass?->name ?? '',
+                'section_name' => $student->section?->name ?? '',
+                'institution_name' => $student->institution?->name ?? '',
+                'institution_code' => $student->institution?->code ?? '',
+                'institution_eiin' => $student->institution?->eiin ?? '',
             ],
-            'exam_name' => $exam?->title ?? '1st Midterm Examination 2026',
-            'exam_id' => $exam?->id ?? 2,
-            'exam_date' => "{$startDate} to {$endDate}",
+            'exam_name' => $exam?->title ?? '',
+            'exam_id' => (int) ($exam?->id ?? 0),
+            'exam_date' => $examDateRange,
             'start_date' => $startDate,
             'end_date' => $endDate,
-            'session_year' => $exam?->session_year ?? '2026',
+            'session_year' => $sessionYear,
             'subject_marks' => $subjectMarks,
             'total_marks_possible' => $totalPossible,
             'total_marks_obtained' => $totalObtained,
             'grade' => $grade,
             'gpa' => $gpa,
             'cgpa' => $cgpa,
-            'gpa_cgpa_label' => "GPA: {$gpa} / 5.00 • CGPA: {$cgpa}",
-            'total_marks' => "{$totalObtained} / {$totalPossible} ({$percentage}%)",
+            'gpa_cgpa_label' => $hasResults ? "GPA: {$gpa} / 5.00 • CGPA: {$cgpa}" : 'No Results',
+            'total_marks' => $hasResults ? "{$totalObtained} / {$totalPossible} ({$percentage}%)" : '0 / 0 (0%)',
             'percentage' => $percentage,
             'merit_position' => [
                 'section_rank' => $sectionRank,
                 'class_rank' => $classRank,
                 'total_students_section' => $totalSecStudents,
                 'total_students_class' => $totalClassStudents,
-                'badge' => "১ম স্থান (Section Rank: {$sectionRank}/{$totalSecStudents})",
-                'description' => "সেকশনে {$sectionRank}ম স্থান এবং সার্বিক ক্লাসে {$classRank}য় স্থান (Class Rank {$classRank}/{$totalClassStudents})",
+                'badge' => $sectionRank > 0 ? "Section Rank: {$sectionRank}/{$totalSecStudents}" : '',
+                'description' => $classRank > 0 ? "Class Rank {$classRank}/{$totalClassStudents}" : '',
             ],
             'status' => $status,
             'remarks' => $remarks,
-            'pdf_marksheet_url' => url("/api/student/marksheet/{$exam?->id}/pdf?student_id={$student->id}"),
+            'year_wise_history' => $yearWiseHistory,
+            'pdf_marksheet_url' => ($hasResults && $exam?->id)
+                ? url("/api/student/marksheet/{$exam->id}/pdf?student_id={$student->id}")
+                : '',
         ];
     }
 
     /**
-     * Dedicated Academic Results Endpoint covering all 10 items.
+     * Dedicated Academic Results Endpoint covering all 10 items (enforces student ownership).
      */
     public function academicResults(Request $request): JsonResponse
     {
@@ -1515,8 +2003,17 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর একাডেমিক ফলাফল দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $examId = $request->query('exam_id');
-        $academicDetails = $this->buildAcademicDetails($student, $examId ? (int) $examId : null);
+        $year = $request->query('year') ? trim((string) $request->query('year')) : null;
+        $academicDetails = $this->buildAcademicDetails($student, $examId ? (int) $examId : null, $year);
 
         return response()->json([
             'success' => true,
@@ -1525,7 +2022,7 @@ class StudentApiController extends Controller
     }
 
     /**
-     * Printable Official PDF Marksheet View.
+     * Printable Official PDF Marksheet View (enforces student ownership & institution scope).
      */
     public function marksheetPdf(Request $request, int $examId)
     {
@@ -1535,9 +2032,33 @@ class StudentApiController extends Controller
             abort(404, 'শিক্ষার্থী পাওয়া যায়নি');
         }
 
-        $details = $this->buildAcademicDetails($student, $examId);
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর মার্কশিট ডাউনলোড করার অনুমতি নেই।',
+            ], 403);
+        }
 
-        return view('marksheet_pdf', compact('details'));
+        $exam = Exam::where('institution_id', $student->institution_id)->find($examId);
+        if (! $exam) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই পরীক্ষার তথ্য পাওয়া যায়নি।',
+            ], 404);
+        }
+
+        $details = $this->buildAcademicDetails($student, $examId);
+        if (! ($details['has_results'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'এই পরীক্ষার কোনো ফলাফল এখনো প্রকাশিত হয়নি।',
+            ], 404);
+        }
+
+        return response()
+            ->view('marksheet_pdf', compact('details'))
+            ->header('Content-Disposition', "inline; filename=\"marksheet-{$student->id}-exam-{$examId}.html\"");
     }
 
     /**
@@ -1624,6 +2145,27 @@ class StudentApiController extends Controller
         $homework = Homework::findOrFail($id);
         $student = $this->resolveStudent($request);
 
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)
+            || ($homework->institution_id && (int) $homework->institution_id !== (int) $student->institution_id)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_homework',
+                'message' => 'এই হোমওয়ার্কটি জমা দেওয়ার অনুমতি আপনার নেই।',
+            ], 403);
+        }
+
+        if ($homework->status === 'cancelled') {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'homework_cancelled',
+                'message' => 'এই হোমওয়ার্কটি শিক্ষক বাতিল করেছেন, তাই এখন জমা দেওয়া যাবে না।',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'answer_text' => ['nullable', 'string', 'max:5000'],
             'attachment_url' => ['nullable', 'string', 'max:1000'],
@@ -1632,53 +2174,81 @@ class StudentApiController extends Controller
             'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
         ]);
 
-        $attachmentUrl = $validated['attachment_url'] ?? null;
-        $attachmentName = $validated['attachment_name'] ?? null;
-        $attachmentType = $validated['attachment_type'] ?? null;
+        return DB::transaction(function () use ($request, $homework, $student, $validated): JsonResponse {
+            $existing = HomeworkSubmission::where('homework_id', $homework->id)
+                ->where('student_id', $student->id)
+                ->lockForUpdate()
+                ->first();
 
-        if ($request->hasFile('attachment')) {
-            $file = $request->file('attachment');
-            $storedPath = $file->store('homework-submissions', 'public');
-            $attachmentUrl = '/storage/'.$storedPath;
-            $attachmentName = $attachmentName ?: $file->getClientOriginalName();
-            $ext = strtolower($file->getClientOriginalExtension());
-            $attachmentType = $ext === 'pdf' ? 'pdf' : 'image';
-        } elseif (! $attachmentType && ! empty($validated['answer_text'])) {
-            $attachmentType = 'text';
-        }
+            if ($existing) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'duplicate_submission',
+                    'message' => 'এই হোমওয়ার্কটি ইতিমধ্যেই জমা দেওয়া হয়েছে। একই হোমওয়ার্ক দুইবার জমা দেওয়া যাবে না।',
+                    'submission' => $existing,
+                ], 409);
+            }
 
-        $now = Carbon::now();
+            $attachmentUrl = $validated['attachment_url'] ?? null;
+            $attachmentName = $validated['attachment_name'] ?? null;
+            $attachmentType = $validated['attachment_type'] ?? null;
 
-        $submission = null;
-        if ($student) {
-            $submission = HomeworkSubmission::updateOrCreate(
-                [
-                    'homework_id' => $homework->id,
-                    'student_id' => $student->id,
-                ],
-                [
+            if ($request->hasFile('attachment')) {
+                $file = $request->file('attachment');
+                $storedPath = $file->store('homework-submissions', 'public');
+                $attachmentUrl = '/storage/'.$storedPath;
+                $attachmentName = $attachmentName ?: $file->getClientOriginalName();
+                $ext = strtolower($file->getClientOriginalExtension());
+                $attachmentType = $ext === 'pdf' ? 'pdf' : 'image';
+            } elseif (! $attachmentType && ! empty($validated['answer_text'])) {
+                $attachmentType = 'text';
+            }
+
+            $now = Carbon::now();
+
+            $submission = HomeworkSubmission::create([
+                'homework_id' => $homework->id,
+                'student_id' => $student->id,
+                'institution_id' => $homework->institution_id ?? $student->institution_id,
+                'answer_text' => $validated['answer_text'] ?? null,
+                'attachment_url' => $attachmentUrl,
+                'attachment_name' => $attachmentName,
+                'attachment_type' => $attachmentType,
+                'status' => 'submitted',
+                'submitted_at' => $now,
+            ]);
+
+            // Notify all approved Guardians of this student upon homework submission
+            $guardianUserIds = GuardianStudent::where('student_id', $student->id)
+                ->where('status', 'approved')
+                ->pluck('guardian_user_id');
+
+            foreach ($guardianUserIds as $guardianUserId) {
+                PushNotification::create([
                     'institution_id' => $homework->institution_id ?? $student->institution_id,
-                    'answer_text' => $validated['answer_text'] ?? null,
-                    'attachment_url' => $attachmentUrl,
-                    'attachment_name' => $attachmentName,
-                    'attachment_type' => $attachmentType,
-                    'status' => 'submitted',
-                    'submitted_at' => $now,
-                ]
-            );
-        }
+                    'user_id' => $guardianUserId,
+                    'title' => 'হোমওয়ার্ক জমা হয়েছে',
+                    'body' => "{$student->name} ({$homework->subject}) এর হোমওয়ার্ক \"{$homework->title}\" সফলভাবে জমা দিয়েছে।",
+                    'type' => 'homework_submission',
+                    'data' => [
+                        'homework_id' => $homework->id,
+                        'submission_id' => $submission->id,
+                        'student_id' => $student->id,
+                    ],
+                ]);
+            }
 
-        $homework->update([
-            'status' => 'submitted',
-            'submitted_at' => $now,
-        ]);
+            $homeworkPayload = $homework->toArray();
+            $homeworkPayload['status'] = 'submitted';
+            $homeworkPayload['submitted_at'] = $now->toIso8601String();
 
-        return response()->json([
-            'success' => true,
-            'message' => 'হোমওয়ার্ক সফলভাবে জমা দেওয়া হয়েছে! (Homework submitted successfully)',
-            'homework' => $homework,
-            'submission' => $submission,
-        ]);
+            return response()->json([
+                'success' => true,
+                'message' => 'হোমওয়ার্ক সফলভাবে জমা দেওয়া হয়েছে! (Homework submitted successfully)',
+                'homework' => $homeworkPayload,
+                'submission' => $submission,
+            ]);
+        });
     }
 
     /**
@@ -1793,14 +2363,43 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর নোটিশ দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $notices = Notice::where(function ($q) use ($student) {
             $q->where('institution_id', $student->institution_id)->orWhereNull('institution_id');
-        })->whereIn('audience', ['all', 'students'])
+        })
+            ->whereIn('audience', ['all', 'students'])
+            ->where(function ($q) use ($student) {
+                $q->whereNull('recipient_type')
+                    ->orWhere('recipient_type', '')
+                    ->orWhere('recipient_type', 'all')
+                    ->orWhere(function ($cq) use ($student) {
+                        $cq->where('recipient_type', 'class')
+                            ->where('recipient_id', $student->academic_class_id);
+                    })
+                    ->orWhere(function ($secQ) use ($student) {
+                        $secQ->where('recipient_type', 'section')
+                            ->where('recipient_id', $student->section_id);
+                    })
+                    ->orWhere(function ($sq) use ($student) {
+                        $sq->where('recipient_type', 'student')
+                            ->where('recipient_id', $student->id);
+                    });
+            })
             ->latest()
             ->get();
 
         return response()->json([
             'success' => true,
+            'student_id' => $student->id,
+            'class_id' => $student->academic_class_id,
+            'class_name' => $student->academicClass?->name ?? '',
             'notices' => $notices,
         ]);
     }
@@ -1816,10 +2415,19 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর ফি ও লেনদেনের তথ্য দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $ledger = app(StudentFeeLedgerService::class)->buildStudentLedger($student);
 
         return response()->json([
             'success' => true,
+            'student_id' => $student->id,
             'categories' => StudentFeeLedgerService::categories(),
             'summary' => $ledger['summary'],
             'fees' => $ledger['fees'],
@@ -1834,49 +2442,183 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
-        $fee = Fee::where('id', $feeId)->where('student_id', $student->id)->firstOrFail();
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর ফি পরিশোধ করার অনুমতি নেই।',
+            ], 403);
+        }
 
         $validated = $request->validate([
-            'payment_method' => 'required|in:bKash,Nagad,Rocket',
-            'account_number' => 'required|string',
-            'amount' => 'nullable|numeric|min:1|max:5000000',
+            'payment_method' => ['required', 'in:bKash,Nagad,Rocket'],
+            'account_number' => ['required', 'string', 'min:11', 'max:20'],
+            'amount' => ['nullable', 'numeric', 'min:1', 'max:5000000'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'transaction_id' => ['nullable', 'string', 'max:100'],
         ]);
 
-        $trxId = strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(8));
-        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
-        $payAmount = isset($validated['amount']) ? (float) $validated['amount'] : ($remaining > 0 ? $remaining : (float) $fee->amount);
+        return DB::transaction(function () use ($request, $student, $feeId, $validated): JsonResponse {
+            $fee = Fee::where('id', $feeId)
+                ->where('student_id', $student->id)
+                ->lockForUpdate()
+                ->first();
 
-        $institution = Institution::findOrFail($student->institution_id);
-        $ledgerService = app(StudentFeeLedgerService::class);
+            if (! $fee) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'নির্বাচিত ফি পাওয়া যায়নি।',
+                ], 404);
+            }
 
-        $payment = $ledgerService->collectPayment(
-            $institution,
-            $student,
-            [
-                'fee_id' => $fee->id,
-                'received_amount' => $payAmount,
-                'payment_method' => $validated['payment_method'],
+            $trxRef = trim((string) ($validated['idempotency_key'] ?? $validated['transaction_id'] ?? ''));
+            if ($trxRef !== '') {
+                $existingPayment = StudentFeePayment::where('student_id', $student->id)
+                    ->where('transaction_ref', $trxRef)
+                    ->first();
+
+                if ($existingPayment) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'duplicate_transaction',
+                        'message' => 'এই লেনদেনটি ইতিমধ্যেই সম্পন্ন হয়েছে। ডুপ্লিকেট পেমেন্ট প্রতিরোধ করা হয়েছে।',
+                        'receipt_no' => $existingPayment->receipt_no,
+                    ], 409);
+                }
+            }
+
+            $remaining = max(0.0, round((float) $fee->amount - (float) $fee->paid_amount, 2));
+            if ($remaining <= 0.0 || $fee->status === 'paid') {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'fee_already_paid',
+                    'message' => 'এই ফি-টি ইতিমধ্যেই সম্পূর্ণ পরিশোধিত হয়েছে। ডুপ্লিকেট পেমেন্ট করা যাবে না।',
+                ], 409);
+            }
+
+            $payAmount = isset($validated['amount']) ? round((float) $validated['amount'], 2) : $remaining;
+            if ($payAmount > $remaining) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'amount_exceeds_due',
+                    'message' => "বকেয়া ৳{$remaining}-এর বেশি টাকা পেমেন্ট করা যাবে না।",
+                ], 422);
+            }
+
+            $trxId = $trxRef !== '' ? $trxRef : (strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(10)));
+            $institution = Institution::findOrFail($student->institution_id);
+            $ledgerService = app(StudentFeeLedgerService::class);
+
+            $payment = $ledgerService->collectPayment(
+                $institution,
+                $student,
+                [
+                    'fee_id' => $fee->id,
+                    'received_amount' => $payAmount,
+                    'payment_method' => $validated['payment_method'],
+                    'transaction_id' => $trxId,
+                    'notes' => 'স্টুডেন্ট অ্যাপ থেকে পেমেন্ট ('.$validated['account_number'].')',
+                    'academic_year_id' => $fee->academic_year_id,
+                ],
+                $request->user(),
+                StudentFeePayment::SOURCE_STUDENT_APP,
+                'student',
+                $student->name,
+            );
+
+            $fee->refresh();
+            $ledger = $ledgerService->buildStudentLedger($student);
+
+            return response()->json([
+                'success' => true,
+                'verified' => true,
+                'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
                 'transaction_id' => $trxId,
-                'notes' => 'স্টুডেন্ট অ্যাপ থেকে পেমেন্ট ('.$validated['account_number'].')',
-                'academic_year_id' => $fee->academic_year_id,
-            ],
-            $request->user(),
-            StudentFeePayment::SOURCE_STUDENT_APP,
-            'student',
-            $student->name,
-        );
+                'receipt_no' => $payment->receipt_no,
+                'receipt_url' => url("/api/student/payments/{$payment->id}/receipt"),
+                'payment_id' => $payment->id,
+                'fee' => $fee,
+                'summary' => $ledger['summary'],
+            ]);
+        });
+    }
 
-        $fee->refresh();
-        $ledger = $ledgerService->buildStudentLedger($student);
+    /**
+     * Downloadable / Printable Official Payment Receipt (enforces student ownership).
+     */
+    public function paymentReceiptPdf(Request $request, int $paymentId)
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি।'], 404);
+        }
 
-        return response()->json([
-            'success' => true,
-            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
-            'transaction_id' => $trxId,
-            'receipt_no' => $payment->receipt_no,
-            'fee' => $fee,
-            'summary' => $ledger['summary'],
-        ]);
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর পেমেন্ট রসিদ দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $payment = StudentFeePayment::where('id', $paymentId)
+            ->where('student_id', $student->id)
+            ->with(['fee', 'institution', 'student.academicClass', 'student.section'])
+            ->first();
+
+        if (! $payment) {
+            return response()->json(['success' => false, 'message' => 'পেমেন্ট রসিদ পাওয়া যায়নি।'], 404);
+        }
+
+        $instName = e($payment->institution?->name ?? $student->institution?->name ?? 'eShikkha Institution');
+        $studentName = e($student->name);
+        $className = e($student->academicClass?->name ?? '');
+        $sectionName = e($student->section?->name ?? '');
+        $receiptNo = e($payment->receipt_no);
+        $trxRef = e((string) ($payment->transaction_ref ?? '—'));
+        $method = e((string) ($payment->payment_method ?? 'Online'));
+        $title = e((string) ($payment->title ?? $payment->fee?->title ?? 'Tuition Fee'));
+        $amount = number_format((float) $payment->amount, 2);
+        $paidDate = e($payment->paid_at?->format('d M, Y h:i A') ?? '');
+
+        $html = <<<HTML
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<title>Payment Receipt - {$receiptNo}</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 24px; color: #0f172a; }
+  .card { max-width: 640px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 12px; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #059669; }
+  .meta { font-size: 13px; color: #475569; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+  td.label { color: #64748b; width: 42%; }
+  td.val { font-weight: bold; text-align: right; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>{$instName}</h1>
+    <div class="meta">Official Payment Receipt • রসিদ নম্বর: <strong>{$receiptNo}</strong></div>
+    <table>
+      <tr><td class="label">Student Name</td><td class="val">{$studentName}</td></tr>
+      <tr><td class="label">Class / Section</td><td class="val">{$className} {$sectionName}</td></tr>
+      <tr><td class="label">Fee Title</td><td class="val">{$title}</td></tr>
+      <tr><td class="label">Paid Amount</td><td class="val">BDT {$amount}</td></tr>
+      <tr><td class="label">Payment Method</td><td class="val">{$method}</td></tr>
+      <tr><td class="label">Transaction Ref</td><td class="val">{$trxRef}</td></tr>
+      <tr><td class="label">Paid Date</td><td class="val">{$paidDate}</td></tr>
+    </table>
+  </div>
+</body>
+</html>
+HTML;
+
+        return response($html, 200)
+            ->header('Content-Type', 'text/html; charset=UTF-8')
+            ->header('Content-Disposition', "inline; filename=\"receipt-{$payment->receipt_no}.html\"");
     }
 
     /**
@@ -1922,7 +2664,7 @@ class StudentApiController extends Controller
     }
 
     /**
-     * Study Hub Endpoint covering subjects, curriculum, homework, practicals, and routine.
+     * Study Hub Endpoint covering real database subjects, homework, practicals, and routine.
      */
     public function study(Request $request): JsonResponse
     {
@@ -1932,178 +2674,113 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
         }
 
-        $isClass1 = ($student->academicClass?->numeric_level === 1)
-            || str_contains(strtolower($student->academicClass?->name ?? ''), 'class 1')
-            || str_contains($student->academicClass?->name ?? '', 'প্রথম')
-            || str_contains($student->academicClass?->name ?? '', '১ম');
+        $studentGroup = $student->academicClass?->group;
 
-        // Subject curriculum & syllabus
-        if ($isClass1) {
-            $subjects = [
-                [
-                    'id' => 1,
-                    'name' => 'Amar Bangla Boi',
-                    'bangla_name' => 'আমার বাংলা বই (১ম শ্রেণি)',
-                    'code' => 'BAN-101',
-                    'chapters_count' => 8,
-                    'completed_chapters' => 5,
-                    'progress' => 65,
-                    'teacher_name' => 'মিসেস রুমানা পারভীন',
-                    'teacher_designation' => 'সহকারী শিক্ষক (প্রাথমিক শাখা)',
-                    'room' => 'Room 101',
-                    'color_theme' => 'emerald',
-                    'icon' => 'menu_book_rounded',
-                    'materials_count' => 12,
-                    'topics' => ['বর্ণমালা শেখা (অ-ঔ, ক-ঁ)', 'ইচ্ছে মতো আঁকি', 'ছড়া: আতা গাছে তোতা পাখি', 'ছোট গল্প ও বাক্য গঠন'],
-                ],
-                [
-                    'id' => 2,
-                    'name' => 'English for Today',
-                    'bangla_name' => 'English for Today (Class 1)',
-                    'code' => 'ENG-101',
-                    'chapters_count' => 6,
-                    'completed_chapters' => 4,
-                    'progress' => 68,
-                    'teacher_name' => 'সালমা জাহান',
-                    'teacher_designation' => 'সহকারী শিক্ষক',
-                    'room' => 'Room 101',
-                    'color_theme' => 'blue',
-                    'icon' => 'school_rounded',
-                    'materials_count' => 10,
-                    'topics' => ['Alphabet (A to Z)', 'Greetings & Farewells', 'Numbers 1 to 10', 'Rhymes & Action Songs'],
-                ],
-                [
-                    'id' => 3,
-                    'name' => 'Elementary Mathematics',
-                    'bangla_name' => 'প্রাথমিক গণিত (১ম শ্রেণি)',
-                    'code' => 'MATH-101',
-                    'chapters_count' => 7,
-                    'completed_chapters' => 4,
-                    'progress' => 60,
-                    'teacher_name' => 'মোঃ জহিরুল হক',
-                    'teacher_designation' => 'সহকারী শিক্ষক',
-                    'room' => 'Room 101',
-                    'color_theme' => 'orange',
-                    'icon' => 'calculate_rounded',
-                    'materials_count' => 14,
-                    'topics' => ['তুলনা করি (কম-বেশি, ছোট-বড়)', 'সংখ্যা গণনা (১-২০)', 'যোগের প্রাথমিক ধারণা', 'জ্যামিতিক আকৃতি পরিচিতি'],
-                ],
-                [
-                    'id' => 4,
-                    'name' => 'Arts, Crafts & Environment',
-                    'bangla_name' => 'চারু ও কারুকলা এবং পরিবেশ পরিচিতি',
-                    'code' => 'ART-101',
-                    'chapters_count' => 5,
-                    'completed_chapters' => 3,
-                    'progress' => 75,
-                    'teacher_name' => 'মাহিয়া চৌধুরী',
-                    'teacher_designation' => 'চারুকলা শিক্ষক',
-                    'room' => 'Art Room',
-                    'color_theme' => 'purple',
-                    'icon' => 'palette_rounded',
-                    'materials_count' => 8,
-                    'topics' => ['রং ও তুলি পরিচিতি', 'আমাদের জাতীয় পতাকা আঁকা', 'চারপাশের গাছপালা ও পশুপাখি', 'পরিষ্কার-পরিচ্ছন্নতা'],
-                ],
+        $dbSubjects = Subject::where('institution_id', $student->institution_id)
+            ->where('academic_class_id', $student->academic_class_id)
+            ->where(function ($q) {
+                $q->where('status', 'active')->orWhereNull('status');
+            })
+            ->when($studentGroup && $studentGroup !== 'general', function ($q) use ($studentGroup) {
+                $q->where(function ($gq) use ($studentGroup) {
+                    $gq->whereNull('group')
+                        ->orWhere('group', '')
+                        ->orWhere('group', 'general')
+                        ->orWhere('group', $studentGroup);
+                });
+            })
+            ->orderBy('id', 'asc')
+            ->get();
+
+        // Map subject names to routine teacher/room details if present in class routine
+        $classRoutines = ClassRoutine::where('academic_class_id', $student->academic_class_id)
+            ->with('teacher')
+            ->get();
+        $routineBySubject = [];
+        foreach ($classRoutines as $rt) {
+            $key = strtolower(trim((string) ($rt->subject_name ?? '')));
+            if ($key !== '' && ! isset($routineBySubject[$key])) {
+                $routineBySubject[$key] = $rt;
+            }
+        }
+
+        $themes = ['blue', 'orange', 'emerald', 'purple', 'teal', 'indigo'];
+        $subjects = [];
+        $practicals = [];
+
+        foreach ($dbSubjects as $index => $subject) {
+            $nameLower = strtolower($subject->name);
+            $rt = $routineBySubject[$nameLower] ?? null;
+            $theme = $themes[$index % count($themes)];
+
+            $icon = 'menu_book_rounded';
+            if (str_contains($nameLower, 'math') || str_contains($subject->name, 'গণিত')) {
+                $icon = 'calculate_rounded';
+            } elseif (str_contains($nameLower, 'physics') || str_contains($subject->name, 'পদার্থ')) {
+                $icon = 'bolt_rounded';
+            } elseif (str_contains($nameLower, 'chem') || str_contains($subject->name, 'রসায়ন') || str_contains($subject->name, 'রসায়ন')) {
+                $icon = 'science_rounded';
+            } elseif (str_contains($nameLower, 'ict') || str_contains($nameLower, 'computer') || str_contains($subject->name, 'তথ্য')) {
+                $icon = 'computer_rounded';
+            } elseif (str_contains($nameLower, 'bio') || str_contains($subject->name, 'জীব')) {
+                $icon = 'biotech_rounded';
+            }
+
+            $subjectHomeworks = Homework::where('academic_class_id', $student->academic_class_id)
+                ->whereRaw('LOWER(subject) = ?', [$nameLower])
+                ->pluck('id');
+            $homeworkCount = $subjectHomeworks->count();
+            $submittedHwCount = $homeworkCount > 0
+                ? HomeworkSubmission::where('student_id', $student->id)
+                    ->whereIn('homework_id', $subjectHomeworks)
+                    ->count()
+                : 0;
+            $realProgress = $homeworkCount > 0
+                ? (int) round(($submittedHwCount / $homeworkCount) * 100)
+                : 0;
+
+            $subjects[] = [
+                'id' => (int) $subject->id,
+                'name' => $subject->name,
+                'bangla_name' => $subject->name,
+                'code' => $subject->code ?? '',
+                'chapters_count' => $homeworkCount,
+                'completed_chapters' => $submittedHwCount,
+                'progress' => $realProgress,
+                'teacher_name' => $rt?->teacher?->name ?? '',
+                'teacher_designation' => $rt?->teacher?->designation ?? '',
+                'room' => $rt?->room_number ?? ($student->section?->room_number ?? ''),
+                'color_theme' => $theme,
+                'icon' => $icon,
+                'materials_count' => $homeworkCount,
+                'topics' => [],
             ];
-        } else {
-            $subjects = [
-                [
-                    'id' => 1,
-                    'name' => 'Higher Mathematics',
-                    'bangla_name' => 'উচ্চতর গণিত',
-                    'code' => 'HM-265',
-                    'chapters_count' => 10,
-                    'completed_chapters' => 7,
-                    'progress' => 70,
-                    'teacher_name' => 'মুহাম্মদ রফিকুল ইসলাম',
-                    'teacher_designation' => 'সিনিয়র সহকারী শিক্ষক',
-                    'room' => 'Room 301',
-                    'color_theme' => 'blue',
-                    'icon' => 'calculate_rounded',
-                    'materials_count' => 14,
-                    'topics' => ['Matrix & Determinants', 'Vectors', 'Differentiation', 'Integration', 'Coordinate Geometry'],
-                ],
-                [
-                    'id' => 2,
-                    'name' => 'Physics',
-                    'bangla_name' => 'পদার্থবিজ্ঞান',
-                    'code' => 'PHY-174',
-                    'chapters_count' => 10,
-                    'completed_chapters' => 6,
-                    'progress' => 60,
-                    'teacher_name' => 'ড. আহসান হাবীব',
-                    'teacher_designation' => 'সহযোগী অধ্যাপক',
-                    'room' => 'Lab 2',
-                    'color_theme' => 'orange',
-                    'icon' => 'bolt_rounded',
-                    'materials_count' => 12,
-                    'topics' => ['Vector Mechanics', 'Work, Power & Energy', 'Gravitation & Gravity', 'Structural Properties of Matter'],
-                ],
-                [
-                    'id' => 3,
-                    'name' => 'Chemistry',
-                    'bangla_name' => 'রসায়ন',
-                    'code' => 'CHEM-176',
-                    'chapters_count' => 8,
-                    'completed_chapters' => 5,
-                    'progress' => 62,
-                    'teacher_name' => 'মোঃ মোখলেসুর রহমান',
-                    'teacher_designation' => 'সহকারী অধ্যাপক',
-                    'room' => 'Lab 1',
-                    'color_theme' => 'emerald',
-                    'icon' => 'science_rounded',
-                    'materials_count' => 10,
-                    'topics' => ['Qualitative Chemistry', 'Periodic Table & Chemical Bond', 'Chemical Changes', 'Environmental Chemistry'],
-                ],
-                [
-                    'id' => 4,
-                    'name' => 'English',
-                    'bangla_name' => 'ইংরেজি',
-                    'code' => 'ENG-107',
-                    'chapters_count' => 12,
-                    'completed_chapters' => 9,
-                    'progress' => 75,
-                    'teacher_name' => 'মিসেস ফারহানা আক্তার',
-                    'teacher_designation' => 'প্রভাষক',
-                    'room' => 'Room 301',
-                    'color_theme' => 'purple',
-                    'icon' => 'menu_book_rounded',
-                    'materials_count' => 16,
-                    'topics' => ['Reading Skills', 'Grammar in Context', 'Writing Formal Letters & Essays', 'Vocabulary Building'],
-                ],
-                [
-                    'id' => 5,
-                    'name' => 'Information & Communication Technology',
-                    'bangla_name' => 'তথ্য ও যোগাযোগ প্রযুক্তি (ICT)',
-                    'code' => 'ICT-275',
-                    'chapters_count' => 6,
-                    'completed_chapters' => 5,
-                    'progress' => 83,
-                    'teacher_name' => 'প্রকৌশলী তানভীর আহমেদ',
-                    'teacher_designation' => 'আইসিটি ইনস্ট্রাক্টর',
-                    'room' => 'Computer Lab',
-                    'color_theme' => 'teal',
-                    'icon' => 'computer_rounded',
-                    'materials_count' => 18,
-                    'topics' => ['Information & Communication World', 'Communication Systems & Networking', 'HTML & Web Design', 'C Programming', 'Database Management System'],
-                ],
-                [
-                    'id' => 6,
-                    'name' => 'Biology',
-                    'bangla_name' => 'জীববিজ্ঞান',
-                    'code' => 'BIO-178',
-                    'chapters_count' => 12,
-                    'completed_chapters' => 7,
-                    'progress' => 58,
-                    'teacher_name' => 'ড. নাসরিন জাহান',
-                    'teacher_designation' => 'সহকারী অধ্যাপক',
-                    'room' => 'Biology Lab',
-                    'color_theme' => 'indigo',
-                    'icon' => 'biotech_rounded',
-                    'materials_count' => 11,
-                    'topics' => ['Cell and its Structure', 'Cell Division', 'Plant Physiology', 'Genetics & Evolution'],
-                ],
-            ];
+
+            $isPracticalSubject = str_contains($nameLower, 'physics')
+                || str_contains($nameLower, 'chemistry')
+                || str_contains($nameLower, 'biology')
+                || str_contains($nameLower, 'ict')
+                || str_contains($nameLower, 'computer')
+                || str_contains($nameLower, 'practical')
+                || str_contains($nameLower, 'lab')
+                || str_contains($subject->name, 'পদার্থ')
+                || str_contains($subject->name, 'রসায়ন')
+                || str_contains($subject->name, 'রসায়ন')
+                || str_contains($subject->name, 'জীববিজ্ঞান')
+                || str_contains($subject->name, 'ব্যবহারিক');
+
+            if ($isPracticalSubject) {
+                $practicals[] = [
+                    'id' => (int) $subject->id,
+                    'title' => $subject->name.' Practical',
+                    'bangla_title' => $subject->name.' ব্যবহারিক',
+                    'subject' => $subject->name,
+                    'experiments_count' => 0,
+                    'lab_room' => $rt?->room_number ?? ($student->section?->room_number ?? ''),
+                    'icon' => $icon,
+                    'color_theme' => $theme,
+                ];
+            }
         }
 
         // Homeworks
@@ -2111,50 +2788,6 @@ class StudentApiController extends Controller
             ->with('teacher')
             ->orderBy('due_date', 'asc')
             ->get();
-
-        // Practicals
-        $practicals = [
-            [
-                'id' => 1,
-                'title' => 'Chemistry Titration & Acid-Base Practical',
-                'bangla_title' => 'রসায়ন এসিড-ক্ষার টাইট্রেশন ল্যাব',
-                'subject' => 'Chemistry',
-                'experiments_count' => 12,
-                'lab_room' => 'Chemistry Lab 1',
-                'icon' => 'science_rounded',
-                'color_theme' => 'emerald',
-            ],
-            [
-                'id' => 2,
-                'title' => 'Physics Screw Gauge & Spherometer Lab',
-                'bangla_title' => 'পদার্থবিজ্ঞান স্লাইড ক্যালিপার্স ও ভার্নিয়ার ল্যাব',
-                'subject' => 'Physics',
-                'experiments_count' => 10,
-                'lab_room' => 'Physics Lab 2',
-                'icon' => 'bolt_rounded',
-                'color_theme' => 'amber',
-            ],
-            [
-                'id' => 3,
-                'title' => 'C Programming & Web Dev Practical Lab',
-                'bangla_title' => 'সি প্রোগ্রামিং ও এইচটিএমএল ল্যাব',
-                'subject' => 'ICT',
-                'experiments_count' => 15,
-                'lab_room' => 'Central Computer Lab',
-                'icon' => 'computer_rounded',
-                'color_theme' => 'teal',
-            ],
-            [
-                'id' => 4,
-                'title' => 'Plant Tissue Identification & Cell Slide Lab',
-                'bangla_title' => 'উদ্ভিদ টিস্যু ও কোষ স্লাইড পর্যবেক্ষণ',
-                'subject' => 'Biology',
-                'experiments_count' => 8,
-                'lab_room' => 'Biology Lab',
-                'icon' => 'biotech_rounded',
-                'color_theme' => 'indigo',
-            ],
-        ];
 
         // Routines
         $dayOfWeek = Carbon::now()->format('l');
@@ -2488,6 +3121,36 @@ class StudentApiController extends Controller
 
         $level = $this->resolveClassLevel($explicitClass ?: $student?->academicClass?->name, $explicitLevel);
         $data = $this->getTextbooksForLevel($level, $group);
+        $currentYear = (int) date('Y');
+        $editionFilter = strtolower(trim((string) $request->query('edition', 'all')));
+
+        $books = collect($data['books'])->map(function (array $book) use ($currentYear) {
+            $editionStr = (string) ($book['edition'] ?? '');
+            $normalized = str_replace(
+                ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'],
+                ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+                $editionStr
+            );
+            preg_match('/(20\d{2})/', $normalized, $matches);
+            $editionYear = isset($matches[1]) ? (int) $matches[1] : $currentYear;
+            $isNew = $editionYear >= $currentYear;
+
+            $book['edition_year'] = $editionYear;
+            $book['is_new_edition'] = $isNew;
+            $book['edition_badge'] = $isNew
+                ? "নতুন সংস্করণ ({$editionYear})"
+                : "পুরোনো সংস্করণ ({$editionYear})";
+
+            return $book;
+        });
+
+        if ($editionFilter === 'new') {
+            $books = $books->filter(fn ($b) => $b['is_new_edition'] === true);
+        } elseif ($editionFilter === 'old') {
+            $books = $books->filter(fn ($b) => $b['is_new_edition'] === false);
+        }
+
+        $booksList = $books->values()->all();
 
         return response()->json([
             'success' => true,
@@ -2496,8 +3159,8 @@ class StudentApiController extends Controller
             'class_name' => $data['class_name'],
             'class_name_bn' => $data['class_name_bn'],
             'group' => $group ?: 'general',
-            'total_books' => count($data['books']),
-            'books' => $data['books'],
+            'total_books' => count($booksList),
+            'books' => $booksList,
         ]);
     }
 
@@ -2532,6 +3195,14 @@ class StudentApiController extends Controller
             return response()->json(['success' => false, 'message' => 'অননুমোদিত শিক্ষার্থী তথ্য।'], 403);
         }
 
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর গেট হাজিরা দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
         $records = GateAttendance::where('student_id', $student->id)
             ->where('institution_id', $student->institution_id)
             ->orderBy('date', 'desc')
@@ -2554,6 +3225,14 @@ class StudentApiController extends Controller
         $student = $this->resolveStudent($request);
         if (! $student) {
             return response()->json(['success' => false, 'message' => 'অননুমোদিত শিক্ষার্থী তথ্য।'], 403);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর ক্লাস হাজিরা দেখার অনুমতি নেই।',
+            ], 403);
         }
 
         $records = ClassAttendance::where('student_id', $student->id)
@@ -2648,6 +3327,7 @@ class StudentApiController extends Controller
 
         return response()->json([
             'success' => true,
+            'fcm_enabled' => NotificationService::isFcmConfigured(),
             'message' => 'ডিভাইস টোকেন সফলভাবে সংরক্ষিত হয়েছে।',
         ]);
     }
@@ -2691,6 +3371,153 @@ class StudentApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'নোটিফিকেশন পঠিত হিসেবে চিহ্নিত করা হয়েছে।',
+        ]);
+    }
+
+    /**
+     * List teaching materials shared by teachers for the student's institution and class.
+     */
+    public function materials(Request $request): JsonResponse
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর শিক্ষা উপকরণ দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $query = TeachingMaterial::with(['academicClass:id,name', 'section:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name'])
+            ->where('institution_id', $student->institution_id)
+            ->where(function ($q) use ($student): void {
+                $q->whereNull('academic_class_id')
+                    ->orWhere('academic_class_id', $student->academic_class_id);
+            })
+            ->where(function ($q) use ($student): void {
+                $q->whereNull('section_id')
+                    ->orWhere('section_id', $student->section_id);
+            });
+
+        if ($request->filled('subject')) {
+            $query->where('subject_name', 'like', '%'.trim((string) $request->input('subject')).'%');
+        }
+        if ($request->filled('type') && in_array($request->input('type'), ['pdf', 'image', 'note'], true)) {
+            $query->where('type', $request->input('type'));
+        }
+
+        $materials = $query
+            ->orderBy('subject_name')
+            ->latest()
+            ->get()
+            ->map(fn (TeachingMaterial $m): array => $m->toApiArray())
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'student_id' => $student->id,
+            'class_id' => $student->academic_class_id,
+            'materials' => $materials,
+        ]);
+    }
+
+    /**
+     * Securely download a teaching material file for an authorized student.
+     */
+    public function downloadMaterial(Request $request, TeachingMaterial $material): StreamedResponse|JsonResponse
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর শিক্ষা উপকরণ ডাউনলোডের অনুমতি নেই।',
+            ], 403);
+        }
+
+        if ((int) $material->institution_id !== (int) $student->institution_id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_institution',
+                'message' => 'অন্য প্রতিষ্ঠানের শিক্ষা উপকরণ ডাউনলোডের অনুমতি নেই।',
+            ], 403);
+        }
+
+        if ($material->academic_class_id !== null && (int) $material->academic_class_id !== (int) $student->academic_class_id) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_class',
+                'message' => 'এই শিক্ষা উপকরণটি আপনার শ্রেণির জন্য নয়।',
+            ], 403);
+        }
+
+        if (! $material->hasStoredFile()) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'file_not_found',
+                'message' => 'ফাইলটি সার্ভারে পাওয়া যায়নি।',
+            ], 404);
+        }
+
+        $downloadName = $material->file_name ?: basename((string) $material->file_path);
+
+        return Storage::disk('public')->download(
+            (string) $material->file_path,
+            $downloadName,
+            array_filter(['Content-Type' => $material->mime_type])
+        );
+    }
+
+    /**
+     * Return syllabus chapters and completion percentage for the student's class.
+     */
+    public function syllabusProgress(Request $request): JsonResponse
+    {
+        $student = $this->resolveStudent($request);
+        if (! $student) {
+            return response()->json(['success' => false, 'message' => 'শিক্ষার্থীর তথ্য পাওয়া যায়নি'], 404);
+        }
+
+        if ($this->hasMismatchedStudentId($request, $student)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'forbidden_student_id',
+                'message' => 'অন্য শিক্ষার্থীর সিলেবাস দেখার অনুমতি নেই।',
+            ], 403);
+        }
+
+        $query = SyllabusChapter::with(['academicClass:id,name', 'subject:id,name', 'teacher:id,name', 'creator:id,name'])
+            ->where('institution_id', $student->institution_id)
+            ->where(function ($q) use ($student): void {
+                $q->whereNull('academic_class_id')
+                    ->orWhere('academic_class_id', $student->academic_class_id);
+            });
+
+        if ($request->filled('subject')) {
+            $query->where('subject_name', 'like', '%'.trim((string) $request->input('subject')).'%');
+        }
+
+        $chapters = $query
+            ->orderBy('subject_name')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'student_id' => $student->id,
+            'class_id' => $student->academic_class_id,
+            'class_name' => $student->academicClass?->name ?? '',
+            'chapters' => $chapters->map(fn (SyllabusChapter $c): array => $c->toApiArray())->values(),
+            'summary' => SyllabusChapter::buildSummary($chapters),
         ]);
     }
 }

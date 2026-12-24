@@ -21,17 +21,20 @@ class StudentOfflineSyncBanner extends StatelessWidget {
           builder: (context, syncStatus, _) {
             if (syncStatus.isOnline &&
                 syncStatus.pendingCount == 0 &&
+                syncStatus.failedCount == 0 &&
                 syncStatus.conflictCount == 0 &&
                 !syncStatus.isSyncing) {
               return const SizedBox.shrink();
             }
 
+            final bool hasFailureOrConflict =
+                syncStatus.failedCount > 0 || syncStatus.conflictCount > 0;
             final Color bgColor = !syncStatus.isOnline
                 ? const Color(0xFFFEF3C7)
-                : (syncStatus.conflictCount > 0 ? const Color(0xFFFFE4E6) : const Color(0xFFECFDF5));
+                : (hasFailureOrConflict ? const Color(0xFFFFE4E6) : const Color(0xFFECFDF5));
             final Color fgColor = !syncStatus.isOnline
                 ? const Color(0xFF92400E)
-                : (syncStatus.conflictCount > 0 ? const Color(0xFF9F1239) : const Color(0xFF065F46));
+                : (hasFailureOrConflict ? const Color(0xFF9F1239) : const Color(0xFF065F46));
 
             String text;
             if (syncStatus.isSyncing) {
@@ -40,15 +43,21 @@ class StudentOfflineSyncBanner extends StatelessWidget {
                 'অফলাইন ডাটা সার্ভারে সিঙ্ক হচ্ছে...',
               );
             } else if (!syncStatus.isOnline) {
-              text = syncStatus.pendingCount > 0
+              final queuedTotal = syncStatus.pendingCount + syncStatus.failedCount;
+              text = queuedTotal > 0
                   ? AppLanguage.t(
-                      'Offline Mode • ${syncStatus.pendingCount} pending item(s) will auto-sync online',
-                      'অফলাইন মোড • ${syncStatus.pendingCount}টি কাজ অপেক্ষায় আছে (নেট ফিরলে সিঙ্ক হবে)',
+                      'Offline Mode • $queuedTotal pending item(s) will auto-sync online',
+                      'অফলাইন মোড • $queuedTotalটি কাজ অপেক্ষায় আছে (নেট ফিরলে সিঙ্ক হবে)',
                     )
                   : AppLanguage.t(
                       'Offline Mode • Using previously synced data',
                       'অফলাইন মোড • আগে সিঙ্ক করা তথ্য ব্যবহার করছেন',
                     );
+            } else if (syncStatus.failedCount > 0) {
+              text = AppLanguage.t(
+                '${syncStatus.failedCount} item(s) failed to sync — tap Sync Now to retry',
+                '${syncStatus.failedCount}টি কাজ সিঙ্ক ব্যর্থ হয়েছে — আবার চেষ্টা করুন',
+              );
             } else if (syncStatus.conflictCount > 0) {
               text = AppLanguage.t(
                 '${syncStatus.conflictCount} sync conflict(s) safely preserved',

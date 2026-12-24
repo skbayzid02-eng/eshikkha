@@ -8,12 +8,14 @@ class AttendanceDetailScreen extends StatefulWidget {
   final int studentId;
   final String studentName;
   final bool showAppBar;
+  final bool isGuardian;
 
   const AttendanceDetailScreen({
     super.key,
     required this.studentId,
     required this.studentName,
     this.showAppBar = true,
+    this.isGuardian = false,
   });
 
   @override
@@ -24,6 +26,11 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
   late TabController _tabController;
   bool _isLoading = true;
   AttendanceAnalytics? _analytics;
+  List<Map<String, dynamic>> _gateRecords = [];
+  List<Map<String, dynamic>> _classRecords = [];
+  bool _isOfflineCache = false;
+  String? _cachedAt;
+  String? _loadError;
   DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month);
   int? _selectedCalendarDay;
 
@@ -40,15 +47,57 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
     super.dispose();
   }
 
-  Future<void> _loadAnalytics() async {
-    setState(() => _isLoading = true);
-    final data = await ApiService.getAttendanceAnalytics(studentId: widget.studentId);
-    if (mounted) {
+  Future<void> _loadAnalytics({bool forceRefresh = false}) async {
+    if (!forceRefresh && _analytics == null && mounted) {
       setState(() {
-        _analytics = data;
-        _isLoading = false;
+        _isLoading = true;
+        _loadError = null;
       });
     }
+
+    final results = await Future.wait<dynamic>([
+      ApiService.getAttendanceAnalytics(
+        studentId: widget.studentId,
+        isGuardian: widget.isGuardian,
+        forceRefresh: forceRefresh,
+      ),
+      widget.isGuardian
+          ? ApiService.getGuardianChildGateAttendance(widget.studentId, forceRefresh: forceRefresh)
+          : ApiService.getStudentGateAttendance(studentId: widget.studentId, forceRefresh: forceRefresh),
+      widget.isGuardian
+          ? ApiService.getGuardianChildClassAttendance(widget.studentId, forceRefresh: forceRefresh)
+          : ApiService.getStudentClassAttendance(studentId: widget.studentId, forceRefresh: forceRefresh),
+    ]);
+
+    if (!mounted) return;
+
+    final data = results[0] as AttendanceAnalytics?;
+    final gateRes = results[1] as Map<String, dynamic>;
+    final classRes = results[2] as Map<String, dynamic>;
+
+    final gateList = gateRes['records'] is List
+        ? (gateRes['records'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+    final classList = classRes['records'] is List
+        ? (classRes['records'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+
+    final fromCache = ApiService.lastAttendanceFromCache ||
+        gateRes['is_offline_cache'] == true ||
+        classRes['is_offline_cache'] == true;
+    final cachedTimestamp = ApiService.lastAttendanceCachedAt ??
+        gateRes['cached_at']?.toString() ??
+        classRes['cached_at']?.toString();
+
+    setState(() {
+      _analytics = data;
+      _gateRecords = gateList;
+      _classRecords = classList;
+      _isOfflineCache = fromCache;
+      _cachedAt = cachedTimestamp;
+      _loadError = data == null ? ApiService.lastAttendanceError : null;
+      _isLoading = false;
+    });
   }
 
   void _showApplyLeaveModal() {
@@ -256,42 +305,156 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
               : null,
           body: _isLoading
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: _loadAnalytics,
-                  child: ListView(
-                    padding: const EdgeInsets.all(16.0),
-                    children: [
-                      // 1. আজ উপস্থিত কি না (Card 1: Today's Attendance Status)
-                      _buildTodayCard(),
-                      const SizedBox(height: 16),
-
-                      // 2. মোট উপস্থিতির শতাংশ (Card 2: Overall Attendance Percentage)
-                      _buildOverallSummaryCard(),
-                      const SizedBox(height: 20),
-
-                      // Tabs for the other requirements
-                      _buildTabBar(),
-                      const SizedBox(height: 16),
-
-                      // Tab View content
-                      SizedBox(
-                        height: 460,
-                        child: TabBarView(
-                          controller: _tabController,
+              : (_analytics == null)
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            _buildAttendanceCalendarTab(),
-                            _buildAbsentDaysTab(),
-                            _buildLateDaysTab(),
-                            _buildMonthlyTab(),
-                            _buildLeaveHistoryTab(),
+                            const Icon(Icons.event_busy_rounded, size: 48, color: Color(0xFF94A3B8)),
+                            const SizedBox(height: 12),
+                            Text(
+                              _loadError ??
+                                  (AppLanguage.isBangla
+                                      ? 'উপস্থিতির তথ্য লোড করা যায়নি।'
+                                      : 'Could not load attendance data.'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Color(0xFF475569), fontSize: 14),
+                            ),
+                            const SizedBox(height: 16),
+                            ElevatedButton.icon(
+                              onPressed: () => _loadAnalytics(forceRefresh: true),
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: Text(AppLanguage.isBangla ? 'আবার চেষ্টা করুন' : 'Retry'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: () => _loadAnalytics(forceRefresh: true),
+                      child: ListView(
+                        padding: const EdgeInsets.all(16.0),
+                        children: [
+                          if (_isOfflineCache) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              margin: const EdgeInsets.only(bottom: 14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0xFFFCD34D)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 22),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      AppLanguage.isBangla
+                                          ? 'অফলাইন ক্যাশ থেকে পুরোনো হাজিরা দেখানো হচ্ছে${_cachedAt != null ? ' (সংরক্ষিত: ${_cachedAt!.substring(0, _cachedAt!.length >= 16 ? 16 : _cachedAt!.length).replaceFirst('T', ' ')})' : ''}। সর্বশেষ তথ্যের জন্য রিফ্রেশ করুন।'
+                                          : 'Showing cached offline attendance${_cachedAt != null ? ' (saved: ${_cachedAt!.substring(0, _cachedAt!.length >= 16 ? 16 : _cachedAt!.length).replaceFirst('T', ' ')})' : ''}. Pull to refresh when online.',
+                                      style: const TextStyle(color: Color(0xFF92400E), fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          // 1. আজ উপস্থিত কি না (Card 1: Today's Attendance Status)
+                          _buildTodayCard(),
+                          const SizedBox(height: 16),
+
+                          // 2. মোট উপস্থিতির শতাংশ (Card 2: Overall Attendance Percentage)
+                          _buildOverallSummaryCard(),
+                          const SizedBox(height: 16),
+
+                          // 3. Gate (RFID/QR) & Class/Period Attendance Summary
+                          if (_gateRecords.isNotEmpty || _classRecords.isNotEmpty) ...[
+                            _buildGateAndClassSummaryCard(),
+                            const SizedBox(height: 16),
+                          ],
+
+                          // Tabs for Daily Calendar, Absent, Late, Monthly History, Leaves
+                          _buildTabBar(),
+                          const SizedBox(height: 16),
+
+                          // Tab View content
+                          SizedBox(
+                            height: 460,
+                            child: TabBarView(
+                              controller: _tabController,
+                              children: [
+                                _buildAttendanceCalendarTab(),
+                                _buildAbsentDaysTab(),
+                                _buildLateDaysTab(),
+                                _buildMonthlyTab(),
+                                _buildLeaveHistoryTab(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
         );
       },
+    );
+  }
+
+  Widget _buildGateAndClassSummaryCard() {
+    final latestGate = _gateRecords.isNotEmpty ? _gateRecords.first : null;
+    final latestClass = _classRecords.isNotEmpty ? _classRecords.first : null;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (latestGate != null) ...[
+            Row(
+              children: [
+                const Icon(Icons.nfc_rounded, color: Color(0xFF2563EB), size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    AppLanguage.isBangla
+                        ? 'গেট হাজিরা (${latestGate['date'] ?? ''}): প্রবেশ ${latestGate['entry_time'] ?? '—'} • প্রস্থান ${latestGate['exit_time'] ?? '—'}'
+                        : 'Gate Attendance (${latestGate['date'] ?? ''}): In ${latestGate['entry_time'] ?? '—'} • Out ${latestGate['exit_time'] ?? '—'}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (latestGate != null && latestClass != null) const Divider(height: 16),
+          if (latestClass != null) ...[
+            Row(
+              children: [
+                const Icon(Icons.class_outlined, color: Color(0xFF059669), size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    AppLanguage.isBangla
+                        ? 'ক্লাস হাজিরা (${latestClass['date'] ?? ''}): ${latestClass['subject_name'] ?? 'ক্লাস'} • ${latestClass['status'] ?? ''}'
+                        : 'Class Attendance (${latestClass['date'] ?? ''}): ${latestClass['subject_name'] ?? 'Class'} • ${latestClass['status'] ?? ''}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -300,8 +463,8 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
   // ========================================================
   Widget _buildTodayCard() {
     final today = _analytics?.today;
-    final isPresent = today?.isPresent ?? true;
-    final status = today?.status ?? 'present';
+    final isPresent = today?.isPresent ?? false;
+    final status = today?.status ?? 'pending';
 
     Color bgColor1 = const Color(0xFF059669);
     Color bgColor2 = const Color(0xFF10B981);
@@ -318,6 +481,11 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
       bgColor2 = const Color(0xFFF59E0B);
       statusIcon = Icons.watch_later_rounded;
       statusTitle = AppStrings.tr('late');
+    } else if (status == 'pending' || status == 'not_marked') {
+      bgColor1 = const Color(0xFF334155);
+      bgColor2 = const Color(0xFF64748B);
+      statusIcon = Icons.schedule_rounded;
+      statusTitle = AppLanguage.isBangla ? 'আজকের হাজিরা এখনো এন্ট্রি হয়নি' : 'Not Marked Yet';
     }
 
     return Container(

@@ -63,6 +63,10 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
       bg = const Color(0xFFFEE2E2);
       txt = const Color(0xFFDC2626);
       label = AppStrings.tr('overdue');
+    } else if (status == 'pending_sync') {
+      bg = const Color(0xFFFEF3C7);
+      txt = const Color(0xFFB45309);
+      label = AppLanguage.isBangla ? 'অফলাইনে সংরক্ষিত (Pending Sync)' : 'Pending Sync';
     } else if (status == 'submitted') {
       bg = const Color(0xFFECFDF5);
       txt = const Color(0xFF059669);
@@ -97,7 +101,10 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            final isDone = hw.status == 'submitted' || hw.status == 'checked' || hw.status == 'graded';
+            final isDone = hw.status == 'submitted' ||
+                hw.status == 'pending_sync' ||
+                hw.status == 'checked' ||
+                hw.status == 'graded';
             final hasFeedback = hw.marksObtained != null ||
                 (hw.teacherFeedback != null && hw.teacherFeedback!.isNotEmpty);
 
@@ -320,8 +327,9 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                                     if (!ctx.mounted) return;
                                     setModalState(() => submitting = false);
                                     if (ok) {
+                                      final isOfflineQueued = ApiService.lastHomeworkQueuedOffline;
                                       setState(() {
-                                        hw.status = 'submitted';
+                                        hw.status = isOfflineQueued ? 'pending_sync' : 'submitted';
                                         hw.answerText = answerCtrl.text.trim();
                                         hw.attachmentType = attachmentType;
                                         hw.attachmentName = attachmentNameCtrl.text.trim();
@@ -329,9 +337,31 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                                       });
                                       Navigator.pop(ctx);
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('অ্যাসাইনমেন্ট সফলভাবে জমা দেওয়া হয়েছে!'),
-                                          backgroundColor: Color(0xFF059669),
+                                        SnackBar(
+                                          content: Text(
+                                            isOfflineQueued
+                                                ? (AppLanguage.isBangla
+                                                    ? 'অফলাইনে সংরক্ষিত হয়েছে (Pending Sync)। ইন্টারনেট এলে স্বয়ংক্রিয়ভাবে জমা হবে।'
+                                                    : 'Saved offline (Pending Sync). Will sync automatically when online.')
+                                                : (AppLanguage.isBangla
+                                                    ? 'অ্যাসাইনমেন্ট সফলভাবে জমা দেওয়া হয়েছে!'
+                                                    : 'Homework submitted successfully!'),
+                                          ),
+                                          backgroundColor: isOfflineQueued
+                                              ? const Color(0xFFD97706)
+                                              : const Color(0xFF059669),
+                                        ),
+                                      );
+                                    } else {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            ApiService.lastHomeworkSubmitError ??
+                                                (AppLanguage.isBangla
+                                                    ? 'হোমওয়ার্ক জমা ব্যর্থ হয়েছে।'
+                                                    : 'Homework submission failed.'),
+                                          ),
+                                          backgroundColor: const Color(0xFFDC2626),
                                         ),
                                       );
                                     }
@@ -370,9 +400,11 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                                   const Icon(Icons.check_circle, color: Color(0xFF10B981), size: 20),
                                   const SizedBox(width: 8),
                                   Text(
-                                    hw.status == 'graded' || hw.status == 'checked'
-                                        ? 'জমা দেওয়া হয়েছে ও শিক্ষক যাচাই করেছেন'
-                                        : AppStrings.tr('submitted'),
+                                    hw.status == 'pending_sync'
+                                        ? (AppLanguage.isBangla ? 'অফলাইনে সংরক্ষিত (Pending Sync)' : 'Pending Sync (Offline)')
+                                        : (hw.status == 'graded' || hw.status == 'checked'
+                                            ? 'জমা দেওয়া হয়েছে ও শিক্ষক যাচাই করেছেন'
+                                            : AppStrings.tr('submitted')),
                                     style: const TextStyle(
                                       color: Color(0xFF065F46),
                                       fontWeight: FontWeight.bold,
@@ -670,7 +702,31 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
           ],
         ),
         const SizedBox(height: 12),
-        ListView.builder(
+        if (widget.studySubjects.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.menu_book_outlined, size: 36, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 8),
+                Text(
+                  AppLanguage.isBangla
+                      ? 'আপনার শ্রেণির জন্য এখনো কোনো বিষয় যুক্ত করা হয়নি।'
+                      : 'No subjects have been assigned to your class yet.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          ListView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: widget.studySubjects.length,
@@ -1000,7 +1056,9 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              hw.status.toUpperCase(),
+                              hw.status == 'pending_sync'
+                                  ? (AppLanguage.isBangla ? 'অফলাইনে সংরক্ষিত' : 'Pending Sync')
+                                  : hw.status.toUpperCase(),
                               style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 10),
                             ),
                           ),
@@ -1334,7 +1392,31 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
           ],
         ),
         const SizedBox(height: 12),
-        GridView.builder(
+        if (widget.practicals.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.science_outlined, size: 36, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 8),
+                Text(
+                  AppLanguage.isBangla
+                      ? 'আপনার শ্রেণির জন্য কোনো ব্যবহারিক বিষয় নির্ধারিত নেই।'
+                      : 'No practical labs are assigned for your class.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1442,7 +1524,31 @@ class _StudentStudyTabState extends State<StudentStudyTab> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
         ),
         const SizedBox(height: 12),
-        ListView.builder(
+        if (widget.examSchedules.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.event_note_outlined, size: 36, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 8),
+                Text(
+                  AppLanguage.isBangla
+                      ? 'এখনো কোনো পরীক্ষার রুটিন প্রকাশিত হয়নি।'
+                      : 'No exam schedule has been published yet.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          ListView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: widget.examSchedules.length,

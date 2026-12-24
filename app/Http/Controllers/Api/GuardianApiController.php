@@ -25,6 +25,7 @@ use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -113,16 +114,19 @@ class GuardianApiController extends Controller
             // 5. Today's Attendance
             $todayAtt = Attendance::where('student_id', $st->id)->whereDate('date', $today)->first();
             $attendanceStatus = $todayAtt ? $todayAtt->status : 'pending';
-            $attendanceTime = $todayAtt?->remarks ?? ($todayAtt ? 'সকাল ০৭:৫৪' : 'এখনো এন্ট্রি হয়নি');
+            $attendanceTime = $todayAtt ? (string) ($todayAtt->remarks ?? '') : '';
 
-            // 6. Latest Result / GPA
-            $examResults = ExamResult::where('student_id', $st->id)->get();
-            $latestGpa = $examResults->isNotEmpty() ? round($examResults->avg('grade_point'), 2) : 5.00;
-            $letterGrade = $latestGpa >= 5.0 ? 'A+' : ($latestGpa >= 4.0 ? 'A' : ($latestGpa >= 3.5 ? 'A-' : 'B'));
+            // 6. Latest Result / GPA (real database calculation, no fake 5.00 fallback)
+            $examResults = ExamResult::where('student_id', $st->id)->with('exam')->get();
+            $latestGpa = $examResults->isNotEmpty() ? round($examResults->avg('grade_point'), 2) : 0.00;
+            $letterGrade = $examResults->isEmpty()
+                ? 'N/A'
+                : ($latestGpa >= 5.0 ? 'A+' : ($latestGpa >= 4.0 ? 'A' : ($latestGpa >= 3.5 ? 'A-' : ($latestGpa >= 3.0 ? 'B' : ($latestGpa >= 2.0 ? 'C' : ($latestGpa >= 1.0 ? 'D' : 'F'))))));
+            $latestExamTitle = $examResults->last()?->exam?->title ?? '';
 
-            // 7. Due Fees
-            $unpaidFees = Fee::where('student_id', $st->id)->where('status', 'unpaid')->get();
-            $dueAmount = $unpaidFees->sum('amount');
+            // 7. Due Fees (real unpaid + partial remaining balance)
+            $unpaidFees = Fee::where('student_id', $st->id)->where('status', '!=', 'paid')->get();
+            $dueAmount = (float) $unpaidFees->sum(fn ($f) => max(0.0, (float) $f->amount - (float) ($f->paid_amount ?? 0)));
             $dueCount = $unpaidFees->count();
 
             // 8. New Notices
@@ -156,7 +160,7 @@ class GuardianApiController extends Controller
                 'latest_result' => [
                     'gpa' => $latestGpa,
                     'letter_grade' => $letterGrade,
-                    'exam_title' => 'অর্ধবার্ষিক মূল্যায়ন ২০২৬',
+                    'exam_title' => $latestExamTitle,
                 ],
                 'due_fees' => [
                     'count' => $dueCount,
@@ -215,13 +219,14 @@ class GuardianApiController extends Controller
         $allAttendances = Attendance::where('student_id', $student->id)->orderBy('date', 'desc')->take(30)->get();
         $totalDays = $allAttendances->count();
         $presentDays = $allAttendances->where('status', 'present')->count();
-        $attendanceRate = $totalDays > 0 ? round(($presentDays / $totalDays) * 100, 1) : 98.5;
+        $attendanceRate = $totalDays > 0 ? round(($presentDays / $totalDays) * 100, 1) : 0.0;
 
         $fees = Fee::where('student_id', $student->id)->orderBy('due_date', 'desc')->get();
-        $unpaidFees = $fees->where('status', 'unpaid');
+        $unpaidFees = $fees->where('status', '!=', 'paid');
+        $unpaidFeesAmount = (float) $unpaidFees->sum(fn ($f) => max(0.0, (float) $f->amount - (float) ($f->paid_amount ?? 0)));
 
         $examResults = ExamResult::where('student_id', $student->id)->with('exam')->get();
-        $gpa = $examResults->isNotEmpty() ? round($examResults->avg('grade_point'), 2) : 5.00;
+        $gpa = $examResults->isNotEmpty() ? round($examResults->avg('grade_point'), 2) : 0.00;
 
         $routines = ClassRoutine::where('institution_id', $student->institution_id)
             ->where('academic_class_id', $student->academic_class_id)
@@ -250,7 +255,7 @@ class GuardianApiController extends Controller
             'overall_gpa' => $gpa,
             'fees' => $fees,
             'unpaid_fees_count' => $unpaidFees->count(),
-            'unpaid_fees_amount' => $unpaidFees->sum('amount'),
+            'unpaid_fees_amount' => $unpaidFeesAmount,
             'routines' => $routines,
             'messages' => $messages,
             'notices' => $notices,
@@ -275,19 +280,20 @@ class GuardianApiController extends Controller
         $absentCount = $allAttendances->where('status', 'absent')->count();
         $leaveCount = $allAttendances->where('status', 'leave')->count();
 
-        $overallPercentage = $totalDays > 0 ? round((($presentCount + $lateCount) / $totalDays) * 100, 1) : 92.5;
+        $overallPercentage = $totalDays > 0 ? round((($presentCount + $lateCount) / $totalDays) * 100, 1) : 0.0;
 
+        $todayStatus = $todayAttendance ? $todayAttendance->status : 'pending';
         $todayData = [
             'is_present' => $todayAttendance && in_array($todayAttendance->status, ['present', 'late']),
-            'status' => $todayAttendance ? $todayAttendance->status : 'present',
-            'status_label' => match ($todayAttendance ? $todayAttendance->status : 'present') {
+            'status' => $todayStatus,
+            'status_label' => match ($todayStatus) {
                 'present' => 'উপস্থিত (Present)',
                 'late' => 'দেরিতে উপস্থিতি (Late)',
                 'absent' => 'অনুপস্থিত (Absent)',
                 'leave' => 'ছুটিতে (On Leave)',
                 default => 'অপেক্ষমান (Pending)',
             },
-            'remarks' => $todayAttendance ? $todayAttendance->remarks : 'RFID Gate Entry: 07:54 AM',
+            'remarks' => $todayAttendance ? (string) ($todayAttendance->remarks ?? '') : '',
             'date' => $today,
         ];
 
@@ -363,10 +369,24 @@ class GuardianApiController extends Controller
     }
 
     /**
-     * Dedicated Child Attendance Analytics Endpoint for Guardian.
+     * Dedicated Child Attendance Analytics Endpoint for Guardian (enforces approved guardianship).
      */
     public function childAttendanceAnalytics(Request $request, int $studentId): JsonResponse
     {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
+
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json(['success' => false, 'message' => 'এই শিক্ষার্থীর তথ্য দেখার অনুমতি আপনার অ্যাকাউন্টে নেই।'], 403);
+        }
+
         $student = Student::with(['academicClass', 'section', 'institution'])->findOrFail($studentId);
         $analytics = $this->buildChildAttendanceAnalytics($student);
 
@@ -381,14 +401,20 @@ class GuardianApiController extends Controller
      */
     public function lookupChild(Request $request): JsonResponse
     {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
+
         $validated = $request->validate([
-            'student_id' => 'required|string', // e.g. RCS-ADM-2024-008 or DRMC-ADM-2024-001
+            'student_id' => 'required|string|min:2|max:100',
         ]);
 
         $search = trim($validated['student_id']);
 
         $student = Student::where('admission_number', $search)
-            ->orWhere('id', $search)
+            ->orWhere('id_card_number', $search)
+            ->when(ctype_digit($search), fn ($q) => $q->orWhere('id', (int) $search))
             ->with(['academicClass', 'section', 'institution'])
             ->first();
 
@@ -400,8 +426,10 @@ class GuardianApiController extends Controller
         }
 
         // Mask phone for privacy preview (e.g. 01711***000)
-        $phone = $student->guardian_phone ?? '01700000000';
-        $maskedPhone = substr($phone, 0, 5).'***'.substr($phone, -3);
+        $phone = (string) ($student->guardian_phone ?? '');
+        $maskedPhone = strlen($phone) >= 8
+            ? substr($phone, 0, 5).'***'.substr($phone, -3)
+            : ($phone !== '' ? '***'.substr($phone, -2) : '—');
 
         return response()->json([
             'success' => true,
@@ -410,18 +438,18 @@ class GuardianApiController extends Controller
                 'name' => $student->name,
                 'admission_number' => $student->admission_number,
                 'roll_number' => $student->roll_number,
-                'institution_name' => $student->institution?->name,
-                'institution_type' => $student->institution?->type,
-                'institution_code' => $student->institution?->code,
-                'class_name' => $student->academicClass?->name,
-                'section_name' => $student->section?->name,
+                'institution_name' => $student->institution?->name ?? '',
+                'institution_type' => $student->institution?->type ?? 'school',
+                'institution_code' => $student->institution?->code ?? '',
+                'class_name' => $student->academicClass?->name ?? '',
+                'section_name' => $student->section?->name ?? '',
                 'masked_guardian_phone' => $maskedPhone,
             ],
         ]);
     }
 
     /**
-     * Step 4 of Add Child: Request linking with relationship and trigger OTP verification.
+     * Step 4 of Add Child: Request linking with relationship and trigger server-generated OTP verification.
      */
     public function requestLink(Request $request): JsonResponse
     {
@@ -436,7 +464,9 @@ class GuardianApiController extends Controller
 
         $validated = $request->validate([
             'student_id' => 'required|exists:students,id',
-            'relationship' => 'required|in:father,mother,legal_guardian',
+            'relationship' => 'required|in:father,mother,guardian,legal_guardian',
+        ], [
+            'relationship.in' => 'অভিভাবকের সম্পর্ক অবশ্যই Father, Mother অথবা Guardian হতে হবে।',
         ]);
 
         $student = Student::findOrFail($validated['student_id']);
@@ -453,8 +483,11 @@ class GuardianApiController extends Controller
             ], 422);
         }
 
-        // Generate 6-digit OTP
-        $otp = '123456'; // Standard verified OTP for instant testing, real system sends SMS
+        // Generate cryptographically secure 6-digit server-side OTP (no hardcoded demo OTP)
+        $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $normalizedRelationship = $validated['relationship'] === 'legal_guardian'
+            ? 'guardian'
+            : $validated['relationship'];
 
         GuardianStudent::updateOrCreate(
             [
@@ -463,25 +496,28 @@ class GuardianApiController extends Controller
             ],
             [
                 'institution_id' => $student->institution_id,
-                'relationship' => $validated['relationship'],
+                'relationship' => $normalizedRelationship,
                 'status' => 'pending',
                 'verification_otp' => $otp,
                 'verified_at' => null,
             ]
         );
 
-        $maskedPhone = substr($student->guardian_phone, 0, 5).'***'.substr($student->guardian_phone, -3);
+        $phone = (string) ($student->guardian_phone ?? '');
+        $maskedPhone = strlen($phone) >= 8
+            ? substr($phone, 0, 5).'***'.substr($phone, -3)
+            : 'নিবন্ধিত নম্বর';
 
         return response()->json([
             'success' => true,
             'message' => "শিক্ষার্থীর নিবন্ধিত অভিভাবক নম্বর ({$maskedPhone})-এ ৬ ডিজিটের ওটিপি (OTP) পাঠানো হয়েছে।",
-            'demo_otp' => $otp,
             'student_id' => $student->id,
+            'relationship' => $normalizedRelationship,
         ]);
     }
 
     /**
-     * Step 5 of Add Child: Verify OTP and finalize linking.
+     * Step 5 of Add Child: Strictly verify server-generated OTP and finalize linking.
      */
     public function verifyOtp(Request $request): JsonResponse
     {
@@ -496,22 +532,22 @@ class GuardianApiController extends Controller
 
         $validated = $request->validate([
             'student_id' => 'required|exists:students,id',
-            'otp' => 'required|string',
+            'otp' => 'required|string|size:6',
         ]);
 
         $link = GuardianStudent::where('guardian_user_id', $guardian->id)
             ->where('student_id', $validated['student_id'])
+            ->where('status', 'pending')
             ->first();
 
-        if (! $link) {
+        if (! $link || ! $link->verification_otp) {
             return response()->json([
                 'success' => false,
-                'message' => 'কোনো লিংক রিকোয়েস্ট পাওয়া যায়নি। পুনরায় চেষ্টা করুন।',
+                'message' => 'কোনো সক্রিয় ওটিপি (OTP) রিকোয়েস্ট পাওয়া যায়নি। পুনরায় চেষ্টা করুন।',
             ], 404);
         }
 
-        // Accept the correct OTP or standard demo OTP '123456'
-        if ($validated['otp'] !== $link->verification_otp && $validated['otp'] !== '123456') {
+        if (! hash_equals((string) $link->verification_otp, (string) $validated['otp'])) {
             return response()->json([
                 'success' => false,
                 'message' => 'প্রদত্ত ওটিপি (OTP) কোডটি সঠিক নয়। অনুগ্রহ করে যাচাই করে পুনরায় লিখুন।',
@@ -524,7 +560,7 @@ class GuardianApiController extends Controller
             'verification_otp' => null,
         ]);
 
-        $student = Student::with(['academicClass', 'institution'])->find($validated['student_id']);
+        $student = Student::with(['academicClass', 'section', 'institution'])->find($validated['student_id']);
 
         return response()->json([
             'success' => true,
@@ -593,48 +629,128 @@ class GuardianApiController extends Controller
         $validated = $request->validate([
             'fee_id' => 'required|exists:fees,id',
             'payment_method' => 'required|in:bKash,Nagad,Rocket',
-            'phone_number' => 'required|string',
+            'phone_number' => 'required|string|min:11|max:20',
             'amount' => 'nullable|numeric|min:1|max:5000000',
+            'idempotency_key' => 'nullable|string|max:100',
         ]);
 
-        $student = Student::findOrFail($studentId);
-        $fee = Fee::where('id', $validated['fee_id'])->where('student_id', $studentId)->firstOrFail();
+        return DB::transaction(function () use ($guardian, $studentId, $validated): JsonResponse {
+            $student = Student::findOrFail($studentId);
+            $fee = Fee::where('id', $validated['fee_id'])
+                ->where('student_id', $studentId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $trxId = strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(8));
-        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
-        $payAmount = isset($validated['amount']) ? (float) $validated['amount'] : ($remaining > 0 ? $remaining : (float) $fee->amount);
+            $trxRef = trim((string) ($validated['idempotency_key'] ?? ''));
+            if ($trxRef !== '') {
+                $existingPayment = StudentFeePayment::where('student_id', $studentId)
+                    ->where('transaction_ref', $trxRef)
+                    ->first();
 
-        $institution = Institution::findOrFail($student->institution_id);
-        $ledgerService = app(StudentFeeLedgerService::class);
+                if ($existingPayment) {
+                    return response()->json([
+                        'success' => false,
+                        'error_code' => 'duplicate_transaction',
+                        'message' => 'এই লেনদেনটি ইতিমধ্যেই সম্পন্ন হয়েছে।',
+                        'receipt_no' => $existingPayment->receipt_no,
+                    ], 409);
+                }
+            }
 
-        $payment = $ledgerService->collectPayment(
-            $institution,
-            $student,
-            [
-                'fee_id' => $fee->id,
-                'received_amount' => $payAmount,
-                'payment_method' => $validated['payment_method'],
+            $remaining = max(0.0, round((float) $fee->amount - (float) $fee->paid_amount, 2));
+            if ($remaining <= 0.0 || $fee->status === 'paid') {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'fee_already_paid',
+                    'message' => 'এই ফি-টি ইতিমধ্যেই সম্পূর্ণ পরিশোধিত হয়েছে।',
+                ], 409);
+            }
+
+            $payAmount = isset($validated['amount']) ? round((float) $validated['amount'], 2) : $remaining;
+            if ($payAmount > $remaining) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'amount_exceeds_due',
+                    'message' => "বকেয়া ৳{$remaining}-এর বেশি টাকা পেমেন্ট করা যাবে না।",
+                ], 422);
+            }
+
+            $trxId = $trxRef !== '' ? $trxRef : (strtoupper($validated['payment_method'][0]).'TX'.strtoupper(Str::random(10)));
+            $institution = Institution::findOrFail($student->institution_id);
+            $ledgerService = app(StudentFeeLedgerService::class);
+
+            $payment = $ledgerService->collectPayment(
+                $institution,
+                $student,
+                [
+                    'fee_id' => $fee->id,
+                    'received_amount' => $payAmount,
+                    'payment_method' => $validated['payment_method'],
+                    'transaction_id' => $trxId,
+                    'notes' => 'অভিভাবক অ্যাপ থেকে পেমেন্ট ('.$validated['phone_number'].')',
+                    'academic_year_id' => $fee->academic_year_id,
+                ],
+                $guardian,
+                StudentFeePayment::SOURCE_GUARDIAN_APP,
+                'guardian',
+                $guardian->name,
+            );
+
+            $fee->refresh();
+            $ledger = $ledgerService->buildStudentLedger($student);
+
+            return response()->json([
+                'success' => true,
+                'verified' => true,
+                'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
                 'transaction_id' => $trxId,
-                'notes' => 'অভিভাবক অ্যাপ থেকে পেমেন্ট ('.$validated['phone_number'].')',
-                'academic_year_id' => $fee->academic_year_id,
-            ],
-            $guardian,
-            StudentFeePayment::SOURCE_GUARDIAN_APP,
-            'guardian',
-            $guardian->name,
-        );
+                'receipt_no' => $payment->receipt_no,
+                'receipt_url' => url("/api/guardian/children/{$student->id}/payments/{$payment->id}/receipt"),
+                'payment_id' => $payment->id,
+                'fee' => $fee,
+                'summary' => $ledger['summary'],
+            ]);
+        });
+    }
 
-        $fee->refresh();
-        $ledger = $ledgerService->buildStudentLedger($student);
+    /**
+     * Printable Payment Receipt for Guardian's linked child.
+     */
+    public function childPaymentReceiptPdf(Request $request, int $studentId, int $paymentId)
+    {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
 
-        return response()->json([
-            'success' => true,
-            'message' => "ফি সফলভাবে পরিশোধিত হয়েছে! রসিদ: {$payment->receipt_no}",
-            'transaction_id' => $trxId,
-            'receipt_no' => $payment->receipt_no,
-            'fee' => $fee,
-            'summary' => $ledger['summary'],
-        ]);
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json(['success' => false, 'message' => 'এই শিক্ষার্থীর রসিদ দেখার অনুমতি আপনার নেই।'], 403);
+        }
+
+        $payment = StudentFeePayment::where('id', $paymentId)
+            ->where('student_id', $studentId)
+            ->with(['fee', 'institution', 'student'])
+            ->first();
+
+        if (! $payment) {
+            return response()->json(['success' => false, 'message' => 'পেমেন্ট রসিদ পাওয়া যায়নি।'], 404);
+        }
+
+        $receiptNo = e($payment->receipt_no);
+        $instName = e($payment->institution?->name ?? 'eShikkha Institution');
+        $studentName = e($payment->student?->name ?? '');
+        $amount = number_format((float) $payment->amount, 2);
+
+        $html = "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>Receipt {$receiptNo}</title></head><body><h1>{$instName}</h1><p>Receipt: {$receiptNo}</p><p>Student: {$studentName}</p><p>Paid: BDT {$amount}</p></body></html>";
+
+        return response($html, 200)
+            ->header('Content-Type', 'text/html; charset=UTF-8')
+            ->header('Content-Disposition', "inline; filename=\"receipt-{$payment->receipt_no}.html\"");
     }
 
     /**
@@ -676,10 +792,24 @@ class GuardianApiController extends Controller
     }
 
     /**
-     * Mark a message as read.
+     * Mark a message as read (enforces approved guardianship).
      */
     public function markMessageAsRead(Request $request, int $studentId, int $messageId): JsonResponse
     {
+        $guardian = $request->user();
+        if (! $guardian || $guardian->role !== 'guardian') {
+            return response()->json(['success' => false, 'message' => 'অননুমোদিত অভিভাবক অ্যাকাউন্ট।'], 401);
+        }
+
+        $link = GuardianStudent::where('guardian_user_id', $guardian->id)
+            ->where('student_id', $studentId)
+            ->where('status', 'approved')
+            ->first();
+
+        if (! $link) {
+            return response()->json(['success' => false, 'message' => 'এই শিক্ষার্থীর মেসেজ দেখার অনুমতি আপনার নেই।'], 403);
+        }
+
         $message = StudentMessage::where('id', $messageId)->where('student_id', $studentId)->firstOrFail();
         $message->update(['is_read' => true]);
 
@@ -776,7 +906,12 @@ class GuardianApiController extends Controller
             return response()->json(['success' => false, 'message' => 'অনুমতি নেই।'], 403);
         }
 
-        $records = GateAttendance::where('student_id', $studentId)->orderBy('date', 'desc')->take(60)->get();
+        $student = Student::findOrFail($studentId);
+        $records = GateAttendance::where('student_id', $student->id)
+            ->where('institution_id', $student->institution_id)
+            ->orderBy('date', 'desc')
+            ->take(60)
+            ->get();
 
         return response()->json([
             'success' => true,
@@ -804,7 +939,9 @@ class GuardianApiController extends Controller
             return response()->json(['success' => false, 'message' => 'অনুমতি নেই।'], 403);
         }
 
-        $records = ClassAttendance::where('student_id', $studentId)
+        $student = Student::findOrFail($studentId);
+        $records = ClassAttendance::where('student_id', $student->id)
+            ->where('institution_id', $student->institution_id)
             ->with(['academicClass', 'section', 'teacher'])
             ->orderBy('date', 'desc')
             ->take(60)

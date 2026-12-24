@@ -29,6 +29,7 @@ class AppLanguage {
       _langCacheKey,
       {'lang': langCode},
       label: langCode == 'bn' ? 'অ্যাপের ভাষা (বাংলা)' : 'App Language (English)',
+      permanent: true,
     );
   }
 
@@ -108,7 +109,7 @@ class AppStrings {
       'add_child_title': 'Add New Child to Account',
       'add_child_step1': 'Step 1: Enter Student ID',
       'add_child_step1_desc': 'Enter the admission number or student ID provided by the institution.',
-      'enter_student_id': 'Enter Student ID (e.g. RCS-ADM-2024-008)',
+      'enter_student_id': 'Enter Student Admission Number / ID',
       'lookup_button': 'Lookup & Verify Student',
       'add_child_step2': 'Step 2: Institution Preview',
       'preview_desc': 'Verify institution and student details before requesting approval.',
@@ -418,7 +419,7 @@ class AppStrings {
       'add_child_title': 'নতুন সন্তান যুক্ত করার ফরম',
       'add_child_step1': 'ধাপ ১: স্টুডেন্ট আইডি লিখুন',
       'add_child_step1_desc': 'প্রতিষ্ঠানের দেওয়া ভর্তি নম্বর বা স্টুডেন্ট আইডি লিখুন।',
-      'enter_student_id': 'স্টুডেন্ট আইডি লিখুন (যেমন: RCS-ADM-2024-008)',
+      'enter_student_id': 'শিক্ষার্থীর Admission Number / আইডি লিখুন',
       'lookup_button': 'শিক্ষার্থী ও প্রতিষ্ঠান তথ্য আনুন',
       'add_child_step2': 'ধাপ ২: প্রতিষ্ঠান ও শিক্ষার্থীর তথ্য',
       'preview_desc': 'প্রতিষ্ঠান ও শিক্ষার্থীর তথ্য যাচাই করে নিশ্চিত হোন।',

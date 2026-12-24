@@ -50,6 +50,19 @@ class _GuardianNotificationScreenState extends State<GuardianNotificationScreen>
       _notifications.map((e) => e.toJson()).toList(),
       label: 'অভিভাবক নোটিফিকেশন',
     );
+    if (mounted && ApiService.lastNotificationReadPendingSync) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFFD97706),
+          content: Text(
+            AppLanguage.isBangla
+                ? 'অফলাইনে পঠিত চিহ্নিত হয়েছে (Pending Sync)। ইন্টারনেট এলে সিঙ্ক হবে।'
+                : 'Marked read offline (Pending Sync). Will sync when online.',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _markAllRead() async {

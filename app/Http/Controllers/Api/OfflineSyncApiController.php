@@ -35,7 +35,7 @@ class OfflineSyncApiController extends Controller
             'operations' => ['required', 'array', 'min:1', 'max:100'],
             'operations.*.client_mutation_id' => ['required', 'string', 'max:120'],
             'operations.*.entity_type' => ['required', 'string', 'max:64'],
-            'operations.*.operation' => ['nullable', 'string', 'in:create,update,upsert'],
+            'operations.*.operation' => ['nullable', 'string', 'in:create,update,upsert,delete'],
             'operations.*.client_updated_at' => ['nullable', 'string'],
             'operations.*.base_version_at' => ['nullable', 'string'],
             'operations.*.payload' => ['required', 'array'],
@@ -78,7 +78,11 @@ class OfflineSyncApiController extends Controller
         $validated = $request->validate([
             'operations' => ['required', 'array', 'min:1', 'max:100'],
             'operations.*.client_mutation_id' => ['required', 'string', 'max:120'],
-            'operations.*.entity_type' => ['required', 'string', 'in:homework_submission,student_leave'],
+            'operations.*.entity_type' => [
+                'required',
+                'string',
+                'in:homework_submission,student_leave,student_notification_read,notice_read,study_progress_update,exam_prep_update',
+            ],
             'operations.*.operation' => ['nullable', 'string', 'in:create,update,upsert'],
             'operations.*.client_updated_at' => ['nullable', 'string'],
             'operations.*.base_version_at' => ['nullable', 'string'],

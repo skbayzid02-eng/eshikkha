@@ -30,7 +30,7 @@ import 'student_profile_tab.dart';
 class StudentDashboardScreen extends StatefulWidget {
   final int studentId;
 
-  const StudentDashboardScreen({super.key, this.studentId = 2});
+  const StudentDashboardScreen({super.key, this.studentId = 0});
 
   @override
   State<StudentDashboardScreen> createState() => _StudentDashboardScreenState();
@@ -51,14 +51,18 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   List<StudySubjectItem> _studySubjects = [];
   List<PracticalLabItem> _practicals = [];
   Map<String, dynamic>? _profileHub;
-  double _dueFeesAmount = 3500.0;
+  double _dueFeesAmount = 0.0;
   List<Map<String, dynamic>> _profileRecentFees = [];
-  String _todayAttendanceStatus = 'present';
-  String _todayAttendanceRemarks = 'RFID Gate Entry: 07:54 AM';
-  double _attendancePercentage = 96.4;
-  double _overallPercentage = 58.0;
+  String _todayAttendanceStatus = 'not_marked';
+  String _todayAttendanceRemarks = '';
+  double _attendancePercentage = 0.0;
+  double _overallPercentage = 0.0;
+  String? _loadError;
   Timer? _pushPollTimer;
   int _lastPushId = 0;
+
+  int get _effectiveStudentId =>
+      widget.studentId > 0 ? widget.studentId : ApiService.currentStudentId;
 
   @override
   void initState() {
@@ -67,6 +71,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       tokenProvider: () => ApiService.currentAuthToken,
       baseUrlProvider: () => ApiService.studentBaseUrl,
     );
+    unawaited(ApiService.validateSession());
     _loadData();
     _initRealtimePush();
   }
@@ -171,9 +176,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ClassNoticeScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
-          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          className: _profile?.className ?? '',
+          sectionName: _profile?.sectionName ?? '',
           initialFallbackNotices: _notices,
         ),
       ),
@@ -184,8 +189,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ExamHubScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          className: _profile?.className ?? '',
           examSchedules: _examSchedules,
           initialTab: initialTab,
         ),
@@ -197,8 +202,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => StudyProgressScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          className: _profile?.className ?? '',
           subjects: _studySubjects,
         ),
       ),
@@ -209,9 +214,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TeacherInfoScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
-          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          className: _profile?.className ?? '',
+          sectionName: _profile?.sectionName ?? '',
         ),
       ),
     );
@@ -221,10 +226,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ClassDiscussionScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          studentName: _profile?.name ?? 'তানভীর আহমেদ',
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
-          sectionName: _profile?.sectionName ?? 'বিজ্ঞান-১',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          studentName: _profile?.name ?? '',
+          className: _profile?.className ?? '',
+          sectionName: _profile?.sectionName ?? '',
         ),
       ),
     );
@@ -234,8 +239,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DownloadCenterScreen(
-          studentId: _profile?.id ?? widget.studentId,
-          className: _profile?.className ?? 'একাদশ শ্রেণি',
+          studentId: _profile?.id ?? _effectiveStudentId,
+          className: _profile?.className ?? '',
         ),
       ),
     );
@@ -559,70 +564,111 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
-  Future<void> _loadData() async {
-    final data = await ApiService.getStudentPortalData(studentId: widget.studentId);
-    final profileHubData = await ApiService.getStudentProfileHub(studentId: widget.studentId);
-    final classReportsData = await ApiService.getStudentClassReports(studentId: widget.studentId);
-
-    if (mounted) {
-      final profJson = (data['profile'] ?? data['student']) as Map<String, dynamic>? ?? {};
-      final attJson = (data['dashboard']?['attendance'] ?? data['attendance']) as Map<String, dynamic>? ?? {};
-      final hwData = data['homework'];
-      final hwList = (hwData is Map ? (hwData['homeworks'] ?? hwData['items']) : hwData) as List? ?? [];
-      final rtData = data['routine'];
-      final rtList = (rtData is Map ? (rtData['all_routines'] ?? rtData['items']) : rtData) as List? ?? [];
-      final exData = data['exam_routine'] ?? data['exam_schedule'];
-      final exList = (exData is Map ? (exData['exam_schedules'] ?? exData['items']) : exData) as List? ?? [];
-      final resJson = (data['results'] ?? data['dashboard']?['results_summary']) as Map<String, dynamic>? ?? {};
-      final termList = (resJson['terms'] ?? data['terms']) as List? ?? [];
-      final msgData = data['messages'];
-      final msgList = (msgData is Map ? (msgData['messages'] ?? msgData['items']) : msgData) as List? ?? [];
-      final notData = data['notices'];
-      final notList = (notData is Map ? (notData['notices'] ?? notData['items']) : notData) as List? ?? [];
-      final studyJson = data['study'] as Map<String, dynamic>? ?? {};
-      final subList = studyJson['subjects'] as List? ?? [];
-      final pracList = studyJson['practicals'] as List? ?? [];
-
-      final profileObj = StudentProfile.fromJson(profJson);
-      final initialLevel = ApiService.resolveClassLevel(profileObj.className);
-      final textbooks = await ApiService.getTextbooks(
-        className: profileObj.className,
-        classLevel: initialLevel,
-        group: profileObj.group,
-        studentId: widget.studentId,
-      );
-
+  Future<void> _loadData({bool forceRefresh = false}) async {
+    if (!forceRefresh && _profile == null && mounted) {
       setState(() {
-        _profileHub = profileHubData;
-        final feesMap = profileHubData['fees_and_payments'] as Map<String, dynamic>? ?? {};
-        _dueFeesAmount = (feesMap['due_amount'] as num?)?.toDouble() ?? 3500.0;
-        final historyList = feesMap['recent_history'] as List? ?? [];
-        _profileRecentFees = historyList.map((e) => Map<String, dynamic>.from(e)).toList();
-
-        _profile = profileObj;
-        _textbooks = textbooks;
-        _todayAttendanceStatus = attJson['today_status'] ?? 'present';
-        _todayAttendanceRemarks = attJson['today_remarks'] ?? 'RFID Gate Entry: 07:54 AM';
-        _attendancePercentage = (attJson['percentage'] as num?)?.toDouble() ?? 96.4;
-        _overallPercentage = (resJson['overall_percentage'] as num?)?.toDouble() ?? 58.0;
-
-        _homeworks = hwList.map((e) => HomeworkItem.fromJson(e)).toList();
-        final crList = (classReportsData['reports'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
-        _classReports = crList.map((e) => ClassReportItem.fromJson(e)).toList();
-        _routines = rtList.map((e) => RoutineItem.fromJson(e)).toList();
-        _examSchedules = exList.map((e) => ExamScheduleItem.fromJson(e)).toList();
-        _examTerms = termList.map((e) => ExamTerm.fromJson(e)).toList();
-        _messages = msgList.map((e) => Map<String, dynamic>.from(e)).toList();
-        _notices = notList.map((e) => Map<String, dynamic>.from(e)).toList();
-        _studySubjects = subList.isNotEmpty
-            ? subList.map((e) => StudySubjectItem.fromJson(e)).toList()
-            : _buildDefaultStudySubjects();
-        _practicals = pracList.isNotEmpty
-            ? pracList.map((e) => PracticalLabItem.fromJson(e)).toList()
-            : _buildDefaultPracticals();
-        _isLoading = false;
+        _isLoading = true;
+        _loadError = null;
       });
     }
+
+    final sid = _effectiveStudentId;
+    final data = await ApiService.getStudentPortalData(
+      studentId: sid,
+      forceRefresh: forceRefresh,
+    );
+    final profileHubData = await ApiService.getStudentProfileHub(
+      studentId: sid,
+      forceRefresh: forceRefresh,
+    );
+    final classReportsData = await ApiService.getStudentClassReports(studentId: sid);
+
+    if (!mounted) return;
+
+    if (data['success'] != true) {
+      final errMsg = data['message']?.toString() ??
+          (AppLanguage.isBangla
+              ? 'ড্যাশবোর্ডের তথ্য লোড করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
+              : 'Could not load dashboard data. Please check your connection and retry.');
+      setState(() {
+        _isLoading = false;
+        _loadError = errMsg;
+      });
+      if (_profile != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(errMsg),
+          ),
+        );
+      }
+      return;
+    }
+
+    final profJson = (data['profile'] ?? data['student']) as Map<String, dynamic>? ?? {};
+    final dashboardJson = data['dashboard'] is Map<String, dynamic>
+        ? data['dashboard'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final attJson = (dashboardJson['attendance'] ?? data['attendance']) as Map<String, dynamic>? ?? {};
+    final hwData = data['homework'];
+    final hwList = (hwData is Map ? (hwData['homeworks'] ?? hwData['items']) : hwData) as List? ?? [];
+    final rtData = data['routine'];
+    final rtList = (rtData is Map ? (rtData['all_routines'] ?? rtData['items']) : rtData) as List? ?? [];
+    final exData = data['exam_routine'] ?? data['exam_schedule'];
+    final exList = (exData is Map ? (exData['exam_schedules'] ?? exData['items']) : exData) as List? ?? [];
+    final resJson = (data['results'] ?? dashboardJson['results_summary']) as Map<String, dynamic>? ?? {};
+    final termList = (resJson['terms'] ?? data['terms']) as List? ?? [];
+    final msgData = data['messages'];
+    final msgList = (msgData is Map ? (msgData['messages'] ?? msgData['items']) : msgData) as List? ?? [];
+    final notData = data['notices'];
+    final notList = (notData is Map ? (notData['notices'] ?? notData['items']) : notData) as List? ?? [];
+    final studyJson = data['study'] as Map<String, dynamic>? ?? {};
+    final subList = studyJson['subjects'] as List? ?? [];
+    final pracList = studyJson['practicals'] as List? ?? [];
+
+    final profileObj = StudentProfile.fromJson(profJson);
+    final initialLevel = ApiService.resolveClassLevel(profileObj.className);
+    final textbooks = await ApiService.getTextbooks(
+      className: profileObj.className,
+      classLevel: initialLevel,
+      group: profileObj.group,
+      studentId: sid,
+    );
+
+    if (!mounted) return;
+
+    final feesMap = profileHubData['fees_and_payments'] as Map<String, dynamic>? ?? {};
+    final dashFeesMap = dashboardJson['fees_summary'] as Map<String, dynamic>? ?? {};
+    final resolvedDueFees = (feesMap['due_amount'] as num?)?.toDouble() ??
+        (dashFeesMap['due_amount'] as num?)?.toDouble() ??
+        0.0;
+    final historyList = feesMap['recent_history'] as List? ?? [];
+
+    setState(() {
+      _loadError = null;
+      _profileHub = profileHubData['success'] == true ? profileHubData : null;
+      _dueFeesAmount = resolvedDueFees;
+      _profileRecentFees = historyList.map((e) => Map<String, dynamic>.from(e)).toList();
+
+      _profile = profileObj;
+      _textbooks = textbooks;
+      _todayAttendanceStatus = (attJson['today_status'] ?? 'not_marked').toString();
+      _todayAttendanceRemarks = (attJson['today_remarks'] ?? '').toString();
+      _attendancePercentage = (attJson['percentage'] as num?)?.toDouble() ?? 0.0;
+      _overallPercentage = (resJson['overall_percentage'] as num?)?.toDouble() ?? 0.0;
+
+      _homeworks = hwList.map((e) => HomeworkItem.fromJson(e)).toList();
+      final crList = (classReportsData['reports'] as List?)?.whereType<Map<String, dynamic>>().toList() ?? [];
+      _classReports = crList.map((e) => ClassReportItem.fromJson(e)).toList();
+      _routines = rtList.map((e) => RoutineItem.fromJson(e)).toList();
+      _examSchedules = exList.map((e) => ExamScheduleItem.fromJson(e)).toList();
+      _examTerms = termList.map((e) => ExamTerm.fromJson(e)).toList();
+      _messages = msgList.map((e) => Map<String, dynamic>.from(e)).toList();
+      _notices = notList.map((e) => Map<String, dynamic>.from(e)).toList();
+      _studySubjects = subList.map((e) => StudySubjectItem.fromJson(e)).toList();
+      _practicals = pracList.map((e) => PracticalLabItem.fromJson(e)).toList();
+      _isLoading = false;
+    });
   }
 
   bool get _isClass1 {
@@ -638,152 +684,6 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         name.contains('class 1 (') ||
         name.contains('প্রথম') ||
         name.contains('১ম');
-  }
-
-  List<StudySubjectItem> _buildDefaultStudySubjects() {
-    return [
-      StudySubjectItem(
-        id: 1,
-        name: 'Higher Mathematics',
-        banglaName: 'উচ্চতর গণিত',
-        code: 'HM-265',
-        chaptersCount: 10,
-        completedChapters: 7,
-        progress: 70,
-        teacherName: 'মুহাম্মদ রফিকুল ইসলাম',
-        teacherDesignation: 'সিনিয়র সহকারী শিক্ষক',
-        room: 'Room 301',
-        colorTheme: 'blue',
-        icon: 'calculate_rounded',
-        materialsCount: 14,
-        topics: ['Matrix & Determinants', 'Vectors', 'Differentiation', 'Integration', 'Coordinate Geometry'],
-      ),
-      StudySubjectItem(
-        id: 2,
-        name: 'Physics',
-        banglaName: 'পদার্থবিজ্ঞান',
-        code: 'PHY-174',
-        chaptersCount: 10,
-        completedChapters: 6,
-        progress: 60,
-        teacherName: 'ড. আহসান হাবীব',
-        teacherDesignation: 'সহযোগী অধ্যাপক',
-        room: 'Lab 2',
-        colorTheme: 'orange',
-        icon: 'bolt_rounded',
-        materialsCount: 12,
-        topics: ['Vector Mechanics', 'Work, Power & Energy', 'Gravitation & Gravity'],
-      ),
-      StudySubjectItem(
-        id: 3,
-        name: 'Chemistry',
-        banglaName: 'রসায়ন',
-        code: 'CHEM-176',
-        chaptersCount: 8,
-        completedChapters: 5,
-        progress: 62,
-        teacherName: 'মোঃ মোখলেসুর রহমান',
-        teacherDesignation: 'সহকারী অধ্যাপক',
-        room: 'Lab 1',
-        colorTheme: 'emerald',
-        icon: 'science_rounded',
-        materialsCount: 10,
-        topics: ['Qualitative Chemistry', 'Periodic Table', 'Chemical Changes'],
-      ),
-      StudySubjectItem(
-        id: 4,
-        name: 'English',
-        banglaName: 'ইংরেজি',
-        code: 'ENG-107',
-        chaptersCount: 12,
-        completedChapters: 9,
-        progress: 75,
-        teacherName: 'মিসেস ফারহানা আক্তার',
-        teacherDesignation: 'প্রভাষক',
-        room: 'Room 301',
-        colorTheme: 'purple',
-        icon: 'menu_book_rounded',
-        materialsCount: 16,
-        topics: ['Reading Skills', 'Grammar in Context', 'Writing Formal Letters & Essays'],
-      ),
-      StudySubjectItem(
-        id: 5,
-        name: 'ICT',
-        banglaName: 'তথ্য ও যোগাযোগ প্রযুক্তি (ICT)',
-        code: 'ICT-275',
-        chaptersCount: 6,
-        completedChapters: 5,
-        progress: 83,
-        teacherName: 'প্রকৌশলী তানভীর আহমেদ',
-        teacherDesignation: 'আইসিটি ইনস্ট্রাক্টর',
-        room: 'Computer Lab',
-        colorTheme: 'teal',
-        icon: 'computer_rounded',
-        materialsCount: 18,
-        topics: ['Database Management', 'Web Design & HTML', 'C Programming', 'Digital Bangladesh & AI'],
-      ),
-      StudySubjectItem(
-        id: 6,
-        name: 'Biology',
-        banglaName: 'জীববিজ্ঞান',
-        code: 'BIO-178',
-        chaptersCount: 12,
-        completedChapters: 7,
-        progress: 58,
-        teacherName: 'ড. নাসরিন জাহান',
-        teacherDesignation: 'সহযোগী অধ্যাপক',
-        room: 'Biology Lab',
-        colorTheme: 'blue',
-        icon: 'biotech_rounded',
-        materialsCount: 11,
-        topics: ['Cell Structure', 'Plant Physiology', 'Genetics & Evolution'],
-      ),
-    ];
-  }
-
-  List<PracticalLabItem> _buildDefaultPracticals() {
-    return [
-      PracticalLabItem(
-        id: 1,
-        title: 'Organic Compounds Synthesis',
-        banglaTitle: 'জৈব যৌগ সংশ্লেষণ',
-        subject: 'Chemistry',
-        experimentsCount: 6,
-        labRoom: 'Lab 1',
-        icon: 'science_rounded',
-        colorTheme: 'teal',
-      ),
-      PracticalLabItem(
-        id: 2,
-        title: 'Youngs Modulus Experiment',
-        banglaTitle: 'ইয়ং-এর গুণাঙ্ক নির্ণয়',
-        subject: 'Physics',
-        experimentsCount: 8,
-        labRoom: 'Lab 2',
-        icon: 'bolt_rounded',
-        colorTheme: 'orange',
-      ),
-      PracticalLabItem(
-        id: 3,
-        title: 'Plant Tissue Cell Division',
-        banglaTitle: 'কোষ বিভাজন পরীক্ষণ',
-        subject: 'Biology',
-        experimentsCount: 5,
-        labRoom: 'Bio Lab',
-        icon: 'biotech_rounded',
-        colorTheme: 'blue',
-      ),
-      PracticalLabItem(
-        id: 4,
-        title: 'SQL Database Connectivity',
-        banglaTitle: 'এসকিউএল ডাটাবেজ প্র্যাক্টিক্যাল',
-        subject: 'ICT',
-        experimentsCount: 10,
-        labRoom: 'PC Lab 3',
-        icon: 'computer_rounded',
-        colorTheme: 'purple',
-      ),
-    ];
   }
 
   void _openDrawerMenu() {
@@ -817,7 +717,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                       ),
                     ),
                     title: Text(AppStrings.tr('student_view'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(_profile?.name ?? 'Tanvir Ahmed'),
+                    subtitle: Text(_profile?.name.isNotEmpty == true ? _profile!.name : AppLanguage.t('Student', 'শিক্ষার্থী')),
                     trailing: const Icon(Icons.check_circle, color: Color(0xFF2563EB)),
                   ),
                   const Divider(),
@@ -843,8 +743,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                         context,
                         MaterialPageRoute(
                           builder: (_) => AcademicDetailsScreen(
-                            studentId: _profile?.id ?? widget.studentId,
-                            studentName: _profile?.name ?? 'Tanvir Ahmed',
+                            studentId: _profile?.id ?? _effectiveStudentId,
+                            studentName: _profile?.name ?? '',
                           ),
                         ),
                       );
@@ -1024,94 +924,187 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
+  Widget _buildLoadingState() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(color: Color(0xFF5B4DF6)),
+          const SizedBox(height: 16),
+          Text(
+            AppLanguage.isBangla
+                ? 'শিক্ষার্থীর ড্যাশবোর্ড লোড হচ্ছে...'
+                : 'Loading student dashboard...',
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF475569),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 400),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Icon(Icons.cloud_off_rounded, size: 32, color: Color(0xFFDC2626)),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                AppLanguage.isBangla ? 'ড্যাশবোর্ডের তথ্য পাওয়া যায়নি' : 'Dashboard Data Unavailable',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _loadError ??
+                    (AppLanguage.isBangla
+                        ? 'সার্ভার থেকে শিক্ষার্থীর তথ্য লোড করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
+                        : 'Could not load student data from server. Please check your connection and try again.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => _loadData(forceRefresh: true),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(AppLanguage.isBangla ? 'আবার চেষ্টা করুন' : 'Retry'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF5B4DF6),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: AppLanguage.current,
       builder: (context, lang, _) {
-        return Scaffold(
+        return PopScope(
+          canPop: _currentIndex == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _currentIndex != 0) {
+              setState(() => _currentIndex = 0);
+            }
+          },
+          child: Scaffold(
           backgroundColor: const Color(0xFFF8FAFC),
           body: _isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : SafeArea(
-                  child: Column(
-                    children: [
-                      StudentOfflineSyncBanner(onTapDetails: _openSyncStatus),
-                      Expanded(
-                        child: IndexedStack(
-                          index: _currentIndex,
-                          children: [
-                            StudentHomeTab(
-                              profile: _profile,
-                              isClass1: _isClass1,
-                              textbooks: _textbooks,
-                              homeworks: _homeworks,
-                              messages: _messages,
-                              todayAttendanceStatus: _todayAttendanceStatus,
-                              todayAttendanceRemarks: _todayAttendanceRemarks,
-                              attendancePercentage: _attendancePercentage,
-                              onRefresh: _loadData,
-                              onOpenDrawer: _openDrawerMenu,
-                              onOpenMessages: _openNotificationAndChat,
-                              onOpenSettings: _openSettings,
-                              onOpenQrCode: _openQrCodeScreen,
-                              onOpenClassNotice: _openClassNotice,
-                              onOpenFeesLedger: _openFeesLedger,
-                              onOpenExamCountdown: () => _openExamHub(initialTab: 0),
-                              onOpenExamPrep: () => _openExamHub(initialTab: 1),
-                              onOpenStudyProgress: _openStudyProgress,
-                              onOpenTeacherInfo: _openTeacherInfo,
-                              onOpenClassDiscussion: _openClassDiscussion,
-                              onOpenDownloadCenter: _openDownloadCenter,
-                              onOpenSyncStatus: _openSyncStatus,
-                              onOpenGuardianNotifications: _openGuardianNotifications,
-                              onHomeworkTap: _openHomeworkSubmissionModal,
-                              onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
+              ? _buildLoadingState()
+              : (_loadError != null && _profile == null)
+                  ? SafeArea(child: _buildErrorEmptyState())
+                  : SafeArea(
+                      child: Column(
+                        children: [
+                          StudentOfflineSyncBanner(onTapDetails: _openSyncStatus),
+                          Expanded(
+                            child: IndexedStack(
+                              index: _currentIndex,
+                              children: [
+                                StudentHomeTab(
+                                  profile: _profile,
+                                  isClass1: _isClass1,
+                                  textbooks: _textbooks,
+                                  homeworks: _homeworks,
+                                  messages: _messages,
+                                  todayAttendanceStatus: _todayAttendanceStatus,
+                                  todayAttendanceRemarks: _todayAttendanceRemarks,
+                                  attendancePercentage: _attendancePercentage,
+                                  onRefresh: () => _loadData(forceRefresh: true),
+                                  onOpenDrawer: _openDrawerMenu,
+                                  onOpenMessages: _openNotificationAndChat,
+                                  onOpenSettings: _openSettings,
+                                  onOpenQrCode: _openQrCodeScreen,
+                                  onOpenClassNotice: _openClassNotice,
+                                  onOpenFeesLedger: _openFeesLedger,
+                                  onOpenExamCountdown: () => _openExamHub(initialTab: 0),
+                                  onOpenExamPrep: () => _openExamHub(initialTab: 1),
+                                  onOpenStudyProgress: _openStudyProgress,
+                                  onOpenTeacherInfo: _openTeacherInfo,
+                                  onOpenClassDiscussion: _openClassDiscussion,
+                                  onOpenDownloadCenter: _openDownloadCenter,
+                                  onOpenSyncStatus: _openSyncStatus,
+                                  onOpenGuardianNotifications: _openGuardianNotifications,
+                                  onHomeworkTap: _openHomeworkSubmissionModal,
+                                  onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
+                                ),
+                                StudentStudyTab(
+                                  profile: _profile,
+                                  studySubjects: _studySubjects,
+                                  homeworks: _homeworks,
+                                  classReports: _classReports,
+                                  practicals: _practicals,
+                                  routines: _routines,
+                                  examSchedules: _examSchedules,
+                                  textbooks: _textbooks,
+                                ),
+                                StudentAttendanceTab(
+                                  studentId: _profile?.id ?? _effectiveStudentId,
+                                  studentName: _profile?.name ?? '',
+                                ),
+                                StudentResultsTab(
+                                  profile: _profile,
+                                  studentId: _profile?.id ?? _effectiveStudentId,
+                                  overallPercentage: _overallPercentage,
+                                  examTerms: _examTerms,
+                                  examSchedules: _examSchedules,
+                                ),
+                                StudentProfileTab(
+                                  profile: _profile,
+                                  profileHub: _profileHub,
+                                  studentId: _profile?.id ?? _effectiveStudentId,
+                                  isClass1: _isClass1,
+                                  notices: _notices,
+                                  messages: _messages,
+                                  dueFeesAmount: _dueFeesAmount,
+                                  recentFees: _profileRecentFees,
+                                  onFeePaid: (due, history) {
+                                    setState(() {
+                                      _dueFeesAmount = due;
+                                      _profileRecentFees.insert(0, history);
+                                    });
+                                  },
+                                ),
+                              ],
                             ),
-                            StudentStudyTab(
-                              profile: _profile,
-                              studySubjects: _studySubjects,
-                              homeworks: _homeworks,
-                              classReports: _classReports,
-                              practicals: _practicals,
-                              routines: _routines,
-                              examSchedules: _examSchedules,
-                              textbooks: _textbooks,
-                            ),
-                            StudentAttendanceTab(
-                              studentId: _profile?.id ?? widget.studentId,
-                              studentName: _profile?.name ?? 'Tanvir Ahmed',
-                            ),
-                            StudentResultsTab(
-                              profile: _profile,
-                              studentId: _profile?.id ?? widget.studentId,
-                              overallPercentage: _overallPercentage,
-                              examTerms: _examTerms,
-                              examSchedules: _examSchedules,
-                            ),
-                            StudentProfileTab(
-                              profile: _profile,
-                              profileHub: _profileHub,
-                              studentId: _profile?.id ?? widget.studentId,
-                              isClass1: _isClass1,
-                              notices: _notices,
-                              messages: _messages,
-                              dueFeesAmount: _dueFeesAmount,
-                              recentFees: _profileRecentFees,
-                              onFeePaid: (due, history) {
-                                setState(() {
-                                  _dueFeesAmount = due;
-                                  _profileRecentFees.insert(0, history);
-                                });
-                              },
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
           bottomNavigationBar: _buildBottomNav(),
+          ),
         );
       },
     );

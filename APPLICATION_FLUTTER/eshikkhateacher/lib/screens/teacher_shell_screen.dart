@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../localization/teacher_language.dart';
@@ -9,6 +8,7 @@ import '../models/activity_models.dart';
 import '../models/ai_insight_model.dart';
 import '../services/offline_sync_manager.dart';
 import '../services/teacher_api_service.dart';
+import '../services/teacher_push_service.dart';
 import '../widgets/offline_sync_banner.dart';
 import 'notification_messaging_screen.dart';
 import 'teacher_academic_tab.dart';
@@ -50,15 +50,24 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
   @override
   void dispose() {
     _pushPollTimer?.cancel();
+    TeacherPushService.disposeListeners();
     OfflineSyncManager.stopAutoSync();
     super.dispose();
   }
 
   Future<void> _initRealtimePush() async {
-    final uid = TeacherApiService.currentTeacher?.userId ?? 0;
-    await TeacherApiService.registerDeviceToken(
-      deviceToken: 'web-local-teacher-$uid',
-      platform: kIsWeb ? 'web' : 'android',
+    // 163, 164, 165: Use real Firebase FCM token & listeners (never fake 'web-local-teacher-$uid')
+    await TeacherPushService.syncRealFcmTokenAndListeners(
+      onForegroundMessage: (_) => _pollPushNotifications(initial: false),
+      onNotificationTap: (data, type) {
+        if (!mounted) return;
+        TeacherPushService.routeNotificationTap(
+          Navigator.of(context),
+          type: type,
+          data: data,
+          onCountsChanged: () => _pollPushNotifications(initial: true),
+        );
+      },
     );
     await _pollPushNotifications(initial: true);
     _pushPollTimer = Timer.periodic(
@@ -113,9 +122,17 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
           action: SnackBarAction(
             label: 'দেখুন',
             textColor: const Color(0xFF34D399),
-            onPressed: () => _openNotificationHub(
-              initialTab: latest['type'] == 'chat_message' ? 1 : 0,
-            ),
+            onPressed: () {
+              final rawData = latest['data'] is Map
+                  ? Map<String, dynamic>.from(latest['data'] as Map)
+                  : <String, dynamic>{};
+              TeacherPushService.routeNotificationTap(
+                Navigator.of(context),
+                type: latest['type']?.toString(),
+                data: rawData,
+                onCountsChanged: () => _pollPushNotifications(initial: true),
+              );
+            },
           ),
         ),
       );
@@ -142,6 +159,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
     final results = await Future.wait([
       TeacherApiService.getDashboard(),
       TeacherApiService.getAiInsights(),
+      _pollPushNotifications(initial: true),
     ]);
     final res = results[0] as ApiResult<DashboardData>;
     final aiRes = results[1] as ApiResult<TeacherAiInsights>;

@@ -31,14 +31,29 @@ class PushMessagingApiController extends Controller
             'platform' => ['nullable', 'in:android,ios,web'],
         ]);
 
+        // 163: Reject synthetic/local placeholder tokens (e.g. web-local-teacher-1)
+        $token = trim((string) $validated['device_token']);
+        if (
+            strlen($token) < 20
+            || str_starts_with(strtolower($token), 'web-local-')
+            || str_starts_with(strtolower($token), 'demo-')
+            || str_starts_with(strtolower($token), 'fake-')
+        ) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'invalid_device_token',
+                'message' => 'অবৈধ ডিভাইস টোকেন। অনুগ্রহ করে প্রকৃত Firebase FCM টোকেন ব্যবহার করুন।',
+            ], 422);
+        }
+
         UserDeviceToken::updateOrCreate(
             [
                 'user_id' => $user->id,
-                'device_token' => $validated['device_token'],
+                'device_token' => $token,
             ],
             [
                 'institution_id' => $user->institution_id ?? 1,
-                'platform' => $validated['platform'] ?? 'web',
+                'platform' => $validated['platform'] ?? 'android',
             ]
         );
 
@@ -181,6 +196,25 @@ class PushMessagingApiController extends Controller
                     'role' => 'student',
                     'role_bn' => 'শিক্ষার্থী',
                     'subtitle' => $subtitle,
+                ];
+            }
+
+            // 169: Include colleague Teachers in the same institution for Teacher-to-Teacher chat
+            $fellowTeachers = Teacher::where('institution_id', $institutionId)
+                ->whereNotNull('user_id')
+                ->where('user_id', '!=', $user->id)
+                ->when($search !== '', fn ($q) => $q->where('name', 'like', "%{$search}%"))
+                ->orderBy('name')
+                ->take(100)
+                ->get();
+
+            foreach ($fellowTeachers as $ft) {
+                $contacts[] = [
+                    'user_id' => (int) $ft->user_id,
+                    'name' => $ft->name,
+                    'role' => 'teacher',
+                    'role_bn' => 'শিক্ষক',
+                    'subtitle' => trim(($ft->designation ?? '').' • '.($ft->department ?? ''), ' •'),
                 ];
             }
         } elseif ($user->role === 'student') {
@@ -372,6 +406,24 @@ class PushMessagingApiController extends Controller
             ], 403);
         }
 
+        $bodyText = trim((string) $validated['body']);
+
+        // 173: Prevent duplicate chat message send within 15 seconds
+        $recentDuplicate = InAppMessage::where('institution_id', $user->institution_id)
+            ->where('sender_user_id', $user->id)
+            ->where('receiver_user_id', $receiver->id)
+            ->where('body', $bodyText)
+            ->where('created_at', '>=', now()->subSeconds(15))
+            ->exists();
+
+        if ($recentDuplicate) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'duplicate_message',
+                'message' => 'একই বার্তা একটু আগেই পাঠানো হয়েছে। ডুপ্লিকেট বার্তা প্রতিরোধ করা হয়েছে।',
+            ], 409);
+        }
+
         $senderDisplay = $this->resolveDisplayName($user);
         $receiverDisplay = $this->resolveDisplayName($receiver);
 
@@ -384,7 +436,7 @@ class PushMessagingApiController extends Controller
             'receiver_name' => $receiverDisplay,
             'receiver_role' => $receiver->role,
             'subject' => $validated['subject'] ?? null,
-            'body' => trim($validated['body']),
+            'body' => $bodyText,
             'is_read' => false,
         ]);
 
@@ -393,7 +445,7 @@ class PushMessagingApiController extends Controller
             institutionId: (int) $user->institution_id,
             userIds: [$receiver->id],
             title: "নতুন বার্তা: {$senderDisplay}",
-            body: mb_strimwidth(trim($validated['body']), 0, 140, '...'),
+            body: mb_strimwidth($bodyText, 0, 140, '...'),
             type: 'chat_message',
             data: [
                 'message_id' => $msg->id,
@@ -406,6 +458,7 @@ class PushMessagingApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'বার্তা সফলভাবে পাঠানো হয়েছে।',
+            'server_timestamp' => $msg->created_at?->toIso8601String() ?? now()->toIso8601String(),
             'chat_message' => [
                 'id' => $msg->id,
                 'sender_user_id' => $msg->sender_user_id,
@@ -415,6 +468,7 @@ class PushMessagingApiController extends Controller
                 'body' => $msg->body,
                 'is_mine' => true,
                 'is_read' => false,
+                'created_at' => $msg->created_at?->toIso8601String(),
                 'time_label' => $msg->created_at?->format('h:i A • d M') ?? '',
             ],
         ]);

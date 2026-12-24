@@ -141,6 +141,7 @@ class StudentFeeLedgerService
                 'amount' => round((float) $payment->amount, 2),
                 'payment_method' => $payment->payment_method,
                 'transaction_ref' => $payment->transaction_ref,
+                'collected_by_teacher_id' => $payment->collected_by_teacher_id,
                 'collected_by_name' => $payment->collected_by_name ?: 'প্রতিষ্ঠান কর্তৃপক্ষ',
                 'collected_by_role' => $payment->collected_by_role,
                 'collected_by_role_label' => $payment->roleLabel(),
@@ -149,6 +150,7 @@ class StudentFeeLedgerService
                 'notes' => $payment->notes,
                 'paid_at' => $payment->paid_at?->toIso8601String(),
                 'paid_date' => $payment->paid_at?->format('d/m/Y h:i A'),
+                'receipt_url' => url("/api/student/payments/{$payment->id}/receipt"),
             ];
         })->values()->all();
 
@@ -399,6 +401,7 @@ class StudentFeeLedgerService
         string $source = StudentFeePayment::SOURCE_INSTITUTION_PANEL,
         ?string $actorRoleOverride = null,
         ?string $actorNameOverride = null,
+        ?int $collectedByTeacherId = null,
     ): StudentFeePayment {
         $received = round((float) $data['received_amount'], 2);
         $paymentMethod = ! empty($data['payment_method']) ? (string) $data['payment_method'] : 'Cash';
@@ -423,7 +426,8 @@ class StudentFeeLedgerService
             $actor,
             $collectorName,
             $collectorRole,
-            $source
+            $source,
+            $collectedByTeacherId
         ): StudentFeePayment {
             $fee = null;
             if (! empty($data['fee_id'])) {
@@ -481,6 +485,7 @@ class StudentFeeLedgerService
                 'payment_method' => $paymentMethod,
                 'transaction_ref' => $trxRef,
                 'collected_by_user_id' => $actor?->id,
+                'collected_by_teacher_id' => $collectedByTeacherId,
                 'collected_by_name' => $collectorName,
                 'collected_by_role' => $collectorRole,
                 'source' => $source,

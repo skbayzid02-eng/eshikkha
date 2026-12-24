@@ -37,6 +37,7 @@ use App\Models\StudentFeePayment;
 use App\Models\StudentMessage;
 use App\Models\StudentTestimonial;
 use App\Models\Subject;
+use App\Models\SyllabusChapter;
 use App\Models\Teacher;
 use App\Models\TeacherMessage;
 use App\Models\TeacherPayroll;
@@ -8849,5 +8850,51 @@ class InstitutionController extends Controller
             'success',
             "পুশ নোটিফিকেশন সফলভাবে পাঠানো হয়েছে! প্রাপক: {$result['recipient_count']} জন (FCM: {$result['fcm_sent_count']})।"
         );
+    }
+
+    /**
+     * Institution Admin Panel view for Syllabus Progress across classes & subjects.
+     */
+    public function syllabusProgress(Request $request): View
+    {
+        $institution = $this->getActiveInstitution();
+        $allInstitutions = Institution::all();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+
+        $classes = $institution->academicClasses()->orderBy('numeric_level')->orderBy('name')->get();
+        $selectedClassId = $request->input('class_id');
+        $selectedStatus = $request->input('status');
+
+        $query = SyllabusChapter::with(['academicClass:id,name', 'teacher:id,name', 'creator:id,name'])
+            ->where('institution_id', $institution->id);
+
+        if ($selectedClassId) {
+            $query->where('academic_class_id', (int) $selectedClassId);
+        }
+        if ($selectedStatus && in_array($selectedStatus, SyllabusChapter::ALLOWED_STATUSES, true)) {
+            $query->where('status', $selectedStatus);
+        }
+
+        $chapters = $query
+            ->orderBy('academic_class_id')
+            ->orderBy('subject_name')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $summary = SyllabusChapter::buildSummary($chapters);
+
+        return view('institution.syllabus_progress', compact(
+            'institution',
+            'allInstitutions',
+            'activeYear',
+            'allAcademicYears',
+            'classes',
+            'selectedClassId',
+            'selectedStatus',
+            'chapters',
+            'summary'
+        ));
     }
 }

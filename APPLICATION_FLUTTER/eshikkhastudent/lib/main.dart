@@ -1,18 +1,71 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'localization/app_localizations.dart';
 import 'screens/student_dashboard_screen.dart';
 import 'screens/student_login_screen.dart';
 import 'services/api_service.dart';
+import 'services/student_offline_sync_manager.dart';
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Memory cap for low-end mobile devices (prevents OOM crashes on 2GB/3GB RAM phones)
+  PaintingBinding.instance.imageCache.maximumSize = 80;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40 MB
+
+  // Safe global error boundaries so unexpected UI/async errors do not crash the app
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    return true;
+  };
+
   ApiService.initSession();
   AppLanguage.loadSavedLanguage();
+  StudentOfflineSyncManager.init(
+    tokenProvider: () => ApiService.currentAuthToken,
+    baseUrlProvider: () => ApiService.studentBaseUrl,
+    studentIdProvider: () => ApiService.currentStudentId,
+  );
   runApp(const EShikkhaStudentApp());
 }
 
-class EShikkhaStudentApp extends StatelessWidget {
+class EShikkhaStudentApp extends StatefulWidget {
   const EShikkhaStudentApp({super.key});
+
+  @override
+  State<EShikkhaStudentApp> createState() => _EShikkhaStudentAppState();
+}
+
+class _EShikkhaStudentAppState extends State<EShikkhaStudentApp> {
+  @override
+  void initState() {
+    super.initState();
+    ApiService.onSessionExpired = _handleSessionExpired;
+  }
+
+  @override
+  void dispose() {
+    if (ApiService.onSessionExpired == _handleSessionExpired) {
+      ApiService.onSessionExpired = null;
+    }
+    super.dispose();
+  }
+
+  void _handleSessionExpired() {
+    final nav = appNavigatorKey.currentState;
+    if (nav == null) return;
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const StudentLoginScreen(sessionExpired: true),
+      ),
+      (route) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +75,7 @@ class EShikkhaStudentApp extends StatelessWidget {
       valueListenable: AppLanguage.current,
       builder: (context, lang, _) {
         return MaterialApp(
+          navigatorKey: appNavigatorKey,
           title: 'eShikkha Student & Guardian',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(

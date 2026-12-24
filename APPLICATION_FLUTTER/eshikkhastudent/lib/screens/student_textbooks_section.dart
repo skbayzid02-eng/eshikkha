@@ -1082,6 +1082,20 @@ Widget buildTextbookCard(BuildContext context, TextbookModel book) {
                         '•  ${book.edition}',
                         style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 10, fontWeight: FontWeight.w600),
                       ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: book.isNewEdition ? const Color(0xFF10B981) : const Color(0xFFD97706),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          book.isNewEdition
+                              ? (AppLanguage.isBangla ? 'নতুন' : 'New')
+                              : (AppLanguage.isBangla ? 'পুরোনো' : 'Old'),
+                          style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                        ),
+                      ),
                     ],
                   ),
                 ],

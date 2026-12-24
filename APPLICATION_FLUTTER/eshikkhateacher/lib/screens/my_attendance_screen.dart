@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../localization/teacher_language.dart';
+import '../services/offline_sync_manager.dart';
 import '../services/teacher_api_service.dart';
 
 class MyAttendanceScreen extends StatefulWidget {
@@ -15,10 +17,12 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
 
   bool _loading = true;
   bool _checkingIn = false;
+  bool _checkingOut = false;
   String? _error;
 
   Map<String, dynamic> _today = const {};
   Map<String, dynamic> _monthStats = const {};
+  Map<String, dynamic> _yearStats = const {};
   List<Map<String, dynamic>> _months = const [];
   List<Map<String, dynamic>> _records = const [];
 
@@ -61,6 +65,7 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
         final d = res.data!;
         _today = (d['today'] as Map<String, dynamic>?) ?? const {};
         _monthStats = (d['month_stats'] as Map<String, dynamic>?) ?? const {};
+        _yearStats = (d['year_stats'] as Map<String, dynamic>?) ?? const {};
         _months = (d['months'] is List ? d['months'] as List : const [])
             .whereType<Map<String, dynamic>>()
             .toList();
@@ -85,13 +90,41 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(res.message),
-        backgroundColor: res.success ? const Color(0xFF059669) : Colors.red,
+        backgroundColor: !res.success
+            ? Colors.red
+            : (res.isOfflinePending ? const Color(0xFFD97706) : const Color(0xFF059669)),
       ),
     );
-    if (res.success) {
+    if (res.success && !res.isOfflinePending) {
       _loadData();
+    } else if (res.isOfflinePending) {
+      setState(() {});
     }
   }
+
+  Future<void> _checkOut({String? remarks}) async {
+    setState(() => _checkingOut = true);
+    final res = await TeacherApiService.myAttendanceCheckOut(remarks: remarks);
+    if (!mounted) return;
+    setState(() => _checkingOut = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.message),
+        backgroundColor: !res.success
+            ? Colors.red
+            : (res.isOfflinePending ? const Color(0xFFD97706) : const Color(0xFF059669)),
+      ),
+    );
+    if (res.success && !res.isOfflinePending) {
+      _loadData();
+    } else if (res.isOfflinePending) {
+      setState(() {});
+    }
+  }
+
+  bool get _hasPendingOfflineAttendance => OfflineSyncManager.getOutbox()
+      .any((m) => (m['entity_type'] ?? '').toString() == 'teacher_attendance');
 
   void _openLeaveDialog() {
     final reasonCtrl = TextEditingController();
@@ -171,20 +204,34 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
   @override
   Widget build(BuildContext context) {
     final checkedIn = _today['checked_in'] == true;
+    final checkedOut = _today['checked_out'] == true;
     final todayStatus = _today['status']?.toString();
     final arrivalTime = _today['check_in_time']?.toString();
+    final checkoutTime = _today['check_out_time']?.toString();
+    final todayIsHoliday = _today['is_holiday'] == true;
+    final todayHolidayTitle = _today['holiday_title']?.toString();
     final todayDate = _today['date']?.toString() ?? '';
 
     final presentDays = _intVal(_monthStats, 'present_days');
     final absentDays = _intVal(_monthStats, 'absent_days');
     final leaveDays = _intVal(_monthStats, 'leave_days');
     final lateDays = _intVal(_monthStats, 'late_days');
+    final workingDays = _intVal(_monthStats, 'working_days');
+    final holidayDays = _intVal(_monthStats, 'holiday_days');
+
+    final yearPresent = _intVal(_yearStats, 'present_days');
+    final yearLate = _intVal(_yearStats, 'late_days');
+    final yearAbsent = _intVal(_yearStats, 'absent_days');
+    final yearLeave = _intVal(_yearStats, 'leave_days');
+    final yearWorking = _intVal(_yearStats, 'working_days');
+    final yearHoliday = _intVal(_yearStats, 'holiday_days');
+    final yearPct = _yearStats['percentage'] ?? 0;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'আমার হাজিরা',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          TeacherLanguage.t('My Attendance', 'আমার হাজিরা'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
           DropdownButtonHideUnderline(
@@ -264,35 +311,97 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
                                   ],
                                 ),
                                 const SizedBox(height: 12),
+                                if (todayIsHoliday) ...[
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'ছুটির দিন: ${todayHolidayTitle ?? 'সরকারি/সাপ্তাহিক ছুটি'}',
+                                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
+                                if (_hasPendingOfflineAttendance) ...[
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFD97706),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'Pending Sync — অফলাইন হাজিরা সিঙ্কের অপেক্ষায় রয়েছে',
+                                      style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
                                 if (checkedIn) ...[
                                   Text(
                                     todayStatus == 'leave'
                                         ? 'আজ ছুটিতে আছেন'
-                                        : 'আজ এসেছেন: ${arrivalTime ?? '-'}',
+                                        : 'Check-in: ${arrivalTime ?? '-'}',
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 22,
+                                      fontSize: 21,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.2),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      _statusLabel(todayStatus),
+                                  if (checkedOut) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Check-out: ${checkoutTime ?? '-'}',
                                       style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFFD1FAE5),
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
+                                  ],
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.2),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          _statusLabel(todayStatus),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      if (!checkedOut && todayStatus != 'leave')
+                                        ElevatedButton.icon(
+                                          onPressed: _checkingOut ? null : () => _checkOut(),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.white,
+                                            foregroundColor: const Color(0xFF065F46),
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          ),
+                                          icon: _checkingOut
+                                              ? const SizedBox(
+                                                  width: 14,
+                                                  height: 14,
+                                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                                )
+                                              : const Icon(Icons.logout_rounded, size: 16),
+                                          label: const Text('Check-out', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                        ),
+                                    ],
                                   ),
                                 ] else ...[
                                   const Text(
@@ -360,7 +469,7 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
                                     padding: const EdgeInsets.only(right: 6),
                                     child: ChoiceChip(
                                       label: Text(
-                                        _banglaMonths[m - 1],
+                                        TeacherLanguage.monthName(m),
                                         style: const TextStyle(fontSize: 12),
                                       ),
                                       selected: _selectedMonth == m,
@@ -379,6 +488,11 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
                           Text(
                             '${_banglaMonths[_selectedMonth - 1]} $_selectedYear — মাসিক সারসংক্ষেপ',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'কর্মদিবস: $workingDays দিন • ছুটির দিন: $holidayDays দিন',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 10),
                           GridView.count(
@@ -416,6 +530,44 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
                             ],
                           ),
                           const SizedBox(height: 18),
+
+                          // Yearly Attendance Summary Card (Item 128 & 129)
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '$_selectedYear সাল — বার্ষিক হাজিরা রিপোর্ট',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                    ),
+                                    Text(
+                                      '$yearPct%',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15,
+                                        color: Color(0xFF059669),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'কর্মদিবস: $yearWorking দিন • ছুটি: $yearHoliday দিন • উপস্থিত: $yearPresent • দেরি: $yearLate • অনুপস্থিত: $yearAbsent • ছুটি নেওয়া: $yearLeave',
+                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
 
                           // 12-Month Mini Overview
                           const Text(
@@ -530,7 +682,7 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
                                     ),
                                   ),
                                   subtitle: Text(
-                                    'সময়: ${rec['check_in_time'] ?? '-'}${rec['remarks'] != null && rec['remarks'].toString().isNotEmpty ? ' • ${rec['remarks']}' : ''}',
+                                    'Check-in: ${rec['check_in_time'] ?? '-'}${rec['check_out_time'] != null ? ' • Check-out: ${rec['check_out_time']}' : ''}${rec['remarks'] != null && rec['remarks'].toString().isNotEmpty ? ' • ${rec['remarks']}' : ''}',
                                     style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                   ),
                                   trailing: Container(

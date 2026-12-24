@@ -33,6 +33,18 @@ class _DownloadCenterScreenState extends State<DownloadCenterScreen> {
     super.initState();
     _resources = ApiService.getDownloadResources(studentId: widget.studentId);
     _scanDownloadedFiles();
+    _loadServerMaterials();
+  }
+
+  Future<void> _loadServerMaterials() async {
+    final serverMaterials = await ApiService.fetchTeachingMaterials(studentId: widget.studentId);
+    if (!mounted || serverMaterials.isEmpty) return;
+    setState(() {
+      final existingIds = _resources.map((r) => r.id).toSet();
+      final fresh = serverMaterials.where((m) => !existingIds.contains(m.id)).toList();
+      _resources = [...fresh, ..._resources];
+      _scanDownloadedFiles();
+    });
   }
 
   void _scanDownloadedFiles() {
@@ -46,10 +58,31 @@ class _DownloadCenterScreenState extends State<DownloadCenterScreen> {
 
   Future<void> _downloadItem(DownloadResourceItem item) async {
     if (_downloadingIds.contains(item.id)) return;
+    if (item.id.trim().isEmpty || item.id.contains('..')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Color(0xFFDC2626),
+          content: Text('অবৈধ ফাইল আইডি — ডাউনলোড বাতিল করা হয়েছে।'),
+        ),
+      );
+      return;
+    }
     setState(() => _downloadingIds.add(item.id));
-    await Future<void>.delayed(const Duration(milliseconds: 550));
     try {
-      final content = '${item.title}\nবিষয়: ${item.subject}\nধরন: ${item.fileType}\nপ্রকাশক: ${item.uploadedBy}\n\n${item.previewContent}';
+      String content = '${item.title}\nবিষয়: ${item.subject}\nধরন: ${item.fileType}\nপ্রকাশক: ${item.uploadedBy}\n\n${item.previewContent}';
+      if (item.id.startsWith('mat_')) {
+        final rawId = int.tryParse(item.id.substring(4));
+        if (rawId != null) {
+          final downloaded = await ApiService.downloadTeachingMaterialContent(
+            rawId,
+            studentId: widget.studentId,
+          );
+          if (downloaded != null && downloaded.isNotEmpty) {
+            content = downloaded;
+          }
+        }
+      }
       await StudentOfflineSyncManager.saveDownloadedFile(item.id, content);
       if (!mounted) return;
       setState(() {
@@ -60,7 +93,7 @@ class _DownloadCenterScreenState extends State<DownloadCenterScreen> {
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: const Color(0xFF059669),
-          content: Text('অফলাইন ব্যবহারের জন্য ডাউনলোড সম্পন্ন: ${item.title}'),
+          content: Text('অফলাইন ব্যবহারের জন্য নিরাপদ ডাউনলোড সম্পন্ন: ${item.title}'),
         ),
       );
     } catch (_) {

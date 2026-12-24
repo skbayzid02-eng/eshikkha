@@ -118,6 +118,11 @@ class StudentModel {
   final String? className;
   final int? sectionId;
   final String? sectionName;
+  final String? phone;
+  final String? email;
+  final String? gender;
+  final String? bloodGroup;
+  final String status;
   final String? guardianName;
   final String? guardianPhone;
   String attendanceStatus;
@@ -131,12 +136,18 @@ class StudentModel {
     this.className,
     this.sectionId,
     this.sectionName,
+    this.phone,
+    this.email,
+    this.gender,
+    this.bloodGroup,
+    this.status = 'active',
     this.guardianName,
     this.guardianPhone,
-    this.attendanceStatus = 'present',
+    this.attendanceStatus = 'not_marked',
   });
 
   factory StudentModel.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['attendance_status']?.toString().trim();
     return StudentModel(
       id: _asInt(json['id']),
       name: (json['name'] ?? '').toString(),
@@ -146,9 +157,14 @@ class StudentModel {
       className: json['class_name']?.toString(),
       sectionId: _asIntOrNull(json['section_id']),
       sectionName: json['section_name']?.toString(),
+      phone: json['phone']?.toString(),
+      email: json['email']?.toString(),
+      gender: json['gender']?.toString(),
+      bloodGroup: json['blood_group']?.toString(),
+      status: (json['status'] ?? 'active').toString(),
       guardianName: json['guardian_name']?.toString(),
       guardianPhone: json['guardian_phone']?.toString(),
-      attendanceStatus: (json['attendance_status'] ?? 'present').toString(),
+      attendanceStatus: (rawStatus != null && rawStatus.isNotEmpty) ? rawStatus : 'not_marked',
     );
   }
 }

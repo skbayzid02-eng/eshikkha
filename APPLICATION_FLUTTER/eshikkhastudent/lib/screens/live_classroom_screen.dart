@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../localization/app_localizations.dart';
 import '../models/textbook_model.dart';
 
@@ -7,13 +8,15 @@ class LiveClassroomScreen extends StatefulWidget {
   final String teacherName;
   final String meetingId;
   final String passcode;
+  final String joinUrl;
 
   const LiveClassroomScreen({
     super.key,
     required this.book,
     required this.teacherName,
-    this.meetingId = '849 2304 9912',
-    this.passcode = 'eshikkha2026',
+    this.meetingId = '',
+    this.passcode = '',
+    this.joinUrl = '',
   });
 
   @override
@@ -25,23 +28,10 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
   bool _isCameraOff = false;
   bool _isHandRaised = false;
   final TextEditingController _chatController = TextEditingController();
-  final List<Map<String, String>> _messages = [
-    {
-      'sender': 'ড. আহসান হাবীব (শিক্ষক)',
-      'text': 'সকলকে স্বাগতম! আজকের ক্লাসে আমরা অধ্যায়ের গুরুত্বপূর্ণ প্রশ্ন ও সমাধান আলোচনা করব।',
-      'isTeacher': 'true',
-    },
-    {
-      'sender': 'তানভীর আহমেদ',
-      'text': 'স্যার, স্লাইডের দ্বিতীয় সমস্যাটি স্পষ্ট দেখা যাচ্ছে।',
-      'isTeacher': 'false',
-    },
-    {
-      'sender': 'সাদিয়া ইসলাম',
-      'text': 'আসসালামু আলাইকুম স্যার!',
-      'isTeacher': 'false',
-    },
-  ];
+  final List<Map<String, String>> _messages = [];
+
+  bool get _hasActiveSession =>
+      widget.meetingId.trim().isNotEmpty || widget.joinUrl.trim().isNotEmpty;
 
   @override
   void dispose() {
@@ -81,7 +71,9 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
             ),
             Text(
-              '${widget.teacherName} • Zoom ID: ${widget.meetingId}',
+              _hasActiveSession
+                  ? '${widget.teacherName} • ID: ${widget.meetingId.trim().isNotEmpty ? widget.meetingId.trim() : "Live Link"}'
+                  : widget.teacherName,
               style: const TextStyle(fontSize: 11, color: Colors.white70),
             ),
           ],
@@ -91,16 +83,20 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
             margin: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: const Color(0xFFDC2626),
+              color: _hasActiveSession ? const Color(0xFFDC2626) : const Color(0xFF475569),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
-              children: const [
-                Icon(Icons.fiber_manual_record, size: 10, color: Colors.white),
-                SizedBox(width: 4),
+              children: [
+                Icon(
+                  Icons.fiber_manual_record,
+                  size: 10,
+                  color: _hasActiveSession ? Colors.white : Colors.white54,
+                ),
+                const SizedBox(width: 4),
                 Text(
-                  'LIVE',
-                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                  _hasActiveSession ? 'LIVE' : (AppLanguage.isBangla ? 'অপেক্ষমাণ' : 'OFFLINE'),
+                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
@@ -108,7 +104,41 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
         ],
       ),
       body: SafeArea(
-        child: Column(
+        child: !_hasActiveSession
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.videocam_off_rounded, size: 54, color: Color(0xFF64748B)),
+                      const SizedBox(height: 14),
+                      Text(
+                        AppLanguage.isBangla
+                            ? 'কোনো সক্রিয় লাইভ ক্লাস সেশন পাওয়া যায়নি'
+                            : 'No active live class session found',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        AppLanguage.isBangla
+                            ? 'শিক্ষক লাইভ ক্লাস শুরু করলে মিটিং আইডি ও লিঙ্কসহ এখানে যুক্ত হতে পারবেন।'
+                            : 'Once your teacher starts a live session with a valid meeting ID or link, you can join here.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton.icon(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                        label: Text(AppLanguage.isBangla ? 'ফিরে যান' : 'Go Back'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : Column(
           children: [
             // Video / Whiteboard Canvas Area
             Expanded(
@@ -173,10 +203,10 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.people_alt_rounded, size: 14, color: Colors.white70),
+                            const Icon(Icons.verified_user_rounded, size: 14, color: Color(0xFF34D399)),
                             const SizedBox(width: 5),
                             Text(
-                              AppLanguage.isBangla ? '৪২ জন যুক্ত' : '42 connected',
+                              AppLanguage.isBangla ? 'সেশন সংযুক্ত' : 'Session Ready',
                               style: const TextStyle(color: Colors.white, fontSize: 11),
                             ),
                           ],
@@ -184,18 +214,23 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
                       ),
                     ),
 
-                    // Top Right Switch to Zoom App Pill
+                    // Top Right Copy Meeting Info Pill
                     Positioned(
                       top: 12,
                       right: 12,
                       child: InkWell(
-                        onTap: () {
+                        onTap: () async {
+                          final copyVal = widget.joinUrl.trim().isNotEmpty
+                              ? widget.joinUrl.trim()
+                              : widget.meetingId.trim();
+                          await Clipboard.setData(ClipboardData(text: copyVal));
+                          if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
                                 AppLanguage.isBangla
-                                    ? 'Zoom অ্যাপে মিটিং লিঙ্ক চালু করা হয়েছে (ID: ${widget.meetingId})'
-                                    : 'Launching Zoom Meeting (ID: ${widget.meetingId})',
+                                    ? 'মিটিং তথ্য কপি করা হয়েছে ($copyVal)'
+                                    : 'Meeting details copied ($copyVal)',
                               ),
                               backgroundColor: const Color(0xFF2563EB),
                             ),
@@ -209,12 +244,12 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: const [
-                              Icon(Icons.open_in_new_rounded, size: 13, color: Colors.white),
-                              SizedBox(width: 4),
+                            children: [
+                              const Icon(Icons.copy_rounded, size: 13, color: Colors.white),
+                              const SizedBox(width: 4),
                               Text(
-                                'Open Zoom',
-                                style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                AppLanguage.isBangla ? 'আইডি কপি' : 'Copy ID',
+                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                               ),
                             ],
                           ),
@@ -317,17 +352,28 @@ class _LiveClassroomScreenState extends State<LiveClassroomScreen> {
                             ),
                           ],
                         ),
-                        Text(
-                          'Passcode: ${widget.passcode}',
-                          style: const TextStyle(color: Colors.white60, fontSize: 11),
-                        ),
+                        if (widget.passcode.trim().isNotEmpty)
+                          Text(
+                            'Passcode: ${widget.passcode.trim()}',
+                            style: const TextStyle(color: Colors.white60, fontSize: 11),
+                          ),
                       ],
                     ),
                     const Divider(color: Color(0xFF334155), height: 16),
 
                     // Chat Messages List
                     Expanded(
-                      child: ListView.builder(
+                      child: _messages.isEmpty
+                          ? Center(
+                              child: Text(
+                                AppLanguage.isBangla
+                                    ? 'এখনো কোনো প্রশ্ন পাঠানো হয়নি। নিচে আপনার প্রশ্ন লিখুন।'
+                                    : 'No questions yet. Type below to ask your teacher.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white54, fontSize: 12),
+                              ),
+                            )
+                          : ListView.builder(
                         itemCount: _messages.length,
                         itemBuilder: (context, index) {
                           final msg = _messages[index];
