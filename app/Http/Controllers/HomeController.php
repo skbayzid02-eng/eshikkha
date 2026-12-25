@@ -187,6 +187,12 @@ class HomeController extends Controller
                 ->onlyInput('school_code', 'email');
         }
 
+        if (! $user->hasAnyInstitutionPermission()) {
+            return back()
+                ->withErrors(['email' => 'আপনার নির্ধারিত রোলটি নিষ্ক্রিয় বা কোনো মডিউলের অনুমতি নেই। প্রতিষ্ঠান প্রধানের সাথে যোগাযোগ করুন।'])
+                ->onlyInput('school_code', 'email');
+        }
+
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate();
         $user->forceFill(['last_login_at' => now()])->save();

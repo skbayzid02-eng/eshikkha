@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Carbon\Carbon;
+
 class InstitutionTranslator
 {
     /**
@@ -45,6 +47,40 @@ class InstitutionTranslator
         '৮' => '8',
         '৯' => '9',
     ];
+
+    /**
+     * Format a number according to the active institution locale (Bangla digits for 'bn', ASCII for 'en').
+     */
+    public static function formatNumber(int|float|string $value, string $locale = 'bn', int $decimals = 0): string
+    {
+        $formatted = is_numeric($value)
+            ? number_format((float) $value, $decimals)
+            : (string) $value;
+
+        if ($locale === 'bn') {
+            return strtr($formatted, array_flip(self::BANGLA_TO_ENGLISH_DIGITS));
+        }
+
+        return strtr($formatted, self::BANGLA_TO_ENGLISH_DIGITS);
+    }
+
+    /**
+     * Format a date according to the active institution locale.
+     */
+    public static function formatDate(\DateTimeInterface|string $date, string $locale = 'bn', string $format = 'd M Y'): string
+    {
+        $carbon = $date instanceof \DateTimeInterface
+            ? Carbon::instance($date)
+            : Carbon::parse($date);
+
+        $formatted = $carbon->copy()->locale($locale)->translatedFormat($format);
+
+        if ($locale === 'bn') {
+            return strtr($formatted, array_flip(self::BANGLA_TO_ENGLISH_DIGITS));
+        }
+
+        return strtr($formatted, self::BANGLA_TO_ENGLISH_DIGITS);
+    }
 
     /**
      * Translate rendered HTML into strict English (no Bangla) or strict Bangla (no English).

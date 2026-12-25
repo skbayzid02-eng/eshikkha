@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ActivityLogger;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -27,6 +28,8 @@ class StudentFeePayment extends Model
         'category',
         'title',
         'amount',
+        'is_refund',
+        'reversed_payment_id',
         'payment_method',
         'transaction_ref',
         'collected_by_user_id',
@@ -37,6 +40,30 @@ class StudentFeePayment extends Model
         'notes',
         'paid_at',
     ];
+
+    protected static function booted(): void
+    {
+        static::deleting(function (): void {
+            throw new \LogicException('Student fee payment records are immutable and cannot be deleted. Record a refund/reversal instead.');
+        });
+
+        static::created(function (self $payment): void {
+            ActivityLogger::recordAudit(
+                category: 'finance',
+                action: $payment->is_refund ? 'fee_refund' : 'fee_collection',
+                description: ($payment->is_refund ? 'Fee refund recorded' : 'Fee payment collected')." ({$payment->receipt_no}) for Student #{$payment->student_id}.",
+                subject: $payment,
+                institutionId: (int) $payment->institution_id,
+                oldData: null,
+                newData: [
+                    'amount' => (string) $payment->amount,
+                    'payment_method' => $payment->payment_method,
+                    'is_refund' => (bool) $payment->is_refund,
+                ],
+                referenceId: $payment->receipt_no ?: "PAY-{$payment->id}"
+            );
+        });
+    }
 
     protected function casts(): array
     {

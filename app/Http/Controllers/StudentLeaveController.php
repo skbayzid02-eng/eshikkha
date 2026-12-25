@@ -3,15 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicYear;
+use App\Models\Attendance;
 use App\Models\Institution;
+use App\Models\SchoolCalendarEvent;
 use App\Models\Student;
 use App\Models\StudentLeave;
 use App\Services\ActivityLogger;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class StudentLeaveController extends Controller
@@ -56,7 +62,7 @@ class StudentLeaveController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -84,7 +90,7 @@ class StudentLeaveController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'pending');
         if (! in_array($activeTab, ['pending', 'guardian', 'applications', 'history'], true)) {
@@ -208,9 +214,20 @@ class StudentLeaveController extends Controller
 
         $student = $institution->students()->findOrFail($validated['student_id']);
 
+        // Verify guardian identity when applied_by_type is guardian and phone is supplied
+        if ($validated['applied_by_type'] === 'guardian' && ! empty($validated['guardian_phone']) && ! empty($student->guardian_phone)) {
+            $inputDigits = preg_replace('/\D+/', '', (string) $validated['guardian_phone']);
+            $storedDigits = preg_replace('/\D+/', '', (string) $student->guardian_phone);
+            if ($inputDigits !== '' && $storedDigits !== '' && ! str_ends_with($inputDigits, substr($storedDigits, -10)) && ! str_ends_with($storedDigits, substr($inputDigits, -10))) {
+                throw ValidationException::withMessages([
+                    'guardian_phone' => 'প্রদত্ত অভিভাবকের মোবাইল নম্বর শিক্ষার্থীর নিবন্ধিত অভিভাবকের নম্বরের সাথে মেলেনি।',
+                ]);
+            }
+        }
+
         $start = Carbon::parse($validated['start_date'])->startOfDay();
         $end = Carbon::parse($validated['end_date'])->startOfDay();
-        $daysCount = (int) $start->diffInDays($end) + 1;
+        $daysCount = $this->calculateWorkingLeaveDays($institution, $start, $end);
 
         $hasOverlap = StudentLeave::where('institution_id', $institution->id)
             ->where('student_id', $student->id)
@@ -243,6 +260,7 @@ class StudentLeaveController extends Controller
             'reason' => trim($validated['reason']),
             'status' => $autoApprove ? StudentLeave::STATUS_APPROVED : StudentLeave::STATUS_PENDING,
             'approved_by' => $autoApprove ? $actorName : null,
+            'approved_by_user_id' => $autoApprove ? Auth::id() : null,
             'admin_remarks' => $validated['admin_remarks'] ?? null,
             'reviewed_at' => $autoApprove ? now() : null,
         ]);
@@ -284,13 +302,73 @@ class StudentLeaveController extends Controller
         ]);
 
         $actorName = Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন';
+        $actorId = Auth::id();
+        $activeYear = $this->getActiveAcademicYear($institution);
 
-        $studentLeave->update([
-            'status' => StudentLeave::STATUS_APPROVED,
-            'approved_by' => $actorName,
-            'admin_remarks' => $validated['admin_remarks'] ?? $studentLeave->admin_remarks,
-            'reviewed_at' => now(),
-        ]);
+        $approved = DB::transaction(function () use ($institution, $studentLeave, $validated, $actorName, $actorId, $activeYear): bool {
+            $lockedLeave = StudentLeave::where('id', $studentLeave->id)
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedLeave->status !== StudentLeave::STATUS_PENDING) {
+                return false;
+            }
+
+            $lockedLeave->update([
+                'status' => StudentLeave::STATUS_APPROVED,
+                'approved_by' => $actorName,
+                'approved_by_user_id' => $actorId,
+                'admin_remarks' => $validated['admin_remarks'] ?? $lockedLeave->admin_remarks,
+                'reviewed_at' => now(),
+            ]);
+
+            // Sync approved leave days with Student Attendance as 'excused'
+            $cursor = $lockedLeave->start_date->copy()->startOfDay();
+            $endDate = $lockedLeave->end_date->copy()->startOfDay();
+            while ($cursor->lte($endDate)) {
+                $dateStr = $cursor->toDateString();
+                $existingAtt = Attendance::where('institution_id', $institution->id)
+                    ->where('student_id', $lockedLeave->student_id)
+                    ->whereDate('date', $dateStr)
+                    ->first();
+
+                if ($existingAtt) {
+                    $existingAtt->update([
+                        'status' => 'excused',
+                        'remarks' => "অনুমোদিত ছুটি (#{$lockedLeave->id}): {$lockedLeave->title}",
+                    ]);
+                } else {
+                    Attendance::create([
+                        'institution_id' => $institution->id,
+                        'academic_year_id' => $activeYear?->id,
+                        'student_id' => $lockedLeave->student_id,
+                        'date' => $dateStr,
+                        'status' => 'excused',
+                        'source_channel' => 'manual',
+                        'remarks' => "অনুমোদিত ছুটি (#{$lockedLeave->id}): {$lockedLeave->title}",
+                    ]);
+                }
+                $cursor->addDay();
+            }
+
+            return true;
+        });
+
+        if (! $approved) {
+            return back()->with('error', 'এই ছুটির আবেদনটি ইতিমধ্যেই প্রক্রিয়াকরণ করা হয়েছে।');
+        }
+
+        $studentLeave->refresh();
+        if ($studentLeave->student) {
+            NotificationService::notifyStudent(
+                $studentLeave->student,
+                'ছুটির আবেদন অনুমোদিত হয়েছে',
+                "{$studentLeave->student->name}-এর {$studentLeave->days_count} দিনের ছুটি ({$studentLeave->start_date?->toDateString()} – {$studentLeave->end_date?->toDateString()}) অনুমোদন করা হয়েছে।",
+                'student_leave',
+                ['leave_id' => $studentLeave->id, 'status' => 'approved']
+            );
+        }
 
         $studentName = $studentLeave->student?->name ?? 'শিক্ষার্থী';
 
@@ -398,7 +476,7 @@ class StudentLeaveController extends Controller
     }
 
     /**
-     * Delete a student leave record.
+     * Protect historical student leave records from permanent deletion.
      */
     public function destroy(StudentLeave $studentLeave): RedirectResponse
     {
@@ -407,11 +485,40 @@ class StudentLeaveController extends Controller
             abort(404);
         }
 
-        $studentLeave->delete();
+        return back()->with('error', 'পুরোনো ছুটির ইতিহাস মুছে ফেলা যাবে না। প্রয়োজনে ছুটি বাতিল (Cancel) করুন।');
+    }
 
-        return redirect()
-            ->route('institution.student-leaves', ['tab' => 'history'])
-            ->with('success', 'শিক্ষার্থীর ছুটির রেকর্ডটি মুছে ফেলা হয়েছে।');
+    /**
+     * Calculate working leave days excluding weekly off-day (Friday) and institution calendar holidays.
+     */
+    protected function calculateWorkingLeaveDays(Institution $institution, Carbon $start, Carbon $end): int
+    {
+        $holidays = SchoolCalendarEvent::where('institution_id', $institution->id)
+            ->where('event_type', 'holiday')
+            ->whereDate('start_date', '<=', $end->toDateString())
+            ->whereDate('end_date', '>=', $start->toDateString())
+            ->get(['start_date', 'end_date']);
+
+        $workingDays = 0;
+        $cursor = $start->copy();
+
+        while ($cursor->lte($end)) {
+            $isWeekend = $cursor->dayOfWeek === Carbon::FRIDAY;
+            $isHoliday = $holidays->contains(function (SchoolCalendarEvent $ev) use ($cursor): bool {
+                $evStart = Carbon::parse($ev->start_date)->startOfDay();
+                $evEnd = Carbon::parse($ev->end_date ?? $ev->start_date)->startOfDay();
+
+                return $cursor->between($evStart, $evEnd);
+            });
+
+            if (! $isWeekend && ! $isHoliday) {
+                $workingDays++;
+            }
+
+            $cursor->addDay();
+        }
+
+        return max(1, $workingDays);
     }
 
     /**
@@ -470,6 +577,12 @@ class StudentLeaveController extends Controller
         $trackedLeaves = collect();
 
         if ($trackAdmissionNo !== '' && $trackPhone !== '') {
+            $rateKey = 'public-leave-track:'.$institution->id.':'.$request->ip();
+            if (RateLimiter::tooManyAttempts($rateKey, 10)) {
+                abort(429, 'অতিরিক্ত অনুসন্ধানের চেষ্টা করা হয়েছে। অনুগ্রহ করে ১ মিনিট পর আবার চেষ্টা করুন।');
+            }
+            RateLimiter::hit($rateKey, 60);
+
             $trackedStudent = $institution->students()
                 ->with(['academicClass', 'section'])
                 ->where('admission_number', $trackAdmissionNo)

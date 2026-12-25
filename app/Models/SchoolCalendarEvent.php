@@ -51,6 +51,8 @@ class SchoolCalendarEvent extends Model
         'audience',
         'description',
         'notice_published_at',
+        'is_archived',
+        'archived_at',
         'created_by',
     ];
 

@@ -6,11 +6,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 
 class Institution extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     public const OWNERSHIP_TYPES = ['government', 'private'];
 
@@ -42,6 +43,7 @@ class Institution extends Model
         'reviewed_by_user_id',
         'activated_at',
         'status',
+        'preferred_locale',
         'student_app_enabled',
         'has_hostel',
         'student_app_price_per_device',

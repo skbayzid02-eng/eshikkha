@@ -2,14 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Institution\StoreAttendanceRequest;
 use App\Models\Attendance;
+use App\Models\AttendanceAuditLog;
+use App\Models\AttendanceNotificationLog;
 use App\Models\Institution;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AttendanceController extends Controller
@@ -206,38 +212,178 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Store or update attendance records safely.
+     * Store or update attendance records safely with strict tenant and class/section batch validation.
      */
-    public function storeAttendance(Request $request): RedirectResponse
+    public function storeAttendance(StoreAttendanceRequest $request): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
         $activeYear = app(InstitutionController::class)->getActiveAcademicYear($institution);
-        $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
-        $validated = $request->validate([
-            'date' => 'required|date',
-            'attendances' => 'required|array',
-        ]);
+        $validated = $request->validated();
 
-        foreach ($validated['attendances'] as $studentId => $status) {
-            if (empty($studentId) || ! is_numeric($studentId)) {
+        // Validate every submitted student ID key before saving any record (all-or-nothing batch)
+        $normalizedAttendances = [];
+        foreach ($validated['attendances'] as $rawStudentId => $status) {
+            $parsedId = filter_var($rawStudentId, FILTER_VALIDATE_INT);
+            if ($parsedId === false || $parsedId <= 0) {
+                throw ValidationException::withMessages([
+                    'attendances' => 'অবৈধ শিক্ষার্থী আইডি পাওয়া গেছে। পুরো উপস্থিতি ব্যাচটি বাতিল করা হয়েছে।',
+                ]);
+            }
+
+            $normalizedAttendances[(int) $parsedId] = $status;
+        }
+
+        $submittedStudentIds = array_keys($normalizedAttendances);
+
+        $validStudentsQuery = Student::where('institution_id', $institution->id)
+            ->whereIn('id', $submittedStudentIds);
+
+        if (! empty($validated['class_id'])) {
+            $validStudentsQuery->where('academic_class_id', (int) $validated['class_id']);
+        }
+
+        if (! empty($validated['section_id'])) {
+            $validStudentsQuery->where('section_id', (int) $validated['section_id']);
+        }
+
+        $validStudents = $validStudentsQuery->get()->keyBy('id');
+
+        if ($validStudents->count() !== count($submittedStudentIds)) {
+            throw ValidationException::withMessages([
+                'attendances' => 'এক বা একাধিক শিক্ষার্থী বর্তমান প্রতিষ্ঠান বা নির্বাচিত শ্রেণি/সেকশনের অন্তর্ভুক্ত নয়। পুরো উপস্থিতি ব্যাচটি বাতিল করা হয়েছে।',
+            ]);
+        }
+
+        $existingByStudent = Attendance::where('institution_id', $institution->id)
+            ->whereDate('date', $validated['date'])
+            ->whereIn('student_id', $submittedStudentIds)
+            ->get()
+            ->keyBy('student_id');
+
+        $savedRecords = [];
+
+        DB::transaction(function () use (
+            $request,
+            $institution,
+            $activeYear,
+            $validated,
+            $normalizedAttendances,
+            $existingByStudent,
+            &$savedRecords
+        ): void {
+            $remarks = 'Manual web update at '.Carbon::now()->format('h:i A');
+            $actorId = Auth::id();
+            $ipAddress = $request->ip();
+
+            foreach ($normalizedAttendances as $studentId => $status) {
+                $existing = $existingByStudent->get($studentId);
+                $oldStatus = $existing?->status;
+                $oldRemarks = $existing?->remarks;
+
+                if ($existing) {
+                    $existing->update([
+                        'academic_year_id' => $activeYear?->id,
+                        'status' => $status,
+                        'source_channel' => 'manual',
+                        'remarks' => $remarks,
+                    ]);
+                    $attendance = $existing;
+                } else {
+                    $attendance = Attendance::create([
+                        'institution_id' => $institution->id,
+                        'student_id' => $studentId,
+                        'date' => $validated['date'],
+                        'academic_year_id' => $activeYear?->id,
+                        'status' => $status,
+                        'source_channel' => 'manual',
+                        'remarks' => $remarks,
+                    ]);
+                }
+
+                // Record audit log on creation or status modification
+                if ($oldStatus === null || $oldStatus !== $status) {
+                    AttendanceAuditLog::create([
+                        'institution_id' => $institution->id,
+                        'attendance_id' => $attendance->id,
+                        'student_id' => $studentId,
+                        'date' => $validated['date'],
+                        'old_status' => $oldStatus,
+                        'new_status' => $status,
+                        'old_remarks' => $oldRemarks,
+                        'new_remarks' => $remarks,
+                        'changed_by_user_id' => $actorId,
+                        'source' => 'manual',
+                        'ip_address' => $ipAddress,
+                    ]);
+                }
+
+                $savedRecords[$studentId] = [$attendance, $oldStatus];
+            }
+        });
+
+        // Dispatch real Push notifications for newly marked absent/late students and log actual delivery status
+        $pushSentCount = 0;
+        foreach ($savedRecords as $studentId => [$attendance, $oldStatus]) {
+            if (! in_array($attendance->status, ['absent', 'late'], true) || $oldStatus === $attendance->status) {
                 continue;
             }
 
-            Attendance::updateOrCreate(
-                [
+            $student = $validStudents->get($studentId);
+            if (! $student) {
+                continue;
+            }
+
+            $statusLabel = $attendance->status === 'absent' ? 'অনুপস্থিত' : 'দেরিতে উপস্থিত';
+
+            try {
+                NotificationService::notifyStudent(
+                    $student,
+                    "হাজিরা আপডেট ({$validated['date']})",
+                    "{$student->name} আজ ({$validated['date']}) {$statusLabel} হিসেবে চিহ্নিত হয়েছে।",
+                    'attendance',
+                    ['attendance_id' => $attendance->id, 'status' => $attendance->status, 'date' => $validated['date']]
+                );
+
+                AttendanceNotificationLog::create([
                     'institution_id' => $institution->id,
-                    'student_id' => (int) $studentId,
-                    'date' => $validated['date'],
-                ],
-                [
-                    'academic_year_id' => $activeYear?->id,
-                    'status' => in_array($status, ['present', 'absent', 'late', 'half_day']) ? $status : 'present',
-                    'remarks' => 'Manual web update at '.Carbon::now()->format('h:i A'),
-                ]
-            );
+                    'attendance_id' => $attendance->id,
+                    'student_id' => $student->id,
+                    'channel' => 'push',
+                    'recipient' => $student->user_id ? "user:{$student->user_id}" : 'guardians',
+                    'status' => 'sent',
+                    'provider_response' => NotificationService::isFcmConfigured() ? 'fcm+in_app' : 'in_app',
+                    'sent_at' => now(),
+                ]);
+                $pushSentCount++;
+            } catch (\Throwable $e) {
+                AttendanceNotificationLog::create([
+                    'institution_id' => $institution->id,
+                    'attendance_id' => $attendance->id,
+                    'student_id' => $student->id,
+                    'channel' => 'push',
+                    'recipient' => $student->user_id ? "user:{$student->user_id}" : 'guardians',
+                    'status' => 'failed',
+                    'provider_response' => mb_substr($e->getMessage(), 0, 240),
+                ]);
+            }
+
+            // Record truthful SMS delivery status (no SMS gateway configured in manual attendance)
+            AttendanceNotificationLog::create([
+                'institution_id' => $institution->id,
+                'attendance_id' => $attendance->id,
+                'student_id' => $student->id,
+                'channel' => 'sms',
+                'recipient' => $student->guardian_phone,
+                'status' => 'skipped',
+                'provider_response' => 'sms_gateway_not_configured',
+            ]);
         }
 
-        return back()->with('success', 'উপস্থিতি সফলভাবে সংরক্ষণ করা হয়েছে এবং অনুপস্থিত শিক্ষার্থীদের অভিভাবকের মোবাইলে SMS সতর্কবার্তা পাঠানো হয়েছে!');
+        $message = $pushSentCount > 0
+            ? "উপস্থিতি সফলভাবে সংরক্ষণ করা হয়েছে ({$pushSentCount}টি ইন-অ্যাপ/Push নোটিফিকেশন প্রেরিত হয়েছে)।"
+            : 'উপস্থিতি সফলভাবে সংরক্ষণ করা হয়েছে।';
+
+        return back()->with('success', $message);
     }
 }

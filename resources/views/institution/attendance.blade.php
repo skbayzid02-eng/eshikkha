@@ -112,6 +112,12 @@
     <form action="{{ route('institution.attendance.store') }}" method="POST">
         @csrf
         <input type="hidden" name="date" value="{{ $selectedDate }}">
+        @if($selectedClassId)
+            <input type="hidden" name="class_id" value="{{ $selectedClassId }}">
+        @endif
+        @if($selectedSectionId)
+            <input type="hidden" name="section_id" value="{{ $selectedSectionId }}">
+        @endif
 
         <!-- Live Stats & Quick Actions Bar -->
         @php
@@ -165,11 +171,11 @@
         </div>
 
         <div class="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-            <!-- Top Controls in Sheet: SMS Notice & Quick Mark All -->
+            <!-- Top Controls in Sheet: Notice & Quick Mark All -->
             <div class="p-4 bg-emerald-50/70 border-b border-emerald-100 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
                 <div class="flex items-center gap-2 text-emerald-950 font-semibold">
-                    <i class="fa-solid fa-bell text-emerald-600"></i>
-                    <span>অনুপস্থিত শিক্ষার্থীদের ক্ষেত্রে স্বয়ংক্রিয়ভাবে অভিভাবকের ফোনে SMS নোটিফিকেশন প্রেরিত হবে।</span>
+                    <i class="fa-solid fa-clipboard-check text-emerald-600"></i>
+                    <span>শিক্ষার্থীদের উপস্থিতি নির্বাচন করে নিচের বাটনে ক্লিক করে সংরক্ষণ করুন।</span>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
@@ -273,7 +279,7 @@
             <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
                 <button type="submit" class="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
                     <i class="fa-solid fa-floppy-disk"></i>
-                    <span>হাজিরা সংরক্ষণ ও SMS প্রেরণ নিশ্চিত করুন</span>
+                    <span>হাজিরা সংরক্ষণ করুন</span>
                 </button>
             </div>
             @endif

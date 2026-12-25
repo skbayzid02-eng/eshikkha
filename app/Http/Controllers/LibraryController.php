@@ -9,12 +9,14 @@ use App\Models\LibraryBook;
 use App\Models\LibraryCategory;
 use App\Models\LibraryIssue;
 use App\Services\ActivityLogger;
+use App\Services\InstitutionSequenceService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class LibraryController extends Controller
@@ -59,7 +61,7 @@ class LibraryController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -84,14 +86,13 @@ class LibraryController extends Controller
     protected function generateIssueNo(Institution $institution): string
     {
         $prefix = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) $institution->code) ?: 'LIB');
-        $seq = $institution->libraryIssues()->count() + 1;
+        $seq = InstitutionSequenceService::nextNumber(
+            $institution->id,
+            'library_issue_'.date('Y'),
+            $institution->libraryIssues()->count()
+        );
 
-        do {
-            $candidate = "{$prefix}-LIB-".date('Y').'-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
-            $seq++;
-        } while (LibraryIssue::where('issue_no', $candidate)->exists());
-
-        return $candidate;
+        return "{$prefix}-LIB-".date('Y').'-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
     }
 
     protected function postFineToLedger(Institution $institution, LibraryIssue $issue, float $amount, string $paymentMethod, string $actorName): AccountTransaction
@@ -121,6 +122,7 @@ class LibraryController extends Controller
             'transaction_date' => now()->toDateString(),
             'notes' => "দেরিতে বই ফেরত ({$issue->late_days} দিন) বাবদ জরিমানা আদায়",
             'recorded_by' => $actorName,
+            'recorded_by_user_id' => Auth::id(),
         ]);
     }
 
@@ -132,7 +134,7 @@ class LibraryController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'books');
         if (! in_array($activeTab, ['books', 'issues', 'fines', 'categories'], true)) {
@@ -272,10 +274,19 @@ class LibraryController extends Controller
         $institution = $this->getActiveInstitution();
 
         $validated = $request->validate([
-            'library_category_id' => 'nullable|integer|exists:library_categories,id',
+            'library_category_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('library_categories', 'id')->where('institution_id', $institution->id),
+            ],
             'title' => 'required|string|max:255',
             'author' => 'nullable|string|max:255',
-            'isbn' => 'nullable|string|max:60',
+            'isbn' => [
+                'nullable',
+                'string',
+                'max:60',
+                Rule::unique('library_books', 'isbn')->where('institution_id', $institution->id),
+            ],
             'accession_no' => 'nullable|string|max:60',
             'publisher' => 'nullable|string|max:255',
             'edition' => 'nullable|string|max:50',
@@ -283,6 +294,8 @@ class LibraryController extends Controller
             'price' => 'nullable|numeric|min:0|max:500000',
             'total_copies' => 'required|integer|min:1|max:5000',
             'daily_fine_rate' => 'required|numeric|min:0|max:1000',
+        ], [
+            'isbn.unique' => 'এই ISBN নম্বর দিয়ে ইতিমধ্যেই একটি বই ক্যাটালগে যুক্ত রয়েছে।',
         ]);
 
         if (! empty($validated['library_category_id'])) {
@@ -328,7 +341,7 @@ class LibraryController extends Controller
     }
 
     /**
-     * Delete a Book from Catalog (blocked if copies are currently issued).
+     * Delete a Book from Catalog (blocked if any issue history exists).
      */
     public function destroyBook(LibraryBook $libraryBook): RedirectResponse
     {
@@ -337,9 +350,8 @@ class LibraryController extends Controller
             abort(404);
         }
 
-        $hasActiveIssue = $libraryBook->issues()->where('status', LibraryIssue::STATUS_ISSUED)->exists();
-        if ($hasActiveIssue) {
-            return back()->with('error', 'এই বইটির কপি বর্তমানে শিক্ষার্থীদের কাছে প্রদানকৃত রয়েছে — ফেরত নেওয়ার পর মুছে ফেলুন।');
+        if ($libraryBook->issues()->exists()) {
+            return back()->with('error', 'এই বইটির ইস্যু/ফেরত ইতিহাস থাকায় এটি মুছে ফেলা যাবে না।');
         }
 
         $title = $libraryBook->title;
@@ -351,47 +363,59 @@ class LibraryController extends Controller
     }
 
     /**
-     * Issue a Book to a Student.
+     * Issue a Book to a Student with row-level lock inside DB::transaction() to prevent last-copy race conditions.
      */
     public function issueBook(Request $request): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
 
         $validated = $request->validate([
-            'library_book_id' => 'required|integer|exists:library_books,id',
-            'student_id' => 'required|integer|exists:students,id',
+            'library_book_id' => [
+                'required',
+                'integer',
+                Rule::exists('library_books', 'id')->where('institution_id', $institution->id),
+            ],
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
             'issue_date' => 'required|date',
             'due_date' => 'required|date|after_or_equal:issue_date',
             'daily_fine_rate' => 'nullable|numeric|min:0|max:1000',
             'remarks' => 'nullable|string|max:500',
         ]);
 
-        $book = $institution->libraryBooks()->findOrFail($validated['library_book_id']);
         $student = $institution->students()->findOrFail($validated['student_id']);
-
-        if ($book->available_copies < 1) {
-            return back()->with('error', "'{$book->title}' বইটির কোনো কপি বর্তমানে স্টকে নেই।");
-        }
-
-        $alreadyIssued = $institution->libraryIssues()
-            ->where('library_book_id', $book->id)
-            ->where('student_id', $student->id)
-            ->where('status', LibraryIssue::STATUS_ISSUED)
-            ->exists();
-
-        if ($alreadyIssued) {
-            return back()->with('error', "'{$student->name}' ইতিমধ্যেই '{$book->title}' বইটি গ্রহণ করেছে এবং এখনো ফেরত দেয়নি।");
-        }
-
         $actorName = Auth::user()?->name ?? 'লাইব্রেরিয়ান';
-        $fineRate = isset($validated['daily_fine_rate']) && $validated['daily_fine_rate'] !== null
-            ? (float) $validated['daily_fine_rate']
-            : (float) $book->daily_fine_rate;
 
-        $issue = DB::transaction(function () use ($institution, $book, $student, $validated, $fineRate, $actorName): LibraryIssue {
+        $outcome = DB::transaction(function () use ($institution, $student, $validated, $actorName): array {
+            $book = LibraryBook::where('id', $validated['library_book_id'])
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($book->available_copies < 1) {
+                return ['error' => "'{$book->title}' বইটির কোনো কপি বর্তমানে স্টকে নেই।"];
+            }
+
+            $alreadyIssued = LibraryIssue::where('institution_id', $institution->id)
+                ->where('library_book_id', $book->id)
+                ->where('student_id', $student->id)
+                ->where('status', LibraryIssue::STATUS_ISSUED)
+                ->exists();
+
+            if ($alreadyIssued) {
+                return ['error' => "'{$student->name}' ইতিমধ্যেই '{$book->title}' বইটি গ্রহণ করেছে এবং এখনো ফেরত দেয়নি।"];
+            }
+
+            $fineRate = isset($validated['daily_fine_rate']) && $validated['daily_fine_rate'] !== null
+                ? (float) $validated['daily_fine_rate']
+                : (float) $book->daily_fine_rate;
+
             $book->decrement('available_copies');
 
-            return LibraryIssue::create([
+            $issue = LibraryIssue::create([
                 'institution_id' => $institution->id,
                 'library_book_id' => $book->id,
                 'student_id' => $student->id,
@@ -404,7 +428,16 @@ class LibraryController extends Controller
                 'issued_by' => $actorName,
                 'remarks' => $validated['remarks'] ?? null,
             ]);
+
+            return ['issue' => $issue, 'book' => $book];
         });
+
+        if (isset($outcome['error'])) {
+            return back()->with('error', $outcome['error']);
+        }
+
+        $issue = $outcome['issue'];
+        $book = $outcome['book'];
 
         ActivityLogger::record(
             'library',
@@ -455,7 +488,7 @@ class LibraryController extends Controller
         $paymentMethod = $validated['payment_method'] ?? 'Cash';
         $actorName = Auth::user()?->name ?? 'লাইব্রেরিয়ান';
 
-        DB::transaction(function () use (
+        $returned = DB::transaction(function () use (
             $institution,
             $libraryIssue,
             $returnDate,
@@ -466,15 +499,27 @@ class LibraryController extends Controller
             $paymentMethod,
             $actorName,
             $validated
-        ): void {
-            if (! $markLost && $libraryIssue->book) {
-                $libraryIssue->book->increment('available_copies');
+        ): bool {
+            $lockedIssue = LibraryIssue::where('id', $libraryIssue->id)
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Prevent double return and double late-fine calculation
+            if ($lockedIssue->status !== LibraryIssue::STATUS_ISSUED || $lockedIssue->fine_calculated_at !== null) {
+                return false;
+            }
+
+            if (! $markLost && $lockedIssue->library_book_id) {
+                $lockedBook = LibraryBook::where('id', $lockedIssue->library_book_id)->lockForUpdate()->first();
+                if ($lockedBook && $lockedBook->available_copies < $lockedBook->total_copies) {
+                    $lockedBook->increment('available_copies');
+                }
             }
 
             $fineStatus = 'none';
             $finePaidAmount = 0.0;
             $finePaidAt = null;
-            $accountTxId = null;
 
             if ($fineAmount > 0) {
                 if ($fineAction === 'pay_now') {
@@ -488,24 +533,33 @@ class LibraryController extends Controller
                 }
             }
 
-            $libraryIssue->update([
+            $lockedIssue->update([
                 'status' => $markLost ? LibraryIssue::STATUS_LOST : LibraryIssue::STATUS_RETURNED,
                 'returned_at' => $returnDate,
                 'late_days' => $lateDays,
                 'fine_amount' => $fineAmount,
                 'fine_paid_amount' => $finePaidAmount,
                 'fine_status' => $fineStatus,
+                'fine_calculated_at' => now(),
                 'fine_payment_method' => $fineStatus === 'paid' ? $paymentMethod : null,
                 'fine_paid_at' => $finePaidAt,
                 'returned_by' => $actorName,
-                'remarks' => $validated['remarks'] ?? $libraryIssue->remarks,
+                'remarks' => $validated['remarks'] ?? $lockedIssue->remarks,
             ]);
 
             if ($fineStatus === 'paid' && $fineAmount > 0) {
-                $tx = $this->postFineToLedger($institution, $libraryIssue->fresh(['book', 'student']), $fineAmount, $paymentMethod, $actorName);
-                $libraryIssue->update(['account_transaction_id' => $tx->id]);
+                $tx = $this->postFineToLedger($institution, $lockedIssue->fresh(['book', 'student']), $fineAmount, $paymentMethod, $actorName);
+                $lockedIssue->update(['account_transaction_id' => $tx->id]);
             }
+
+            return true;
         });
+
+        if (! $returned) {
+            return back()->with('error', 'এই বইটি ইতিমধ্যেই ফেরত নেওয়া হয়েছে এবং জরিমানা গণনা সম্পন্ন হয়েছে।');
+        }
+
+        $libraryIssue->refresh();
 
         $msg = "বই '{$libraryIssue->book?->title}' সফলভাবে ফেরত নেওয়া হয়েছে।";
         if ($lateDays > 0) {

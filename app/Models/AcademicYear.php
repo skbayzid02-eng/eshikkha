@@ -17,8 +17,16 @@ class AcademicYear extends Model
         'start_date',
         'end_date',
         'is_current',
+        'current_lock',
         'status',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $year): void {
+            $year->current_lock = $year->is_current ? 1 : null;
+        });
+    }
 
     protected function casts(): array
     {
@@ -26,6 +34,7 @@ class AcademicYear extends Model
             'start_date' => 'date',
             'end_date' => 'date',
             'is_current' => 'boolean',
+            'current_lock' => 'integer',
         ];
     }
 

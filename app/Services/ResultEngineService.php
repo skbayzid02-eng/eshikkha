@@ -5,12 +5,15 @@ namespace App\Services;
 use App\Models\AcademicYear;
 use App\Models\Exam;
 use App\Models\ExamResult;
+use App\Models\ExamResultRevision;
 use App\Models\Institution;
 use App\Models\ResultEngineSetting;
 use App\Models\Student;
 use App\Models\StudentExamSummary;
+use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ResultEngineService
 {
@@ -48,11 +51,18 @@ class ResultEngineService
 
     /**
      * Evaluate a single subject score into grade, grade point, percentage, and pass status.
+     * Supports optional institution-specific custom grading tiers: [['min' => 80, 'grade' => 'A+', 'gp' => 5.0], ...].
      *
+     * @param  list<array{min: float|int, grade: string, gp: float|int}>|null  $customScale
      * @return array{grade: string, grade_point: float, percentage: float, passed: bool}
      */
-    public function evaluateSubject(float $obtained, float $total, string $scale = 'bd_5', float $passPercentage = 33.0): array
-    {
+    public function evaluateSubject(
+        float $obtained,
+        float $total,
+        string $scale = 'bd_5',
+        float $passPercentage = 33.0,
+        ?array $customScale = null
+    ): array {
         $percentage = $total > 0 ? round(($obtained / $total) * 100, 2) : 0.0;
 
         if ($percentage < $passPercentage) {
@@ -62,6 +72,20 @@ class ResultEngineService
                 'percentage' => $percentage,
                 'passed' => false,
             ];
+        }
+
+        if (! empty($customScale)) {
+            $sorted = collect($customScale)->sortByDesc('min')->values();
+            foreach ($sorted as $tier) {
+                if ($percentage >= (float) ($tier['min'] ?? 0)) {
+                    return [
+                        'grade' => (string) ($tier['grade'] ?? 'D'),
+                        'grade_point' => (float) ($tier['gp'] ?? 1.0),
+                        'percentage' => $percentage,
+                        'passed' => true,
+                    ];
+                }
+            }
         }
 
         if ($scale === 'uni_4') {
@@ -454,14 +478,43 @@ class ResultEngineService
         float $totalMarks,
         ?int $subjectId,
         array $rows,
-        ?AcademicYear $activeYear = null
+        ?AcademicYear $activeYear = null,
+        ?User $actor = null,
+        ?string $editReason = null,
+        ?string $ipAddress = null
     ): int {
         $setting = $this->getSettingForExam($institution, $exam);
+        $workflowStatus = $setting->workflow_status
+            ?: ($setting->is_published ? ResultEngineSetting::STATUS_PUBLISHED : ResultEngineSetting::STATUS_DRAFT);
+
+        if (($setting->is_published || $workflowStatus === ResultEngineSetting::STATUS_PUBLISHED)
+            && $actor !== null
+            && ! $actor->hasInstitutionPermission('edit_published_results')) {
+            abort(403, 'প্রকাশিত ফলাফল সংশোধনের বিশেষ অনুমতি (edit_published_results) আপনার রোলে নেই।');
+        }
+
         $scale = $setting->grading_scale ?: $this->defaultScaleForInstitution($institution);
         $passPct = $setting->pass_percentage > 0 ? (float) $setting->pass_percentage : 33.0;
+        $customScale = is_array($setting->custom_grading_scale) ? $setting->custom_grading_scale : null;
         $yearId = $exam->academic_year_id ?: $activeYear?->id;
+        $cleanSubjectName = trim($subjectName);
 
-        $savedCount = DB::transaction(function () use ($institution, $exam, $subjectName, $totalMarks, $subjectId, $rows, $scale, $passPct, $yearId): int {
+        $savedCount = DB::transaction(function () use (
+            $institution,
+            $exam,
+            $cleanSubjectName,
+            $totalMarks,
+            $subjectId,
+            $rows,
+            $scale,
+            $passPct,
+            $customScale,
+            $yearId,
+            $workflowStatus,
+            $actor,
+            $editReason,
+            $ipAddress
+        ): int {
             $studentIds = collect($rows)
                 ->pluck('student_id')
                 ->filter()
@@ -474,9 +527,16 @@ class ResultEngineService
                 ->pluck('id')
                 ->flip();
 
+            $existingResults = ExamResult::where('institution_id', $institution->id)
+                ->where('exam_id', $exam->id)
+                ->where('subject_name', $cleanSubjectName)
+                ->whereIn('student_id', $validStudentIds->keys())
+                ->get()
+                ->keyBy('student_id');
+
             $count = 0;
 
-            foreach ($rows as $row) {
+            foreach ($rows as $rowIndex => $row) {
                 $studentId = (int) ($row['student_id'] ?? 0);
                 if (! $validStudentIds->has($studentId)) {
                     continue;
@@ -496,21 +556,28 @@ class ResultEngineService
                 $internal = $hasInternal ? max(0.0, (float) $row['internal_marks']) : 0.0;
 
                 $obtained = ($hasTheory || $hasPractical || $hasInternal)
-                    ? ($theory + $practical + $internal)
-                    : max(0.0, (float) $row['obtained_marks']);
+                    ? round($theory + $practical + $internal, 2)
+                    : round(max(0.0, (float) $row['obtained_marks']), 2);
 
+                // Strictly reject marks exceeding Full Marks (never silently cap)
                 if ($obtained > $totalMarks) {
-                    $obtained = $totalMarks;
+                    throw ValidationException::withMessages([
+                        "rows.{$rowIndex}" => "শিক্ষার্থী #{$studentId}-এর মোট প্রাপ্ত নম্বর ({$obtained}) পূর্ণমান ({$totalMarks}) অতিক্রম করতে পারবে না।",
+                    ]);
                 }
 
-                $eval = $this->evaluateSubject($obtained, $totalMarks, $scale, $passPct);
+                $eval = $this->evaluateSubject($obtained, $totalMarks, $scale, $passPct, $customScale);
 
-                ExamResult::updateOrCreate(
+                $existing = $existingResults->get($studentId);
+                $oldMarks = $existing ? (float) $existing->obtained_marks : null;
+                $oldGrade = $existing?->grade;
+
+                $result = ExamResult::updateOrCreate(
                     [
                         'institution_id' => $institution->id,
                         'exam_id' => $exam->id,
                         'student_id' => $studentId,
-                        'subject_name' => trim($subjectName),
+                        'subject_name' => $cleanSubjectName,
                     ],
                     [
                         'academic_year_id' => $yearId,
@@ -520,11 +587,30 @@ class ResultEngineService
                         'theory_marks' => $theory,
                         'practical_marks' => $practical,
                         'internal_marks' => $internal,
-                        'obtained_marks' => round($obtained, 2),
+                        'obtained_marks' => $obtained,
                         'grade' => $eval['grade'],
                         'grade_point' => $eval['grade_point'],
                     ]
                 );
+
+                // Record revision history when an existing result is modified
+                if ($existing !== null && ($oldMarks !== $obtained || $oldGrade !== $eval['grade'])) {
+                    ExamResultRevision::create([
+                        'institution_id' => $institution->id,
+                        'exam_id' => $exam->id,
+                        'exam_result_id' => $result->id,
+                        'student_id' => $studentId,
+                        'subject_name' => $cleanSubjectName,
+                        'old_obtained_marks' => $oldMarks,
+                        'new_obtained_marks' => $obtained,
+                        'old_grade' => $oldGrade,
+                        'new_grade' => $eval['grade'],
+                        'workflow_status_at_edit' => $workflowStatus,
+                        'reason' => $editReason,
+                        'edited_by_user_id' => $actor?->id,
+                        'ip_address' => $ipAddress,
+                    ]);
+                }
 
                 $count++;
             }

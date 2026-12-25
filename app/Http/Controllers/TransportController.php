@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicYear;
-use App\Models\AccountTransaction;
 use App\Models\Fee;
 use App\Models\Institution;
 use App\Models\TransportAllocation;
@@ -11,12 +10,14 @@ use App\Models\TransportRoute;
 use App\Models\TransportStop;
 use App\Models\TransportVehicle;
 use App\Services\ActivityLogger;
+use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class TransportController extends Controller
@@ -61,7 +62,7 @@ class TransportController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -79,7 +80,7 @@ class TransportController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'vehicles');
         if (! in_array($activeTab, ['vehicles', 'routes', 'allocations', 'fees'], true)) {
@@ -158,17 +159,26 @@ class TransportController extends Controller
     {
         $institution = $this->getActiveInstitution();
 
+        $request->merge(['registration_no' => trim((string) $request->input('registration_no', ''))]);
+
         $validated = $request->validate([
             'bus_number' => 'required|string|max:50',
-            'registration_no' => 'required|string|max:80',
+            'registration_no' => [
+                'required',
+                'string',
+                'max:80',
+                Rule::unique('transport_vehicles', 'registration_no')->where('institution_id', $institution->id),
+            ],
             'vehicle_type' => 'required|in:school_bus,minibus,microbus,van',
             'seat_capacity' => 'required|integer|min:1|max:200',
             'driver_name' => 'required|string|max:255',
-            'driver_phone' => 'required|string|max:30',
+            'driver_phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+\-\s]{7,20}$/'],
             'driver_license_no' => 'nullable|string|max:80',
             'helper_name' => 'nullable|string|max:255',
-            'helper_phone' => 'nullable|string|max:30',
+            'helper_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s]{7,20}$/'],
             'notes' => 'nullable|string|max:500',
+        ], [
+            'registration_no.unique' => 'এই রেজিস্ট্রেশন নম্বরের বাস ইতিমধ্যেই নিবন্ধিত রয়েছে।',
         ]);
 
         $vehicle = TransportVehicle::create([
@@ -212,6 +222,11 @@ class TransportController extends Controller
         }
 
         $nextStatus = $transportVehicle->status === 'active' ? 'maintenance' : 'active';
+
+        if ($nextStatus !== 'active' && $transportVehicle->activeAllocations()->exists()) {
+            return back()->with('error', "বাস '{$transportVehicle->bus_number}'-এ সক্রিয় শিক্ষার্থী বরাদ্দ রয়েছে। নিষ্ক্রিয় করার আগে শিক্ষার্থীদের অন্য বাসে স্থানান্তর বা বরাদ্দ বাতিল করুন।");
+        }
+
         $transportVehicle->update(['status' => $nextStatus]);
 
         return redirect()
@@ -363,10 +378,28 @@ class TransportController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
-            'student_id' => 'required|integer|exists:students,id',
-            'transport_vehicle_id' => 'required|integer|exists:transport_vehicles,id',
-            'transport_route_id' => 'required|integer|exists:transport_routes,id',
-            'transport_stop_id' => 'nullable|integer|exists:transport_stops,id',
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
+            'transport_vehicle_id' => [
+                'required',
+                'integer',
+                Rule::exists('transport_vehicles', 'id')->where('institution_id', $institution->id),
+            ],
+            'transport_route_id' => [
+                'required',
+                'integer',
+                Rule::exists('transport_routes', 'id')->where('institution_id', $institution->id),
+            ],
+            'transport_stop_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('transport_stops', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->where('transport_route_id', $request->input('transport_route_id')),
+            ],
             'seat_no' => 'nullable|string|max:30',
             'monthly_fee' => 'nullable|numeric|min:0|max:100000',
             'start_date' => 'required|date',
@@ -374,7 +407,6 @@ class TransportController extends Controller
         ]);
 
         $student = $institution->students()->findOrFail($validated['student_id']);
-        $vehicle = $institution->transportVehicles()->findOrFail($validated['transport_vehicle_id']);
         $route = $institution->transportRoutes()->findOrFail($validated['transport_route_id']);
 
         $stop = null;
@@ -382,37 +414,75 @@ class TransportController extends Controller
             $stop = $route->stops()->findOrFail($validated['transport_stop_id']);
         }
 
-        $alreadyActive = $institution->transportAllocations()
-            ->where('student_id', $student->id)
-            ->where('status', 'active')
-            ->exists();
-
-        if ($alreadyActive) {
-            return back()->with('error', "শিক্ষার্থী '{$student->name}' এর ইতিমধ্যেই একটি সক্রিয় বাস বরাদ্দ রয়েছে।");
-        }
-
-        $currentOccupied = $vehicle->activeAllocations()->count();
-        if ($currentOccupied >= $vehicle->seat_capacity) {
-            return back()->with('error', "বাস '{$vehicle->bus_number}' এর সকল সিট ({$vehicle->seat_capacity}টি) পূর্ণ হয়ে গেছে!");
-        }
-
         $monthlyFee = isset($validated['monthly_fee']) && $validated['monthly_fee'] !== '' && $validated['monthly_fee'] !== null
             ? (float) $validated['monthly_fee']
             : (float) ($stop?->monthly_fee ?? $route->monthly_fee);
 
-        $allocation = TransportAllocation::create([
-            'institution_id' => $institution->id,
-            'academic_year_id' => $activeYear?->id,
-            'student_id' => $student->id,
-            'transport_vehicle_id' => $vehicle->id,
-            'transport_route_id' => $route->id,
-            'transport_stop_id' => $stop?->id,
-            'seat_no' => ($validated['seat_no'] ?? null) ?: 'S-'.($currentOccupied + 1),
-            'monthly_fee' => $monthlyFee,
-            'start_date' => $validated['start_date'],
-            'status' => 'active',
-            'remarks' => $validated['remarks'] ?? null,
-        ]);
+        // Atomic capacity, active-student, and seat-uniqueness enforcement under row lock
+        $result = DB::transaction(function () use ($institution, $activeYear, $student, $route, $stop, $validated, $monthlyFee): array {
+            $vehicle = TransportVehicle::where('id', $validated['transport_vehicle_id'])
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($vehicle->status !== 'active') {
+                return ['error' => "বাস '{$vehicle->bus_number}' বর্তমানে সক্রিয় নয়।"];
+            }
+
+            $alreadyActive = TransportAllocation::where('institution_id', $institution->id)
+                ->where('student_id', $student->id)
+                ->where('status', 'active')
+                ->exists();
+
+            if ($alreadyActive) {
+                return ['error' => "শিক্ষার্থী '{$student->name}' এর ইতিমধ্যেই একটি সক্রিয় বাস বরাদ্দ রয়েছে।"];
+            }
+
+            $activeVehicleAllocations = TransportAllocation::where('transport_vehicle_id', $vehicle->id)
+                ->where('status', 'active')
+                ->get(['id', 'seat_no']);
+
+            if ($activeVehicleAllocations->count() >= $vehicle->seat_capacity) {
+                return ['error' => "বাস '{$vehicle->bus_number}' এর সকল সিট ({$vehicle->seat_capacity}টি) পূর্ণ হয়ে গেছে!"];
+            }
+
+            $occupiedSeats = $activeVehicleAllocations->pluck('seat_no')->filter()->map(fn ($s) => strtoupper(trim((string) $s)))->all();
+            $requestedSeat = ! empty($validated['seat_no']) ? strtoupper(trim((string) $validated['seat_no'])) : null;
+
+            if ($requestedSeat !== null && in_array($requestedSeat, $occupiedSeats, true)) {
+                return ['error' => "বাস '{$vehicle->bus_number}'-এর সিট নং '{$requestedSeat}' ইতিমধ্যেই অন্য শিক্ষার্থীর জন্য বরাদ্দ রয়েছে।"];
+            }
+
+            if ($requestedSeat === null) {
+                $seq = 1;
+                do {
+                    $requestedSeat = 'S-'.$seq++;
+                } while (in_array($requestedSeat, $occupiedSeats, true));
+            }
+
+            $allocation = TransportAllocation::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $activeYear?->id,
+                'student_id' => $student->id,
+                'transport_vehicle_id' => $vehicle->id,
+                'transport_route_id' => $route->id,
+                'transport_stop_id' => $stop?->id,
+                'seat_no' => $requestedSeat,
+                'monthly_fee' => $monthlyFee,
+                'start_date' => $validated['start_date'],
+                'status' => 'active',
+                'remarks' => $validated['remarks'] ?? null,
+            ]);
+
+            return ['allocation' => $allocation, 'vehicle' => $vehicle];
+        });
+
+        if (isset($result['error'])) {
+            return back()->with('error', $result['error']);
+        }
+
+        $allocation = $result['allocation'];
+        $vehicle = $result['vehicle'];
 
         ActivityLogger::record(
             'transport',
@@ -524,53 +594,34 @@ class TransportController extends Controller
             abort(404);
         }
 
-        $remaining = max(0.0, (float) $fee->amount - (float) $fee->paid_amount);
+        $remaining = max(0.0, $fee->netPayableAmount() - (float) $fee->paid_amount);
         if ($remaining <= 0) {
             return back()->with('error', 'এই পরিবহন ফি ইনভয়েসটি ইতিমধ্যেই পরিশোধিত।');
         }
 
         $validated = $request->validate([
             'payment_method' => 'required|in:Cash,Bank,bKash,Nagad,Rocket',
+            'transaction_id' => 'nullable|string|max:100',
         ]);
 
-        $trxId = 'TRNTX-'.strtoupper(Str::random(7));
-        $actorName = Auth::user()?->name ?? 'হিসাবরক্ষক';
-
-        DB::transaction(function () use ($institution, $fee, $remaining, $validated, $trxId, $actorName): void {
-            $fee->update([
-                'paid_amount' => (float) $fee->amount,
-                'status' => 'paid',
-                'payment_method' => $validated['payment_method'],
-                'transaction_id' => $trxId,
-                'paid_at' => now(),
-            ]);
-
-            $head = $institution->accountHeads()
-                ->where('type', 'income')
-                ->where(function ($q) {
-                    $q->where('name', 'like', '%পরিবহন%')
-                        ->orWhere('name', 'like', '%ফি%');
-                })
-                ->first();
-
-            AccountTransaction::create([
-                'institution_id' => $institution->id,
-                'academic_year_id' => $fee->academic_year_id,
-                'account_head_id' => $head?->id,
-                'fee_id' => $fee->id,
-                'voucher_no' => 'VCH-TRN-'.date('Ymd').'-'.strtoupper(Str::random(5)),
-                'type' => 'income',
-                'category_name' => $head?->name ?? 'পরিবহন ফি আদায়',
-                'title' => "{$fee->title} ({$fee->invoice_no})",
-                'amount' => $remaining,
-                'payment_method' => $validated['payment_method'],
-                'transaction_ref' => $trxId,
-                'party_name' => $fee->student?->name ?? 'শিক্ষার্থী',
-                'transaction_date' => now()->toDateString(),
-                'notes' => 'পরিবহন ফি কালেকশন থেকে স্বয়ংক্রিয় পোস্টিং',
-                'recorded_by' => $actorName,
-            ]);
-        });
+        $student = $fee->student;
+        if ($student) {
+            app(StudentFeeLedgerService::class)->collectPayment(
+                $institution,
+                $student,
+                [
+                    'fee_id' => $fee->id,
+                    'category' => 'পরিবহন ফি',
+                    'title' => $fee->title,
+                    'received_amount' => $remaining,
+                    'payment_method' => $validated['payment_method'],
+                    'transaction_id' => $validated['transaction_id'] ?? ('TRNTX-'.strtoupper(Str::random(7))),
+                    'academic_year_id' => $fee->academic_year_id,
+                    'notes' => 'পরিবহন ফি কালেকশন থেকে স্বয়ংক্রিয় পোস্টিং',
+                ],
+                Auth::user()
+            );
+        }
 
         return redirect()
             ->route('institution.transport', ['tab' => 'fees'])

@@ -21,6 +21,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
+                @if(auth()->user()?->hasInstitutionPermission('manage_students'))
                 <form method="POST" action="{{ route('institution.hostel.toggle') }}" class="inline-flex">
                     @csrf
                     <input type="hidden" name="has_hostel" value="{{ $institution->has_hostel ? '0' : '1' }}">
@@ -35,10 +36,13 @@
                     <i class="fa-solid fa-calendar-days"></i>
                     <span>{{ __('institution.dashboard.manage_academic_years') }}</span>
                 </a>
+                @endif
+                @if(auth()->user()?->hasInstitutionPermission('manage_exams_results'))
                 <a href="{{ route('institution.result-engine') }}" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-2">
                     <i class="fa-solid fa-chart-simple"></i>
                     <span>{{ __('institution.dashboard.result_engine') }}</span>
                 </a>
+                @endif
             </div>
         </div>
     </div>
@@ -105,20 +109,37 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2 shrink-0">
+                @if(auth()->user()?->hasInstitutionPermission('manage_students'))
                 <a href="{{ route('institution.academic-years') }}" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition flex items-center gap-1">
                     <i class="fa-solid fa-user-plus text-[10px]"></i>
                     <span>{{ __('institution.dashboard.student_enrollment') }}</span>
                 </a>
+                @endif
+                @if(auth()->user()?->hasInstitutionPermission('manage_exams_results'))
                 <a href="{{ route('institution.result-engine') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition flex items-center gap-1">
                     <i class="fa-solid fa-calculator text-[10px]"></i>
                     <span>{{ __('institution.dashboard.result_engine') }}</span>
                 </a>
+                @endif
             </div>
         </div>
         @endif
     </div>
 
     <!-- Quick Metrics Grid -->
+    @if(! empty($financialCacheStale) && (auth()->user()?->hasInstitutionPermission('manage_fees_accounts') || auth()->user()?->hasInstitutionPermission('view_reports')))
+    <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+            <i class="fa-solid fa-clock-rotate-left text-amber-600"></i>
+            <span>আর্থিক পরিসংখ্যানের ক্যাশ কিছুটা পুরোনো হতে পারে (শেষ আপডেট: {{ isset($dashboardCachedAt) ? $dashboardCachedAt->format('h:i A') : '' }})। সর্বশেষ হিসাব দেখতে রিফ্রেশ করুন।</span>
+        </div>
+        <a href="{{ route('institution.dashboard', ['refresh_cache' => 1]) }}" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition shrink-0 inline-flex items-center gap-1.5">
+            <i class="fa-solid fa-arrows-rotate text-[10px]"></i>
+            <span>রিফ্রেশ করুন</span>
+        </a>
+    </div>
+    @endif
+
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <!-- Metric 1: Total Students -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
@@ -133,6 +154,11 @@
                 <i class="fa-solid fa-layer-group text-slate-400"></i>
                 <span>{{ __('institution.dashboard.active_classes_count', ['count' => $totalClasses]) }}</span>
             </div>
+            <div class="text-[11px] mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 flex-wrap">
+                <span class="text-emerald-700 font-semibold">নতুন ভর্তি: {{ $newAdmissionsCount ?? 0 }}</span>
+                <span class="text-slate-300">•</span>
+                <span class="text-indigo-700 font-semibold">পুরোনো: {{ $returningStudentsCount ?? 0 }}</span>
+            </div>
         </div>
 
         <!-- Metric 2: Today's Attendance -->
@@ -144,14 +170,22 @@
                 </span>
             </div>
             <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $attendanceRate }}%</div>
-            <div class="text-xs mt-2 flex items-center gap-2">
+            <div class="text-xs mt-2 flex items-center gap-2 flex-wrap">
                 <span class="text-emerald-600 font-semibold">{{ $presentToday }} {{ __('institution.dashboard.present') }}</span>
                 <span class="text-slate-300">•</span>
                 <span class="text-rose-600 font-semibold">{{ $absentToday }} {{ __('institution.dashboard.absent') }}</span>
+                @if(($lateToday ?? 0) > 0)
+                <span class="text-slate-300">•</span>
+                <span class="text-amber-600 font-semibold">{{ $lateToday }} দেরি</span>
+                @endif
             </div>
+            @if(($attendanceMarkedToday ?? 0) === 0)
+            <div class="text-[11px] text-slate-400 mt-1.5">আজ এখনো হাজিরা রেকর্ড হয়নি</div>
+            @endif
         </div>
 
         <!-- Metric 3: Fees Collected -->
+        @if(auth()->user()?->hasInstitutionPermission('manage_fees_accounts') || auth()->user()?->hasInstitutionPermission('view_reports'))
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
             <div class="flex items-center justify-between mb-3">
                 <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">{{ __('institution.dashboard.collected_fees') }}</span>
@@ -160,10 +194,18 @@
                 </span>
             </div>
             <div class="text-3xl font-extrabold text-slate-900 font-mono">৳ {{ number_format($totalFeeCollected) }}</div>
-            <div class="text-xs text-slate-500 mt-2">
-                <span>{{ __('institution.dashboard.fee_collection_sources') }}</span>
+            <div class="text-[11px] mt-2 pt-2 border-t border-slate-100 space-y-1">
+                <div class="flex items-center justify-between text-rose-700 font-semibold">
+                    <span>অপরিশোধিত (Unpaid):</span>
+                    <span class="font-mono">৳ {{ number_format($unpaidFeesAmount ?? 0) }} ({{ $unpaidFeesCount ?? 0 }})</span>
+                </div>
+                <div class="flex items-center justify-between text-amber-700 font-semibold">
+                    <span>আংশিক বকেয়া (Partial):</span>
+                    <span class="font-mono">৳ {{ number_format($partialFeesDue ?? 0) }} ({{ $partialFeesCount ?? 0 }})</span>
+                </div>
             </div>
         </div>
+        @endif
 
         <!-- Metric 4: Faculty & Staff -->
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
@@ -176,8 +218,11 @@
             <div class="text-3xl font-extrabold text-slate-900 font-mono">{{ $totalTeachers }}@if(__('institution.dashboard.person_unit') !== '') {{ __('institution.dashboard.person_unit') }}@endif</div>
             <div class="text-xs text-emerald-600 font-semibold mt-2 flex items-center gap-1">
                 <i class="fa-solid fa-mobile-screen"></i>
-                <span>{{ __('institution.dashboard.teacher_app_active') }}</span>
+                <span>সক্রিয় শিক্ষক ও স্টাফ</span>
             </div>
+            @if(($inactiveTeachers ?? 0) > 0)
+            <div class="text-[11px] text-slate-400 mt-1">{{ $inactiveTeachers }} জন নিষ্ক্রিয় বাদে</div>
+            @endif
         </div>
     </div>
 
@@ -191,26 +236,35 @@
             </h3>
 
             <div class="grid grid-cols-2 gap-3 text-xs">
+                @if(auth()->user()?->hasInstitutionPermission('manage_attendance'))
                 <a href="{{ route('institution.attendance') }}" class="p-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-clipboard-check text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.take_attendance') }}</span>
                 </a>
+                @endif
 
+                @if(auth()->user()?->hasInstitutionPermission('manage_students'))
                 <a href="{{ route('institution.students') }}" class="p-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-user-plus text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.admission_process') }}</span>
                 </a>
+                @endif
 
+                @if(auth()->user()?->hasInstitutionPermission('manage_fees_accounts'))
                 <a href="{{ route('institution.fees') }}" class="p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-receipt text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.fee_receipt_invoice') }}</span>
                 </a>
+                @endif
 
+                @if(auth()->user()?->hasInstitutionPermission('manage_calendar_notices'))
                 <a href="{{ route('institution.notices') }}" class="p-3.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-comment-sms text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.sms_alert') }}</span>
                 </a>
+                @endif
 
+                @if(auth()->user()?->hasInstitutionPermission('manage_exams_results'))
                 <a href="{{ route('institution.homework-diary') }}" class="p-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-100 flex flex-col items-center justify-center text-center transition">
                     <i class="fa-solid fa-book-open-reader text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.homework_diary') }}</span>
@@ -220,6 +274,7 @@
                     <i class="fa-solid fa-calendar-days text-xl mb-1.5"></i>
                     <span class="font-bold">{{ __('institution.dashboard.class_routine') }}</span>
                 </a>
+                @endif
             </div>
 
             <!-- Campus Support Info -->
@@ -231,6 +286,7 @@
         </div>
 
         <!-- Recent Students -->
+        @if(auth()->user()?->hasInstitutionPermission('manage_students'))
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs lg:col-span-2">
             <div class="flex items-center justify-between mb-4">
                 <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -272,6 +328,7 @@
                 @endforelse
             </div>
         </div>
+        @endif
     </div>
 </div>
 @endsection

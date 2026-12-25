@@ -17,6 +17,8 @@ class AccountTransaction extends Model
         'fee_id',
         'voucher_no',
         'type',
+        'is_reversal',
+        'reversed_transaction_id',
         'category_name',
         'title',
         'amount',
@@ -26,12 +28,21 @@ class AccountTransaction extends Model
         'transaction_date',
         'notes',
         'recorded_by',
+        'recorded_by_user_id',
     ];
+
+    protected static function booted(): void
+    {
+        static::deleting(function (): void {
+            throw new \LogicException('Account transaction records are immutable and cannot be deleted. Record a reversal entry instead.');
+        });
+    }
 
     protected function casts(): array
     {
         return [
             'amount' => 'decimal:2',
+            'is_reversal' => 'boolean',
             'transaction_date' => 'date',
         ];
     }

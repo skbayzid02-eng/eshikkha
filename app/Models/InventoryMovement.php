@@ -18,10 +18,13 @@ class InventoryMovement extends Model
 
     public const TYPE_LOST = 'lost';
 
+    public const TYPE_ADJUSTMENT = 'adjustment';
+
     protected $fillable = [
         'institution_id',
         'inventory_item_id',
         'reference_no',
+        'dedup_key',
         'movement_type',
         'quantity',
         'unit_price',
@@ -31,6 +34,7 @@ class InventoryMovement extends Model
         'movement_date',
         'account_transaction_id',
         'recorded_by',
+        'recorded_by_user_id',
         'remarks',
     ];
 
@@ -69,6 +73,7 @@ class InventoryMovement extends Model
             self::TYPE_SALE => 'বিক্রয় (Sale)',
             self::TYPE_DAMAGED => 'নষ্ট (Damaged)',
             self::TYPE_LOST => 'হারানো (Lost)',
+            self::TYPE_ADJUSTMENT => 'স্টক সমন্বয় (Adjustment)',
             default => $this->movement_type,
         };
     }

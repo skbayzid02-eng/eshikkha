@@ -32,8 +32,10 @@ class OfflineSyncOperation extends Model
         'base_version_at',
         'payload',
         'status',
+        'retry_count',
         'resolution_note',
         'synced_at',
+        'last_attempted_at',
     ];
 
     /**
@@ -43,9 +45,11 @@ class OfflineSyncOperation extends Model
     {
         return [
             'payload' => 'array',
+            'retry_count' => 'integer',
             'client_updated_at' => 'datetime',
             'base_version_at' => 'datetime',
             'synced_at' => 'datetime',
+            'last_attempted_at' => 'datetime',
         ];
     }
 

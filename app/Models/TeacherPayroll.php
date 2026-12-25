@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use InvalidArgumentException;
 
 class TeacherPayroll extends Model
 {
@@ -14,6 +15,7 @@ class TeacherPayroll extends Model
         'institution_id',
         'academic_year_id',
         'teacher_id',
+        'teacher_salary_structure_id',
         'payroll_month',
         'month_label',
         'payslip_no',
@@ -38,6 +40,37 @@ class TeacherPayroll extends Model
         'paid_at',
         'remarks',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $payroll): void {
+            $institutionId = (int) $payroll->institution_id;
+
+            if ($payroll->teacher_id) {
+                $teacher = Teacher::query()->find($payroll->teacher_id);
+                if ($teacher && (int) $teacher->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Teacher payroll teacher must belong to the same institution.');
+                }
+            }
+
+            if ($payroll->academic_year_id) {
+                $year = AcademicYear::query()->find($payroll->academic_year_id);
+                if ($year && (int) $year->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Teacher payroll academic year must belong to the same institution.');
+                }
+            }
+
+            if ($payroll->teacher_salary_structure_id) {
+                $structure = TeacherSalaryStructure::query()->find($payroll->teacher_salary_structure_id);
+                if ($structure && (int) $structure->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Teacher payroll salary structure must belong to the same institution.');
+                }
+                if ($structure && $payroll->teacher_id && (int) $structure->teacher_id !== (int) $payroll->teacher_id) {
+                    throw new InvalidArgumentException('Teacher payroll salary structure must belong to the same teacher.');
+                }
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -74,5 +107,10 @@ class TeacherPayroll extends Model
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);
+    }
+
+    public function salaryStructure(): BelongsTo
+    {
+        return $this->belongsTo(TeacherSalaryStructure::class, 'teacher_salary_structure_id');
     }
 }

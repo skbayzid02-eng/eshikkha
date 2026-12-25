@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use InvalidArgumentException;
 
 class HostelAllocation extends Model
 {
@@ -25,8 +26,51 @@ class HostelAllocation extends Model
         'check_out_date',
         'guardian_emergency_phone',
         'status',
+        'active_lock',
         'remarks',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $allocation): void {
+            $institutionId = (int) $allocation->institution_id;
+
+            if ($allocation->hostel_building_id) {
+                $building = HostelBuilding::withTrashed()->find($allocation->hostel_building_id);
+                if ($building && (int) $building->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Hostel allocation building must belong to the same institution.');
+                }
+            }
+
+            if ($allocation->hostel_room_id) {
+                $room = HostelRoom::withTrashed()->find($allocation->hostel_room_id);
+                if ($room && (int) $room->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Hostel allocation room must belong to the same institution.');
+                }
+                if ($room && $allocation->hostel_building_id && (int) $room->hostel_building_id !== (int) $allocation->hostel_building_id) {
+                    throw new InvalidArgumentException('Hostel allocation room must belong to the selected building.');
+                }
+            }
+
+            if ($allocation->student_id) {
+                $student = Student::query()->find($allocation->student_id);
+                if ($student && (int) $student->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Hostel allocation student must belong to the same institution.');
+                }
+            }
+
+            if ($allocation->academic_year_id) {
+                $year = AcademicYear::query()->find($allocation->academic_year_id);
+                if ($year && (int) $year->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Hostel allocation academic year must belong to the same institution.');
+                }
+            }
+
+            $allocation->active_lock = in_array((string) $allocation->status, ['active', 'on_leave'], true)
+                ? 1
+                : null;
+        });
+    }
 
     protected function casts(): array
     {
@@ -35,6 +79,7 @@ class HostelAllocation extends Model
             'monthly_meal_fee' => 'decimal:2',
             'check_in_date' => 'date',
             'check_out_date' => 'date',
+            'active_lock' => 'integer',
         ];
     }
 

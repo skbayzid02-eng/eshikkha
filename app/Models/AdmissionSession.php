@@ -27,6 +27,8 @@ class AdmissionSession extends Model
         'admission_fee',
         'is_online_open',
         'status',
+        'merit_published_at',
+        'merit_locked',
         'instructions',
     ];
 
@@ -45,6 +47,8 @@ class AdmissionSession extends Model
             'application_fee' => 'decimal:2',
             'admission_fee' => 'decimal:2',
             'is_online_open' => 'boolean',
+            'merit_published_at' => 'datetime',
+            'merit_locked' => 'boolean',
         ];
     }
 

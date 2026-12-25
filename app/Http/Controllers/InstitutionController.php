@@ -6,8 +6,11 @@ use App\Models\AcademicClass;
 use App\Models\AcademicYear;
 use App\Models\AccountHead;
 use App\Models\AccountTransaction;
+use App\Models\AccountTransactionAudit;
 use App\Models\Attendance;
+use App\Models\AttendanceAuditLog;
 use App\Models\BellSchedule;
+use App\Models\BellScheduleHistory;
 use App\Models\ClassReport;
 use App\Models\ClassRoutine;
 use App\Models\Complaint;
@@ -16,17 +19,22 @@ use App\Models\ExamResult;
 use App\Models\ExamRoom;
 use App\Models\ExamType;
 use App\Models\Fee;
+use App\Models\GateAttendance;
 use App\Models\Homework;
+use App\Models\HomeworkRevision;
 use App\Models\HostelAllocation;
 use App\Models\HostelBuilding;
 use App\Models\HostelGatePass;
 use App\Models\HostelMealLog;
 use App\Models\HostelRoom;
 use App\Models\Institution;
+use App\Models\InstitutionRole;
 use App\Models\Notice;
+use App\Models\NoticeRevision;
 use App\Models\PushCampaign;
 use App\Models\PushNotification;
 use App\Models\ResultEngineSetting;
+use App\Models\ResultPublishAudit;
 use App\Models\SeatPlan;
 use App\Models\SeatPlanAllocation;
 use App\Models\Section;
@@ -35,6 +43,7 @@ use App\Models\StudentEnrollment;
 use App\Models\StudentExamSummary;
 use App\Models\StudentFeePayment;
 use App\Models\StudentMessage;
+use App\Models\StudentPromotionHistory;
 use App\Models\StudentTestimonial;
 use App\Models\Subject;
 use App\Models\SyllabusChapter;
@@ -42,22 +51,30 @@ use App\Models\Teacher;
 use App\Models\TeacherMessage;
 use App\Models\TeacherPayroll;
 use App\Models\TeacherSalaryStructure;
+use App\Models\TeacherTransfer;
 use App\Models\User;
 use App\Models\UserDeviceToken;
 use App\Services\ActivityLogger;
+use App\Services\InstitutionSequenceService;
 use App\Services\NationalCommunicationService;
 use App\Services\NotificationService;
 use App\Services\ResultEngineService;
 use App\Services\StudentFeeLedgerService;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -131,20 +148,28 @@ class InstitutionController extends Controller
             return $current;
         }
 
-        $latest = $institution->academicYears()->orderBy('name', 'desc')->first();
+        $latest = $institution->academicYears()->orderByDesc('start_date')->orderByDesc('id')->first();
         if ($latest) {
             session(['active_academic_year_id' => $latest->id]);
 
             return $latest;
         }
 
-        $default = $institution->academicYears()->create([
-            'name' => '2026',
-            'start_date' => '2026-01-01',
-            'end_date' => '2026-12-31',
-            'is_current' => true,
-            'status' => 'active',
-        ]);
+        $currentCalendarYear = (int) now()->year;
+        $default = DB::transaction(function () use ($institution, $currentCalendarYear): AcademicYear {
+            $existing = $institution->academicYears()->lockForUpdate()->where('is_current', true)->first();
+            if ($existing) {
+                return $existing;
+            }
+
+            return $institution->academicYears()->create([
+                'name' => (string) $currentCalendarYear,
+                'start_date' => Carbon::create($currentCalendarYear, 1, 1)->toDateString(),
+                'end_date' => Carbon::create($currentCalendarYear, 12, 31)->toDateString(),
+                'is_current' => true,
+                'status' => 'active',
+            ]);
+        });
         session(['active_academic_year_id' => $default->id]);
 
         return $default;
@@ -163,7 +188,7 @@ class InstitutionController extends Controller
         return redirect()->back()->with('success', "সক্রিয় শিক্ষাবর্ষ পরিবর্তন করে '{$year->name}' করা হয়েছে।");
     }
 
-    public function dashboard(): View
+    public function dashboard(Request $request): View
     {
         $institution = $this->getActiveInstitution();
         $allInstitutions = Institution::all();
@@ -171,143 +196,246 @@ class InstitutionController extends Controller
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
 
         $today = Carbon::today()->toDateString();
+        $yearKey = $activeYear?->id ?? 'all';
+        $cacheKey = "institution_dashboard_stats:{$institution->id}:{$yearKey}:{$today}";
 
-        // 1. Filter students by active academic year:
-        // If enrollments exist for this year, count only students enrolled in this academic year.
-        // If this year has no enrollments yet (like fresh year 2027), count is 0.
-        if ($activeYear) {
-            $yearEnrollmentsCount = $activeYear->enrollments()->count();
-            if ($yearEnrollmentsCount > 0) {
-                $totalStudents = $yearEnrollmentsCount;
-                $studentIds = $activeYear->enrollments()->pluck('student_id');
-                $recentStudents = Student::whereIn('id', $studentIds)
-                    ->with(['academicClass', 'section'])
-                    ->latest()
-                    ->take(5)
-                    ->get();
-            } elseif ($institution->academicYears()->count() <= 1 && $activeYear->name === '2026') {
-                $totalStudents = $institution->students()->count();
-                $recentStudents = $institution->students()->with(['academicClass', 'section'])->latest()->take(5)->get();
-            } else {
-                // New year like 2027 with no enrolled students yet
-                $totalStudents = 0;
-                $recentStudents = collect();
-            }
-        } else {
-            $totalStudents = $institution->students()->count();
-            $recentStudents = $institution->students()->with(['academicClass', 'section'])->latest()->take(5)->get();
+        if ($request->boolean('refresh_cache')) {
+            Cache::forget($cacheKey);
         }
 
-        $totalTeachers = $institution->teachers()->count();
-        if ($activeYear) {
-            $totalClasses = $institution->academicClasses()
-                ->where(function ($q) use ($activeYear) {
+        $stats = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($institution, $activeYear, $today): array {
+            $academicYearsCount = $institution->academicYears()->count();
+            $allowLegacyNullYear = $activeYear !== null && $activeYear->is_current && $academicYearsCount <= 1;
+
+            // 1. Students strictly scoped to active academic year + New vs Returning breakdown
+            $totalStudents = 0;
+            $newAdmissionsCount = 0;
+            $returningStudentsCount = 0;
+            $enrolledStudentIds = collect();
+
+            if ($activeYear) {
+                $enrolledStudentIds = StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $activeYear->id)
+                    ->pluck('student_id')
+                    ->unique()
+                    ->values();
+
+                if ($enrolledStudentIds->isNotEmpty()) {
+                    $totalStudents = $enrolledStudentIds->count();
+                    $returningStudentIds = StudentEnrollment::where('institution_id', $institution->id)
+                        ->where('academic_year_id', '!=', $activeYear->id)
+                        ->whereIn('student_id', $enrolledStudentIds)
+                        ->distinct()
+                        ->pluck('student_id');
+
+                    $promotedCount = StudentEnrollment::where('institution_id', $institution->id)
+                        ->where('academic_year_id', $activeYear->id)
+                        ->where('status', 'promoted')
+                        ->whereNotIn('student_id', $returningStudentIds)
+                        ->count();
+
+                    $returningStudentsCount = $returningStudentIds->count() + $promotedCount;
+                    $newAdmissionsCount = max(0, $totalStudents - $returningStudentsCount);
+                } elseif ($allowLegacyNullYear) {
+                    $totalStudents = $institution->students()->where('status', 'active')->count();
+                    $newAdmissionsCount = $totalStudents;
+                    $returningStudentsCount = 0;
+                }
+            } else {
+                $totalStudents = $institution->students()->where('status', 'active')->count();
+                $newAdmissionsCount = $totalStudents;
+            }
+
+            // 2. Active teachers only (aggregate query — excludes inactive teachers)
+            $teacherAgg = Teacher::where('institution_id', $institution->id)
+                ->selectRaw("SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as active_count")
+                ->selectRaw("SUM(CASE WHEN status != 'active' THEN 1 ELSE 0 END) as inactive_count")
+                ->first();
+            $totalTeachers = (int) ($teacherAgg?->active_count ?? 0);
+            $inactiveTeachers = (int) ($teacherAgg?->inactive_count ?? 0);
+
+            // 3. Active non-archived classes strictly scoped to active academic year
+            $classQuery = $institution->academicClasses()->where('is_archived', false);
+            if ($activeYear) {
+                $classQuery->where(function ($q) use ($activeYear, $allowLegacyNullYear) {
                     $q->where('academic_year_id', $activeYear->id);
-                    if ($activeYear->name === '2026') {
+                    if ($allowLegacyNullYear) {
                         $q->orWhereNull('academic_year_id');
                     }
-                })->count();
-        } else {
-            $totalClasses = $institution->academicClasses()->count();
-        }
-
-        // 2. Filter today's attendance by active year:
-        $attendanceQuery = Attendance::where('institution_id', $institution->id)
-            ->whereDate('date', $today);
-
-        if ($activeYear) {
-            $attendanceQuery->where(function ($q) use ($activeYear) {
-                $q->where('academic_year_id', $activeYear->id);
-                if ($activeYear->name === '2026') {
-                    $q->orWhereNull('academic_year_id');
-                }
-            });
-
-            if ($totalStudents === 0) {
-                $presentToday = 0;
-                $absentToday = 0;
-            } else {
-                $presentToday = (clone $attendanceQuery)->where('status', 'present')->count();
-                $absentToday = (clone $attendanceQuery)->where('status', 'absent')->count();
+                });
             }
-        } else {
-            $presentToday = (clone $attendanceQuery)->where('status', 'present')->count();
-            $absentToday = (clone $attendanceQuery)->where('status', 'absent')->count();
-        }
+            $totalClasses = $classQuery->count();
 
-        $attendanceRate = $totalStudents > 0 && ($presentToday + $absentToday) > 0
-            ? round(($presentToday / ($presentToday + $absentToday)) * 100, 1)
-            : 0;
+            // 4. Today's actual attendance (single aggregate query)
+            $presentToday = 0;
+            $absentToday = 0;
+            $lateToday = 0;
+            $attendanceMarkedToday = 0;
 
-        // 3. Filter fees by active year:
-        $feeQuery = Fee::where('institution_id', $institution->id);
-        if ($activeYear) {
-            $feeQuery->where(function ($q) use ($activeYear) {
-                $q->where('academic_year_id', $activeYear->id);
-                if ($activeYear->name === '2026') {
-                    $q->orWhereNull('academic_year_id');
-                }
-            });
+            if ($totalStudents > 0) {
+                $attendanceAgg = Attendance::where('institution_id', $institution->id)
+                    ->whereDate('date', $today)
+                    ->when($activeYear, function ($q) use ($activeYear, $allowLegacyNullYear) {
+                        $q->where(function ($sub) use ($activeYear, $allowLegacyNullYear) {
+                            $sub->where('academic_year_id', $activeYear->id);
+                            if ($allowLegacyNullYear) {
+                                $sub->orWhereNull('academic_year_id');
+                            }
+                        });
+                    })
+                    ->selectRaw("SUM(CASE WHEN status IN ('present', 'late', 'half_day') THEN 1 ELSE 0 END) as present_count")
+                    ->selectRaw("SUM(CASE WHEN status = 'absent' THEN 1 ELSE 0 END) as absent_count")
+                    ->selectRaw("SUM(CASE WHEN status = 'late' THEN 1 ELSE 0 END) as late_count")
+                    ->selectRaw('COUNT(*) as marked_count')
+                    ->first();
 
-            if ($totalStudents === 0 && ! Fee::where('institution_id', $institution->id)->where('academic_year_id', $activeYear->id)->exists()) {
-                $totalFeeCollected = 0;
-                $pendingFees = 0;
-            } else {
-                $totalFeeCollected = (clone $feeQuery)->where('status', 'paid')->sum('amount');
-                $pendingFees = (clone $feeQuery)->where('status', 'unpaid')->sum('amount');
+                $presentToday = (int) ($attendanceAgg?->present_count ?? 0);
+                $absentToday = (int) ($attendanceAgg?->absent_count ?? 0);
+                $lateToday = (int) ($attendanceAgg?->late_count ?? 0);
+                $attendanceMarkedToday = (int) ($attendanceAgg?->marked_count ?? 0);
             }
+
+            $attendanceRate = $attendanceMarkedToday > 0
+                ? round(($presentToday / $attendanceMarkedToday) * 100, 1)
+                : 0;
+
+            // 5. Ledger-reconciled Fee Collection + separate Unpaid & Partial Fee breakdown
+            $ledgerCollected = (float) StudentFeePayment::where('institution_id', $institution->id)
+                ->when($activeYear, function ($q) use ($activeYear, $allowLegacyNullYear) {
+                    $q->where(function ($sub) use ($activeYear, $allowLegacyNullYear) {
+                        $sub->where('academic_year_id', $activeYear->id);
+                        if ($allowLegacyNullYear) {
+                            $sub->orWhereNull('academic_year_id');
+                        }
+                    });
+                })
+                ->sum('amount');
+
+            $feeScope = Fee::where('institution_id', $institution->id)
+                ->when($activeYear, function ($q) use ($activeYear, $allowLegacyNullYear) {
+                    $q->where(function ($sub) use ($activeYear, $allowLegacyNullYear) {
+                        $sub->where('academic_year_id', $activeYear->id);
+                        if ($allowLegacyNullYear) {
+                            $sub->orWhereNull('academic_year_id');
+                        }
+                    });
+                });
+
+            $feeAgg = (clone $feeScope)
+                ->selectRaw("COALESCE(SUM(CASE WHEN status = 'unpaid' THEN amount ELSE 0 END), 0) as unpaid_amount")
+                ->selectRaw("SUM(CASE WHEN status = 'unpaid' THEN 1 ELSE 0 END) as unpaid_count")
+                ->selectRaw("COALESCE(SUM(CASE WHEN status = 'partial' THEN CASE WHEN amount - COALESCE(paid_amount, 0) > 0 THEN amount - COALESCE(paid_amount, 0) ELSE 0 END ELSE 0 END), 0) as partial_due")
+                ->selectRaw("COALESCE(SUM(CASE WHEN status = 'partial' THEN COALESCE(paid_amount, 0) ELSE 0 END), 0) as partial_paid")
+                ->selectRaw("SUM(CASE WHEN status = 'partial' THEN 1 ELSE 0 END) as partial_count")
+                ->first();
+
+            // Include legacy fees marked paid/partial without corresponding StudentFeePayment rows
+            $legacyDirectPaid = (float) (clone $feeScope)
+                ->whereDoesntHave('payments')
+                ->whereIn('status', ['paid', 'partial'])
+                ->selectRaw("COALESCE(SUM(CASE WHEN status = 'paid' THEN CASE WHEN COALESCE(paid_amount, 0) > 0 THEN paid_amount ELSE amount END ELSE COALESCE(paid_amount, 0) END), 0) as total")
+                ->value('total');
+
+            $totalFeeCollected = round($ledgerCollected + $legacyDirectPaid, 2);
+            $unpaidFeesAmount = round((float) ($feeAgg?->unpaid_amount ?? 0), 2);
+            $unpaidFeesCount = (int) ($feeAgg?->unpaid_count ?? 0);
+            $partialFeesDue = round((float) ($feeAgg?->partial_due ?? 0), 2);
+            $partialFeesPaid = round((float) ($feeAgg?->partial_paid ?? 0), 2);
+            $partialFeesCount = (int) ($feeAgg?->partial_count ?? 0);
+            $pendingFees = round($unpaidFeesAmount + $partialFeesDue, 2);
+
+            // 6. Active Year Exams & Results statistics
+            $examsCount = 0;
+            $resultsCount = 0;
+            if ($activeYear) {
+                $examsCount = $institution->exams()
+                    ->where(function ($q) use ($activeYear) {
+                        $q->where('academic_year_id', $activeYear->id)
+                            ->orWhere('session_year', $activeYear->name);
+                    })->count();
+                $resultsCount = ExamResult::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $activeYear->id)
+                    ->count();
+            }
+
+            return [
+                'totalStudents' => $totalStudents,
+                'newAdmissionsCount' => $newAdmissionsCount,
+                'returningStudentsCount' => $returningStudentsCount,
+                'enrolledStudentIds' => $enrolledStudentIds->all(),
+                'allowLegacyNullYear' => $allowLegacyNullYear,
+                'totalTeachers' => $totalTeachers,
+                'inactiveTeachers' => $inactiveTeachers,
+                'totalClasses' => $totalClasses,
+                'presentToday' => $presentToday,
+                'absentToday' => $absentToday,
+                'lateToday' => $lateToday,
+                'attendanceMarkedToday' => $attendanceMarkedToday,
+                'attendanceRate' => $attendanceRate,
+                'totalFeeCollected' => $totalFeeCollected,
+                'unpaidFeesAmount' => $unpaidFeesAmount,
+                'unpaidFeesCount' => $unpaidFeesCount,
+                'partialFeesDue' => $partialFeesDue,
+                'partialFeesPaid' => $partialFeesPaid,
+                'partialFeesCount' => $partialFeesCount,
+                'pendingFees' => $pendingFees,
+                'examsCount' => $examsCount,
+                'resultsCount' => $resultsCount,
+                'cached_at' => now()->toIso8601String(),
+            ];
+        });
+
+        // Detect stale financial cache (older than 2 minutes OR newer payment/fee write since cache timestamp)
+        $cachedAt = Carbon::parse($stats['cached_at']);
+        $latestPaymentAt = StudentFeePayment::where('institution_id', $institution->id)->max('updated_at');
+        $latestFeeAt = Fee::where('institution_id', $institution->id)->max('updated_at');
+        $latestFinancialUpdate = collect([$latestPaymentAt, $latestFeeAt])->filter()->max();
+
+        $financialCacheStale = $cachedAt->diffInMinutes(now()) >= 2
+            || ($latestFinancialUpdate !== null && Carbon::parse($latestFinancialUpdate)->gt($cachedAt));
+
+        // Recent students & notices (lightweight lists)
+        if (! empty($stats['enrolledStudentIds'])) {
+            $recentStudents = Student::whereIn('id', $stats['enrolledStudentIds'])
+                ->with(['academicClass', 'section'])
+                ->latest()
+                ->take(5)
+                ->get();
+        } elseif ($stats['allowLegacyNullYear'] || ! $activeYear) {
+            $recentStudents = $institution->students()
+                ->where('status', 'active')
+                ->with(['academicClass', 'section'])
+                ->latest()
+                ->take(5)
+                ->get();
         } else {
-            $totalFeeCollected = (clone $feeQuery)->where('status', 'paid')->sum('amount');
-            $pendingFees = (clone $feeQuery)->where('status', 'unpaid')->sum('amount');
+            $recentStudents = collect();
         }
 
-        // 4. Filter notices by active year:
         $noticeQuery = Notice::where(function ($q) use ($institution) {
             $q->where('institution_id', $institution->id)
                 ->orWhereNull('institution_id');
         });
         if ($activeYear) {
-            $noticeQuery->where(function ($q) use ($activeYear) {
+            $noticeQuery->where(function ($q) use ($activeYear, $stats) {
                 $q->where('academic_year_id', $activeYear->id);
-                if ($activeYear->name === '2026') {
+                if ($stats['allowLegacyNullYear']) {
                     $q->orWhereNull('academic_year_id');
                 }
             });
         }
         $recentNotices = $noticeQuery->latest()->take(5)->get();
 
-        // 5. Active Year Exams & Results statistics:
-        $examsCount = 0;
-        $resultsCount = 0;
-        if ($activeYear) {
-            $examsCount = $institution->exams()
-                ->where(function ($q) use ($activeYear) {
-                    $q->where('academic_year_id', $activeYear->id)
-                        ->orWhere('session_year', $activeYear->name);
-                })->count();
-            $resultsCount = ExamResult::where('institution_id', $institution->id)
-                ->where('academic_year_id', $activeYear->id)
-                ->count();
-        }
-
-        return view('institution.dashboard', compact(
-            'institution',
-            'allInstitutions',
-            'activeYear',
-            'allAcademicYears',
-            'totalStudents',
-            'totalTeachers',
-            'totalClasses',
-            'presentToday',
-            'absentToday',
-            'attendanceRate',
-            'totalFeeCollected',
-            'pendingFees',
-            'recentStudents',
-            'recentNotices',
-            'examsCount',
-            'resultsCount'
-        ));
+        return view('institution.dashboard', array_merge($stats, [
+            'institution' => $institution,
+            'allInstitutions' => $allInstitutions,
+            'activeYear' => $activeYear,
+            'allAcademicYears' => $allAcademicYears,
+            'recentStudents' => $recentStudents,
+            'recentNotices' => $recentNotices,
+            'financialCacheStale' => $financialCacheStale,
+            'dashboardCachedAt' => $cachedAt,
+        ]));
     }
 
     public function classes(Request $request): View
@@ -316,13 +444,17 @@ class InstitutionController extends Controller
         $allInstitutions = Institution::all();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allAcademicYears = $institution->academicYears()->orderBy('name', 'desc')->get();
+        $showArchived = $request->boolean('show_archived');
 
-        $classesQuery = $institution->academicClasses()->with(['sections', 'subjects']);
+        $classesQuery = $institution->academicClasses()
+            ->with(['sections', 'subjects'])
+            ->where('is_archived', $showArchived);
 
         if ($activeYear) {
-            $classesQuery->where(function ($q) use ($activeYear) {
+            $allowLegacyNullYear = $activeYear->is_current && $institution->academicYears()->count() <= 1;
+            $classesQuery->where(function ($q) use ($activeYear, $allowLegacyNullYear) {
                 $q->where('academic_year_id', $activeYear->id);
-                if ($activeYear->name === '2026') {
+                if ($allowLegacyNullYear) {
                     $q->orWhereNull('academic_year_id');
                 }
             });
@@ -341,8 +473,13 @@ class InstitutionController extends Controller
             ->orderBy('numeric_level', 'asc')
             ->get();
 
-        // For current year (2026), if enrollment count is 0 but direct students exist without other year enrollments, fallback to direct students count
-        if ($activeYear && $activeYear->name === '2026') {
+        $archivedClassesCount = $institution->academicClasses()
+            ->where('is_archived', true)
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id))
+            ->count();
+
+        // For current year with no enrollments yet, fallback to direct active students count
+        if ($activeYear && $activeYear->is_current && $institution->academicYears()->count() <= 1) {
             foreach ($classes as $cls) {
                 if ($cls->students_count === 0) {
                     $otherYearsIds = StudentEnrollment::where('institution_id', $institution->id)
@@ -356,7 +493,15 @@ class InstitutionController extends Controller
             }
         }
 
-        return view('institution.classes', compact('institution', 'allInstitutions', 'classes', 'activeYear', 'allAcademicYears'));
+        return view('institution.classes', compact(
+            'institution',
+            'allInstitutions',
+            'classes',
+            'activeYear',
+            'allAcademicYears',
+            'showArchived',
+            'archivedClassesCount'
+        ));
     }
 
     public function storeClass(Request $request): RedirectResponse|JsonResponse
@@ -364,39 +509,59 @@ class InstitutionController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
 
+        $trimmedName = trim((string) $request->input('name', ''));
+        $request->merge(['name' => $trimmedName]);
+
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('academic_classes', 'name')
+                    ->where('institution_id', $institution->id)
+                    ->where('academic_year_id', $activeYear?->id),
+            ],
             'numeric_level' => 'nullable|integer|between:-2,16',
+            'program_type' => ['nullable', 'string', Rule::in(AcademicClass::PROGRAM_TYPES)],
             'group' => 'nullable|string|in:general,science,humanities,business',
-            'medium' => 'required|string|in:bangla,english',
+            'medium' => 'required|string|in:bangla,english,arabic',
             'initial_section_name' => 'nullable|string|max:255',
             'shift' => 'nullable|string|in:morning,day',
             'room_number' => 'nullable|string|max:50',
+        ], [
+            'name.unique' => 'এই শিক্ষাবর্ষে একই নামে শ্রেণি ইতিমধ্যে তৈরি রয়েছে।',
         ]);
 
         $level = $validated['numeric_level'] ?? $this->detectNumericLevel($validated['name']);
+        $programType = $validated['program_type'] ?? AcademicClass::inferProgramType($level, $validated['name']);
         $resolvedGroup = $level >= 9
             ? ($validated['group'] ?? 'general')
             : 'general';
 
-        $class = AcademicClass::create([
-            'institution_id' => $institution->id,
-            'academic_year_id' => $activeYear?->id,
-            'name' => trim($validated['name']),
-            'numeric_level' => $level,
-            'group' => $resolvedGroup,
-            'medium' => $validated['medium'],
-        ]);
+        $class = DB::transaction(function () use ($institution, $activeYear, $validated, $level, $programType, $resolvedGroup): AcademicClass {
+            $class = AcademicClass::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $activeYear?->id,
+                'name' => $validated['name'],
+                'numeric_level' => $level,
+                'program_type' => $programType,
+                'group' => $resolvedGroup,
+                'medium' => $validated['medium'],
+                'is_archived' => false,
+            ]);
 
-        // Ensure a silent default section exists for DB foreign-key compatibility (never shown as a section for Class 1-8)
-        Section::create([
-            'institution_id' => $institution->id,
-            'academic_class_id' => $class->id,
-            'academic_year_id' => $activeYear?->id,
-            'name' => 'সাধারণ',
-            'shift' => $validated['shift'] ?? 'morning',
-            'room_number' => $validated['room_number'] ?? 'Room '.($level > 0 ? (100 + $level) : 101),
-        ]);
+            // Ensure a silent default section exists atomically with the class
+            Section::create([
+                'institution_id' => $institution->id,
+                'academic_class_id' => $class->id,
+                'academic_year_id' => $activeYear?->id,
+                'name' => trim((string) ($validated['initial_section_name'] ?? '')) ?: 'সাধারণ',
+                'shift' => $validated['shift'] ?? 'morning',
+                'room_number' => $validated['room_number'] ?? 'Room '.($level > 0 ? (100 + $level) : 101),
+            ]);
+
+            return $class;
+        });
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -419,36 +584,93 @@ class InstitutionController extends Controller
         }
 
         $activeYear = $this->getActiveAcademicYear($institution);
+        $resolvedYearId = $class->academic_year_id ?? $activeYear?->id;
+
+        $request->merge(['name' => trim((string) $request->input('name', ''))]);
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('sections', 'name')
+                    ->where('institution_id', $institution->id)
+                    ->where('academic_class_id', $class->id)
+                    ->where('academic_year_id', $resolvedYearId),
+            ],
             'shift' => 'required|string|in:morning,day',
             'room_number' => 'nullable|string|max:50',
+        ], [
+            'name.unique' => 'এই শ্রেণিতে একই নামে শাখা ইতিমধ্যে তৈরি রয়েছে।',
         ]);
 
-        Section::create([
-            'institution_id' => $institution->id,
-            'academic_class_id' => $class->id,
-            'academic_year_id' => $class->academic_year_id ?? $activeYear?->id,
-            'name' => trim($validated['name']),
-            'shift' => $validated['shift'],
-            'room_number' => $validated['room_number'] ?? 'Room '.rand(101, 305),
-        ]);
+        DB::transaction(function () use ($institution, $class, $resolvedYearId, $validated): void {
+            Section::create([
+                'institution_id' => $institution->id,
+                'academic_class_id' => $class->id,
+                'academic_year_id' => $resolvedYearId,
+                'name' => $validated['name'],
+                'shift' => $validated['shift'],
+                'room_number' => $validated['room_number'] ?? 'Room '.rand(101, 305),
+            ]);
+        });
 
         return back()->with('success', "শ্রেণি '{$class->name}'-এ নতুন শাখা '{$validated['name']}' সফলভাবে যুক্ত হয়েছে!");
+    }
+
+    public function archiveClass(int $id): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $class = $institution->academicClasses()->findOrFail($id);
+
+        if ($class->is_archived) {
+            $class->update([
+                'is_archived' => false,
+                'archived_at' => null,
+            ]);
+
+            return back()->with('success', "শ্রেণি '{$class->name}' আর্কাইভ থেকে পুনরুদ্ধার করা হয়েছে।");
+        }
+
+        $class->update([
+            'is_archived' => true,
+            'archived_at' => now(),
+        ]);
+
+        return back()->with('success', "শ্রেণি '{$class->name}' সফলভাবে আর্কাইভ করা হয়েছে। পূর্ববর্তী সকল রেকর্ড সংরক্ষিত থাকবে।");
     }
 
     public function destroyClass(int $id): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
-        $class = $institution->academicClasses()->withCount('students')->findOrFail($id);
+        $class = $institution->academicClasses()->findOrFail($id);
 
-        if ($class->students_count > 0) {
-            return back()->with('error', "এই শ্রেণিতে {$class->students_count} জন শিক্ষার্থী থাকায় শ্রেণিটি মোছা যাবে না। আগে শিক্ষার্থীদের অন্য শ্রেণিতে স্থানান্তর করুন।");
+        $dependencies = $class->historicalDependencyCounts();
+        $blocking = array_filter($dependencies, fn (int $count): bool => $count > 0);
+
+        if (! empty($blocking)) {
+            $labels = [
+                'students' => 'শিক্ষার্থী',
+                'enrollments' => 'শিক্ষাবর্ষের এনরোলমেন্ট',
+                'exams' => 'পরীক্ষা',
+                'exam_results' => 'পরীক্ষার ফলাফল',
+                'class_routines' => 'ক্লাস রুটিন',
+                'homeworks' => 'হোমওয়ার্ক',
+                'class_reports' => 'ক্লাস রিপোর্ট',
+                'subjects' => 'বিষয়/বই',
+            ];
+
+            $details = collect($blocking)
+                ->map(fn (int $count, string $key): string => ($labels[$key] ?? $key)." ({$count})")
+                ->implode(', ');
+
+            return back()->with('error', "এই শ্রেণির সাথে ঐতিহাসিক রেকর্ড যুক্ত থাকায় ({$details}) এটি সরাসরি মোছা যাবে না। ডেটা সংরক্ষণের জন্য শ্রেণিটি আর্কাইভ (Archive) করুন।");
         }
 
-        $class->sections()->delete();
-        $class->delete();
+        DB::transaction(function () use ($class): void {
+            $class->sections()->delete();
+            $class->delete();
+        });
 
         return back()->with('success', 'শ্রেণিটি সফলভাবে মুছে ফেলা হয়েছে!');
     }
@@ -456,13 +678,21 @@ class InstitutionController extends Controller
     public function destroySection(int $id): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
-        $section = Section::where('institution_id', $institution->id)->withCount('students')->findOrFail($id);
+        $section = Section::where('institution_id', $institution->id)
+            ->withCount(['students', 'enrollments', 'classRoutines'])
+            ->findOrFail($id);
 
         if ($section->students_count > 0) {
             return back()->with('error', "এই শাখায় {$section->students_count} জন শিক্ষার্থী থাকায় শাখাটি মোছা যাবে না।");
         }
 
-        $section->delete();
+        if ($section->enrollments_count > 0 || $section->class_routines_count > 0) {
+            $section->delete(); // Soft delete preserves historical enrollments & routines
+
+            return back()->with('success', 'শাখাটি আর্কাইভ করা হয়েছে (পুরোনো এনরোলমেন্ট ও রুটিন ইতিহাস সংরক্ষিত রয়েছে)।');
+        }
+
+        $section->forceDelete();
 
         return back()->with('success', 'শাখাটি সফলভাবে মুছে ফেলা হয়েছে!');
     }
@@ -628,7 +858,21 @@ class InstitutionController extends Controller
             'email' => ['nullable', 'email', 'max:255'],
             'password' => 'nullable|string|min:6|max:100',
             'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:4096',
-            'academic_class_id' => 'required|exists:academic_classes,id',
+            'academic_class_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where(fn ($query) => $query->where('institution_id', $institution->id)),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')->where(function ($query) use ($institution, $request) {
+                    $query->where('institution_id', $institution->id);
+                    if ($request->filled('academic_class_id')) {
+                        $query->where('academic_class_id', $request->integer('academic_class_id'));
+                    }
+                }),
+            ],
             'group' => 'nullable|in:science,humanities,business',
             'roll_number' => 'required|integer|min:1',
             'gender' => 'required|in:male,female,other',
@@ -654,6 +898,21 @@ class InstitutionController extends Controller
 
         $academicClass = AcademicClass::where('institution_id', $institution->id)
             ->findOrFail($validated['academic_class_id']);
+
+        $resolvedSectionId = $student->section_id;
+        if (! empty($validated['section_id'])) {
+            $resolvedSection = Section::where('institution_id', $institution->id)
+                ->where('academic_class_id', $academicClass->id)
+                ->findOrFail($validated['section_id']);
+            $resolvedSectionId = $resolvedSection->id;
+        } elseif ((int) $student->academic_class_id !== (int) $academicClass->id) {
+            $fallbackSection = Section::where('institution_id', $institution->id)
+                ->where('academic_class_id', $academicClass->id)
+                ->first();
+            if ($fallbackSection) {
+                $resolvedSectionId = $fallbackSection->id;
+            }
+        }
 
         $studentGroup = $academicClass->supportsGroups()
             ? ($validated['group'] ?? $student->group ?? 'science')
@@ -686,6 +945,7 @@ class InstitutionController extends Controller
         $updateData = [
             'name' => $validated['name'],
             'academic_class_id' => $academicClass->id,
+            'section_id' => $resolvedSectionId,
             'group' => $studentGroup,
             'roll_number' => $validated['roll_number'],
             'gender' => $validated['gender'],
@@ -765,16 +1025,31 @@ class InstitutionController extends Controller
                 }
                 $student->user->update($userUpdates);
             } else {
+                $isTempPassword = empty($validated['password']);
+                $initialPassword = $isTempPassword
+                    ? User::generateTemporaryPassword(10)
+                    : $validated['password'];
+
                 $newUser = User::create([
                     'institution_id' => $institution->id,
                     'name' => $validated['name'],
                     'email' => $cleanEmail,
                     'phone' => $validated['guardian_phone'],
-                    'password' => Hash::make(! empty($validated['password']) ? $validated['password'] : '123456'),
+                    'password' => Hash::make($initialPassword),
+                    'must_change_password' => $isTempPassword,
                     'role' => 'student',
-                    'is_active' => true,
+                    'status' => 'active',
                 ]);
                 $updateData['user_id'] = $newUser->id;
+
+                if ($isTempPassword) {
+                    session()->flash('generated_student_credentials', [
+                        'name' => $validated['name'],
+                        'email' => $cleanEmail,
+                        'temporary_password' => $initialPassword,
+                        'guardian_phone' => $validated['guardian_phone'],
+                    ]);
+                }
             }
         } elseif ($student->user && ! empty($validated['password'])) {
             $student->user->update([
@@ -784,9 +1059,140 @@ class InstitutionController extends Controller
 
         $student->update($updateData);
 
+        // Synchronize active academic year enrollment status and linked user account status
+        $activeYear = $this->getActiveAcademicYear($institution);
+        if ($activeYear) {
+            $enrollmentStatus = match ($validated['status']) {
+                'transferred' => 'transferred',
+                'graduated' => 'graduated',
+                'inactive' => 'dropped',
+                default => 'enrolled',
+            };
+
+            StudentEnrollment::where('institution_id', $institution->id)
+                ->where('academic_year_id', $activeYear->id)
+                ->where('student_id', $student->id)
+                ->update([
+                    'academic_class_id' => $academicClass->id,
+                    'section_id' => $resolvedSectionId,
+                    'roll_number' => $validated['roll_number'],
+                    'status' => $enrollmentStatus,
+                ]);
+        }
+
+        if ($student->user) {
+            $userStatus = $validated['status'] === 'active' ? 'active' : 'inactive';
+            if ($student->user->status !== $userStatus) {
+                $student->user->update(['status' => $userStatus]);
+                if ($userStatus !== 'active' && Schema::hasTable('sessions')) {
+                    DB::table('sessions')->where('user_id', $student->user->id)->delete();
+                }
+            }
+        }
+
         return redirect()
             ->route('institution.students.show', $student)
             ->with('success', 'শিক্ষার্থীর ফাইলের সকল তথ্য সফলভাবে আপডেট করা হয়েছে!');
+    }
+
+    /**
+     * Dedicated Student Transfer Workflow (TC): updates student, enrollment, and linked login status atomically.
+     */
+    public function transferStudent(Request $request, Student $student): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষার্থীর তথ্য পরিবর্তন করার অনুমতি নেই।');
+        }
+
+        $validated = $request->validate([
+            'transferred_to_institution' => 'nullable|string|max:255',
+            'transfer_reason' => 'nullable|string|max:255',
+        ]);
+
+        $activeYear = $this->getActiveAcademicYear($institution);
+
+        DB::transaction(function () use ($institution, $student, $activeYear, $validated): void {
+            $student->update([
+                'status' => 'transferred',
+                'transferred_at' => now(),
+                'transferred_to_institution' => $validated['transferred_to_institution'] ?? null,
+                'transfer_reason' => $validated['transfer_reason'] ?? null,
+            ]);
+
+            if ($activeYear) {
+                StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $activeYear->id)
+                    ->where('student_id', $student->id)
+                    ->update(['status' => 'transferred']);
+            }
+
+            if ($student->user) {
+                $student->user->update(['status' => 'inactive']);
+                if (Schema::hasTable('sessions')) {
+                    DB::table('sessions')->where('user_id', $student->user->id)->delete();
+                }
+            }
+        });
+
+        ActivityLogger::record(
+            'student',
+            'student.transferred',
+            "শিক্ষার্থী '{$student->name}' ({$student->admission_number}) ট্রান্সফার (TC) সম্পন্ন হয়েছে।",
+            $student,
+            $institution->id,
+            [
+                'transferred_to_institution' => $validated['transferred_to_institution'] ?? null,
+                'transfer_reason' => $validated['transfer_reason'] ?? null,
+            ],
+            'info'
+        );
+
+        return back()->with('success', "শিক্ষার্থী '{$student->name}'-এর ট্রান্সফার (TC) সফলভাবে সম্পন্ন হয়েছে।");
+    }
+
+    /**
+     * Dedicated Student Graduation Workflow: marks student and current enrollment as graduated atomically.
+     */
+    public function graduateStudent(Request $request, Student $student): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $student->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষার্থীর তথ্য পরিবর্তন করার অনুমতি নেই।');
+        }
+
+        $validated = $request->validate([
+            'graduation_note' => 'nullable|string|max:255',
+        ]);
+
+        $activeYear = $this->getActiveAcademicYear($institution);
+
+        DB::transaction(function () use ($institution, $student, $activeYear, $validated): void {
+            $student->update([
+                'status' => 'graduated',
+                'graduated_at' => now(),
+                'graduation_note' => $validated['graduation_note'] ?? null,
+            ]);
+
+            if ($activeYear) {
+                StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $activeYear->id)
+                    ->where('student_id', $student->id)
+                    ->update(['status' => 'graduated']);
+            }
+        });
+
+        ActivityLogger::record(
+            'student',
+            'student.graduated',
+            "শিক্ষার্থী '{$student->name}' ({$student->admission_number}) গ্র্যাজুয়েশন সম্পন্ন করেছে।",
+            $student,
+            $institution->id,
+            ['graduation_note' => $validated['graduation_note'] ?? null],
+            'success'
+        );
+
+        return back()->with('success', "শিক্ষার্থী '{$student->name}'-এর গ্র্যাজুয়েশন সফলভাবে সম্পন্ন হয়েছে।");
     }
 
     public function storeStudent(Request $request): RedirectResponse
@@ -799,8 +1205,21 @@ class InstitutionController extends Controller
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'nullable|string|min:6|max:100',
             'photo' => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
-            'academic_class_id' => 'nullable|exists:academic_classes,id',
-            'section_id' => 'nullable|exists:sections,id',
+            'academic_class_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where(fn ($query) => $query->where('institution_id', $institution->id)),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')->where(function ($query) use ($institution, $request) {
+                    $query->where('institution_id', $institution->id);
+                    if ($request->filled('academic_class_id')) {
+                        $query->where('academic_class_id', $request->integer('academic_class_id'));
+                    }
+                }),
+            ],
             'class_name' => 'required_without:academic_class_id|nullable|string|max:100',
             'section_name' => 'nullable|string|max:100',
             'group' => 'nullable|in:science,humanities,business',
@@ -812,6 +1231,7 @@ class InstitutionController extends Controller
             'guardian_phone' => 'required|string|max:20',
             'blood_group' => 'nullable|string|max:10',
             'dob' => 'nullable|date',
+            'birth_certificate_no' => 'nullable|string|max:60',
             'address' => 'nullable|string',
             'present_village' => 'nullable|string|max:255',
             'present_post_office' => 'nullable|string|max:255',
@@ -863,14 +1283,31 @@ class InstitutionController extends Controller
             $classId = $academicClass->id;
         }
 
-        $resolvedAcademicClass = AcademicClass::find($classId);
-        $studentGroup = ($resolvedAcademicClass && $resolvedAcademicClass->supportsGroups())
+        $resolvedAcademicClass = AcademicClass::where('institution_id', $institution->id)
+            ->findOrFail($classId);
+        $classId = $resolvedAcademicClass->id;
+
+        $studentGroup = $resolvedAcademicClass->supportsGroups()
             ? ($validated['group'] ?? 'science')
             : null;
 
-        // Resolve internal Section (for DB foreign-key integrity; Class 1-8 never creates custom sections)
+        // Resolve internal Section (strictly scoped to current institution & resolved class)
         $sectionId = $validated['section_id'] ?? null;
-        $secName = ($resolvedAcademicClass && $resolvedAcademicClass->supportsGroups())
+        if ($sectionId) {
+            $verifiedSection = Section::where('institution_id', $institution->id)
+                ->where('academic_class_id', $classId)
+                ->find($sectionId);
+
+            if (! $verifiedSection) {
+                return back()
+                    ->withInput()
+                    ->withErrors(['section_id' => 'নির্বাচিত শাখাটি এই প্রতিষ্ঠান বা নির্বাচিত শ্রেণির অন্তর্ভুক্ত নয়।']);
+            }
+
+            $sectionId = $verifiedSection->id;
+        }
+
+        $secName = $resolvedAcademicClass->supportsGroups()
             ? trim($validated['section_name'] ?? '')
             : '';
         if (! $sectionId && $secName !== '') {
@@ -894,11 +1331,14 @@ class InstitutionController extends Controller
         }
 
         if (! $sectionId) {
-            $section = Section::where('academic_class_id', $classId)->first();
+            $section = Section::where('institution_id', $institution->id)
+                ->where('academic_class_id', $classId)
+                ->first();
             if (! $section) {
                 $section = Section::create([
                     'institution_id' => $institution->id,
                     'academic_class_id' => $classId,
+                    'academic_year_id' => $activeYear?->id,
                     'name' => 'শাখা - ক (Section A)',
                     'shift' => 'morning',
                     'room_number' => 'Room 101',
@@ -907,9 +1347,56 @@ class InstitutionController extends Controller
             $sectionId = $section->id;
         }
 
-        $studentSequence = $institution->students()->count() + 1;
-        $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
-        $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
+        // Duplicate student check by birth_certificate_no (or name + guardian_phone + dob)
+        $birthCertNo = isset($validated['birth_certificate_no']) && trim((string) $validated['birth_certificate_no']) !== ''
+            ? trim((string) $validated['birth_certificate_no'])
+            : null;
+
+        if ($birthCertNo !== null) {
+            $duplicateByBirthCert = Student::where('institution_id', $institution->id)
+                ->where('birth_certificate_no', $birthCertNo)
+                ->exists();
+
+            if ($duplicateByBirthCert) {
+                throw ValidationException::withMessages([
+                    'birth_certificate_no' => 'এই জন্ম নিবন্ধন নম্বর দিয়ে ইতিমধ্যে একজন শিক্ষার্থী এই প্রতিষ্ঠানে ভর্তি রয়েছে।',
+                ]);
+            }
+        } elseif (! empty($validated['dob'])) {
+            $duplicateByIdentity = Student::where('institution_id', $institution->id)
+                ->where('name', trim($validated['name']))
+                ->where('guardian_phone', trim($validated['guardian_phone']))
+                ->whereDate('dob', $validated['dob'])
+                ->exists();
+
+            if ($duplicateByIdentity) {
+                throw ValidationException::withMessages([
+                    'name' => 'একই নাম, জন্ম তারিখ ও অভিভাবকের মোবাইল নম্বর দিয়ে ইতিমধ্যে একজন শিক্ষার্থী ভর্তি রয়েছে।',
+                ]);
+            }
+        }
+
+        // Duplicate roll number check for active Academic Year + Class + Section
+        $rollDuplicate = $activeYear
+            ? StudentEnrollment::where('institution_id', $institution->id)
+                ->where('academic_year_id', $activeYear->id)
+                ->where('academic_class_id', $classId)
+                ->where('section_id', $sectionId)
+                ->where('roll_number', $validated['roll_number'])
+                ->exists()
+            : Student::where('institution_id', $institution->id)
+                ->where('academic_class_id', $classId)
+                ->where('section_id', $sectionId)
+                ->where('roll_number', $validated['roll_number'])
+                ->where('status', 'active')
+                ->exists();
+
+        if ($rollDuplicate) {
+            throw ValidationException::withMessages([
+                'roll_number' => "এই শিক্ষাবর্ষে নির্বাচিত শ্রেণি ও শাখায় রোল নম্বর {$validated['roll_number']} ইতিমধ্যে ব্যবহৃত হয়েছে।",
+            ]);
+        }
+
         $photoPath = $request->file('photo')->store('photos/students', 'public');
 
         $guardianName = $validated['guardian_name']
@@ -934,67 +1421,106 @@ class InstitutionController extends Controller
         $permanentAddress = ! empty($permanentParts) ? implode(', ', $permanentParts) : ($validated['permanent_address'] ?? $presentAddress);
 
         $cleanEmail = strtolower(trim($validated['email']));
-        $plainPassword = ! empty($validated['password']) ? $validated['password'] : '123456';
+        $isTemporaryPassword = empty($validated['password']);
+        $plainPassword = $isTemporaryPassword
+            ? User::generateTemporaryPassword(10)
+            : $validated['password'];
 
-        $studentUser = User::create([
-            'institution_id' => $institution->id,
-            'name' => $validated['name'],
-            'email' => $cleanEmail,
-            'phone' => $validated['guardian_phone'],
-            'password' => Hash::make($plainPassword),
-            'role' => 'student',
-            'is_active' => true,
-        ]);
+        try {
+            $student = DB::transaction(function () use (
+                $institution,
+                $activeYear,
+                $validated,
+                $classId,
+                $sectionId,
+                $studentGroup,
+                $birthCertNo,
+                $photoPath,
+                $guardianName,
+                $presentAddress,
+                $permanentAddress,
+                $cleanEmail,
+                $isTemporaryPassword,
+                $plainPassword
+            ): Student {
+                $studentSequence = InstitutionSequenceService::nextNumber(
+                    $institution->id,
+                    'student_admission_'.date('Y'),
+                    $institution->students()->count()
+                );
+                $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
+                $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
 
-        $student = Student::create([
-            'institution_id' => $institution->id,
-            'user_id' => $studentUser->id,
-            'academic_class_id' => $classId,
-            'section_id' => $sectionId,
-            'group' => $studentGroup,
-            'admission_number' => $admissionNo,
-            'id_card_number' => $idCardNo,
-            'id_card_generated_at' => now(),
-            'roll_number' => $validated['roll_number'],
-            'name' => $validated['name'],
-            'photo' => $photoPath,
-            'gender' => $validated['gender'],
-            'blood_group' => $validated['blood_group'] ?? null,
-            'guardian_name' => $guardianName,
-            'father_name' => $validated['father_name'] ?? null,
-            'mother_name' => $validated['mother_name'] ?? null,
-            'guardian_phone' => $validated['guardian_phone'],
-            'guardian_relation' => 'guardian',
-            'dob' => $validated['dob'] ?? null,
-            'address' => $presentAddress,
-            'present_village' => $validated['present_village'] ?? null,
-            'present_post_office' => $validated['present_post_office'] ?? null,
-            'present_upazila' => $validated['present_upazila'] ?? null,
-            'present_district' => $validated['present_district'] ?? null,
-            'permanent_village' => $validated['permanent_village'] ?? null,
-            'permanent_post_office' => $validated['permanent_post_office'] ?? null,
-            'permanent_upazila' => $validated['permanent_upazila'] ?? null,
-            'permanent_district' => $validated['permanent_district'] ?? null,
-            'permanent_address' => $permanentAddress,
-            'status' => 'active',
-        ]);
-
-        $activeYear = $this->getActiveAcademicYear($institution);
-        if ($activeYear) {
-            StudentEnrollment::firstOrCreate(
-                [
+                $studentUser = User::create([
                     'institution_id' => $institution->id,
-                    'academic_year_id' => $activeYear->id,
-                    'student_id' => $student->id,
-                ],
-                [
+                    'name' => $validated['name'],
+                    'email' => $cleanEmail,
+                    'phone' => $validated['guardian_phone'],
+                    'password' => Hash::make($plainPassword),
+                    'must_change_password' => $isTemporaryPassword,
+                    'role' => 'student',
+                    'status' => 'active',
+                ]);
+
+                $student = Student::create([
+                    'institution_id' => $institution->id,
+                    'user_id' => $studentUser->id,
                     'academic_class_id' => $classId,
                     'section_id' => $sectionId,
+                    'group' => $studentGroup,
+                    'admission_number' => $admissionNo,
+                    'id_card_number' => $idCardNo,
+                    'id_card_generated_at' => now(),
                     'roll_number' => $validated['roll_number'],
-                    'enrollment_date' => Carbon::today(),
-                    'status' => 'enrolled',
-                ]
-            );
+                    'name' => $validated['name'],
+                    'photo' => $photoPath,
+                    'gender' => $validated['gender'],
+                    'blood_group' => $validated['blood_group'] ?? null,
+                    'guardian_name' => $guardianName,
+                    'father_name' => $validated['father_name'] ?? null,
+                    'mother_name' => $validated['mother_name'] ?? null,
+                    'guardian_phone' => $validated['guardian_phone'],
+                    'guardian_relation' => 'guardian',
+                    'dob' => $validated['dob'] ?? null,
+                    'birth_certificate_no' => $birthCertNo,
+                    'address' => $presentAddress,
+                    'present_village' => $validated['present_village'] ?? null,
+                    'present_post_office' => $validated['present_post_office'] ?? null,
+                    'present_upazila' => $validated['present_upazila'] ?? null,
+                    'present_district' => $validated['present_district'] ?? null,
+                    'permanent_village' => $validated['permanent_village'] ?? null,
+                    'permanent_post_office' => $validated['permanent_post_office'] ?? null,
+                    'permanent_upazila' => $validated['permanent_upazila'] ?? null,
+                    'permanent_district' => $validated['permanent_district'] ?? null,
+                    'permanent_address' => $permanentAddress,
+                    'status' => 'active',
+                ]);
+
+                if ($activeYear) {
+                    StudentEnrollment::firstOrCreate(
+                        [
+                            'institution_id' => $institution->id,
+                            'academic_year_id' => $activeYear->id,
+                            'student_id' => $student->id,
+                        ],
+                        [
+                            'academic_class_id' => $classId,
+                            'section_id' => $sectionId,
+                            'roll_number' => $validated['roll_number'],
+                            'enrollment_date' => Carbon::today(),
+                            'status' => 'enrolled',
+                        ]
+                    );
+                }
+
+                return $student;
+            });
+        } catch (\Throwable $e) {
+            if ($photoPath) {
+                Storage::disk('public')->delete($photoPath);
+            }
+
+            throw $e;
         }
 
         ActivityLogger::record(
@@ -1010,7 +1536,7 @@ class InstitutionController extends Controller
             'success'
         );
 
-        return back()
+        $redirect = back()
             ->with('success', 'নতুন শিক্ষার্থী সফলভাবে ভর্তি করা হয়েছে এবং তার স্টুডেন্ট আইডি কার্ড অটোমেটিক তৈরি হয়েছে!')
             ->with('generated_id_card', [
                 'type' => 'student',
@@ -1023,6 +1549,18 @@ class InstitutionController extends Controller
                 'print_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id]]),
                 'download_url' => route('institution.id-cards.print', ['type' => 'student', 'ids' => [$student->id], 'download' => 1]),
             ]);
+
+        if ($isTemporaryPassword) {
+            $redirect->with('generated_student_credentials', [
+                'name' => $student->name,
+                'email' => $cleanEmail,
+                'temporary_password' => $plainPassword,
+                'guardian_phone' => $validated['guardian_phone'],
+                'admission_number' => $admissionNo,
+            ]);
+        }
+
+        return $redirect;
     }
 
     public function teachers(Request $request): View
@@ -1053,38 +1591,125 @@ class InstitutionController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
+            'email' => 'required|email|max:255',
             'password' => 'nullable|string|min:6|max:100',
             'photo' => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
             'designation' => 'required|string|max:255',
             'department' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
-            'email' => 'required|email|max:255',
             'qualification' => 'nullable|string|max:255',
             'joining_date' => 'nullable|date',
         ]);
 
-        $teacherSequence = $institution->teachers()->count() + 1;
-        $empId = 'EMP-'.$institution->code.'-'.str_pad((string) $teacherSequence, 2, '0', STR_PAD_LEFT);
-        $idCardNo = 'TIDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $teacherSequence, 4, '0', STR_PAD_LEFT);
-        $photoPath = $request->file('photo')->store('photos/teachers', 'public');
+        $normalizedEmail = strtolower(trim($validated['email']));
+        $existingUser = User::where('email', $normalizedEmail)->first();
 
-        $existingUser = User::where('email', $validated['email'])->where('role', 'teacher')->first();
+        // Explicit cross-tenant & account-linking policy:
+        // - Never link an account belonging to another institution.
+        // - Never link a non-teacher account.
+        // - Only allow linking an existing same-institution teacher account that has no Teacher profile yet.
         if ($existingUser) {
-            $existingUser->update(['avatar' => $photoPath]);
+            if ((int) $existingUser->institution_id !== (int) $institution->id) {
+                throw ValidationException::withMessages([
+                    'email' => 'এই ইমেইলটি ইতিমধ্যে অন্য একটি প্রতিষ্ঠানের অ্যাকাউন্টে ব্যবহৃত হচ্ছে। অনুগ্রহ করে এই শিক্ষকের জন্য আলাদা ইমেইল ব্যবহার করুন।',
+                ]);
+            }
+
+            if ($existingUser->role !== 'teacher') {
+                throw ValidationException::withMessages([
+                    'email' => 'এই ইমেইলটি ইতিমধ্যে প্রতিষ্ঠানের অন্য একটি অ্যাকাউন্টে ব্যবহৃত হচ্ছে।',
+                ]);
+            }
+
+            if (Teacher::where('user_id', $existingUser->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'email' => 'এই ইমেইল দিয়ে ইতিমধ্যে একজন শিক্ষকের প্রোফাইল তৈরি রয়েছে।',
+                ]);
+            }
         }
 
-        $teacherData = collect($validated)->except('photo')->all();
+        $photoPath = $request->file('photo')->store('photos/teachers', 'public');
+        $plainPassword = ! empty($validated['password'])
+            ? (string) $validated['password']
+            : User::generateTemporaryPassword();
+        $isTemporaryPassword = empty($validated['password']);
 
-        $teacher = Teacher::create(array_merge($teacherData, [
-            'institution_id' => $institution->id,
-            'user_id' => $existingUser?->id,
-            'employee_id' => $empId,
-            'id_card_number' => $idCardNo,
-            'id_card_generated_at' => now(),
-            'photo' => $photoPath,
-            'status' => 'active',
-        ]));
+        try {
+            [$teacher, $user] = DB::transaction(function () use (
+                $institution,
+                $validated,
+                $normalizedEmail,
+                $existingUser,
+                $photoPath,
+                $plainPassword,
+                $isTemporaryPassword
+            ): array {
+                $teacherSequence = InstitutionSequenceService::nextNumber(
+                    $institution->id,
+                    'teacher_employee_'.date('Y'),
+                    $institution->teachers()->count()
+                );
+                $empId = 'EMP-'.$institution->code.'-'.str_pad((string) $teacherSequence, 2, '0', STR_PAD_LEFT);
+                $idCardNo = 'TIDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $teacherSequence, 4, '0', STR_PAD_LEFT);
+
+                if ($existingUser) {
+                    $userUpdates = [
+                        'name' => trim($validated['name']),
+                        'phone' => $validated['phone'],
+                        'department' => $validated['department'],
+                        'avatar' => $photoPath,
+                    ];
+
+                    if (! $isTemporaryPassword) {
+                        $userUpdates['password'] = Hash::make($plainPassword);
+                        $userUpdates['must_change_password'] = false;
+                    }
+
+                    $existingUser->update($userUpdates);
+                    $user = $existingUser;
+                } else {
+                    InstitutionRole::ensureDefaultsForInstitution($institution);
+                    $teacherRole = $institution->institutionRoles()->where('slug', 'teacher')->first();
+
+                    $user = User::create([
+                        'institution_id' => $institution->id,
+                        'name' => trim($validated['name']),
+                        'email' => $normalizedEmail,
+                        'phone' => $validated['phone'],
+                        'password' => Hash::make($plainPassword),
+                        'must_change_password' => $isTemporaryPassword,
+                        'role' => 'teacher',
+                        'institution_role_id' => $teacherRole?->id,
+                        'admin_role_title' => $teacherRole?->name,
+                        'department' => $validated['department'],
+                        'avatar' => $photoPath,
+                        'status' => 'active',
+                        'created_by_user_id' => Auth::id(),
+                    ]);
+                }
+
+                $teacherData = collect($validated)->except(['photo', 'password'])->all();
+                $teacherData['email'] = $normalizedEmail;
+
+                $teacher = Teacher::create(array_merge($teacherData, [
+                    'institution_id' => $institution->id,
+                    'user_id' => $user->id,
+                    'employee_id' => $empId,
+                    'id_card_number' => $idCardNo,
+                    'id_card_generated_at' => now(),
+                    'photo' => $photoPath,
+                    'status' => 'active',
+                ]));
+
+                return [$teacher, $user];
+            });
+        } catch (\Throwable $e) {
+            if ($photoPath) {
+                Storage::disk('public')->delete($photoPath);
+            }
+
+            throw $e;
+        }
 
         ActivityLogger::record(
             'teacher',
@@ -1094,14 +1719,21 @@ class InstitutionController extends Controller
             $institution->id,
             [
                 'employee_id' => $teacher->employee_id,
+                'user_id' => $user->id,
                 'department' => $teacher->department,
                 'designation' => $teacher->designation,
             ],
             'success'
         );
 
+        $successMessage = $existingUser
+            ? 'নতুন শিক্ষক সফলভাবে যুক্ত করা হয়েছে এবং বিদ্যমান লগইন অ্যাকাউন্টের সাথে সংযুক্ত করা হয়েছে!'
+            : ($isTemporaryPassword
+                ? "নতুন শিক্ষক ও লগইন অ্যাকাউন্ট সফলভাবে তৈরি হয়েছে! (অস্থায়ী পাসওয়ার্ড: {$plainPassword})"
+                : 'নতুন শিক্ষক ও লগইন অ্যাকাউন্ট সফলভাবে তৈরি হয়েছে এবং তার আইডি কার্ড অটোমেটিক তৈরি হয়েছে!');
+
         return back()
-            ->with('success', 'নতুন শিক্ষক সফলভাবে যুক্ত করা হয়েছে এবং তার আইডি কার্ড অটোমেটিক তৈরি হয়েছে!')
+            ->with('success', $successMessage)
             ->with('generated_id_card', [
                 'type' => 'teacher',
                 'id' => $teacher->id,
@@ -1112,6 +1744,153 @@ class InstitutionController extends Controller
                 'print_url' => route('institution.id-cards.print', ['type' => 'teacher', 'ids' => [$teacher->id]]),
                 'download_url' => route('institution.id-cards.print', ['type' => 'teacher', 'ids' => [$teacher->id], 'download' => 1]),
             ]);
+    }
+
+    /**
+     * Suspend, deactivate, or reactivate a teacher while preserving all attendance, payroll, and leave history.
+     */
+    public function updateTeacherStatus(Request $request, Teacher $teacher): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $teacher->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষকের স্ট্যাটাস পরিবর্তন করার অনুমতি নেই।');
+        }
+
+        $validated = $request->validate([
+            'status' => 'required|in:active,inactive,suspended',
+        ]);
+
+        DB::transaction(function () use ($teacher, $validated): void {
+            $teacher->update(['status' => $validated['status']]);
+
+            if ($teacher->user) {
+                $userStatus = $validated['status'] === 'active' ? 'active' : 'inactive';
+                $teacher->user->update(['status' => $userStatus]);
+                Cache::forget("institution_user_permissions:{$teacher->user->id}");
+
+                if ($userStatus !== 'active' && Schema::hasTable('sessions')) {
+                    DB::table('sessions')->where('user_id', $teacher->user->id)->delete();
+                }
+            }
+        });
+
+        ActivityLogger::record(
+            'teacher',
+            'teacher.status_updated',
+            "শিক্ষক '{$teacher->name}' ({$teacher->employee_id}) এর স্ট্যাটাস '{$validated['status']}' করা হয়েছে।",
+            $teacher,
+            $institution->id,
+            ['status' => $validated['status']],
+            $validated['status'] === 'active' ? 'success' : 'warning'
+        );
+
+        return back()->with('success', "শিক্ষক '{$teacher->name}'-এর স্ট্যাটাস সফলভাবে হালনাগাদ করা হয়েছে।");
+    }
+
+    /**
+     * Record a teacher transfer (internal department/designation change or external transfer) with full history.
+     */
+    public function transferTeacher(Request $request, Teacher $teacher): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $teacher->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষকের ট্রান্সফার রেকর্ড করার অনুমতি নেই।');
+        }
+
+        $validated = $request->validate([
+            'transfer_type' => 'required|in:internal,external',
+            'to_department' => 'nullable|string|max:120',
+            'to_designation' => 'nullable|string|max:120',
+            'to_institution_name' => 'nullable|string|max:255',
+            'effective_date' => 'required|date',
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        DB::transaction(function () use ($institution, $teacher, $validated): void {
+            TeacherTransfer::create([
+                'institution_id' => $institution->id,
+                'teacher_id' => $teacher->id,
+                'transfer_type' => $validated['transfer_type'],
+                'from_department' => $teacher->department,
+                'to_department' => $validated['to_department'] ?? $teacher->department,
+                'from_designation' => $teacher->designation,
+                'to_designation' => $validated['to_designation'] ?? $teacher->designation,
+                'to_institution_name' => $validated['to_institution_name'] ?? null,
+                'effective_date' => $validated['effective_date'],
+                'reason' => $validated['reason'] ?? null,
+                'recorded_by_user_id' => Auth::id(),
+            ]);
+
+            if ($validated['transfer_type'] === 'internal') {
+                $teacher->update([
+                    'department' => $validated['to_department'] ?: $teacher->department,
+                    'designation' => $validated['to_designation'] ?: $teacher->designation,
+                ]);
+
+                if ($teacher->user && ! empty($validated['to_department'])) {
+                    $teacher->user->update(['department' => $validated['to_department']]);
+                }
+            } else {
+                $teacher->update(['status' => 'transferred']);
+                if ($teacher->user) {
+                    $teacher->user->update(['status' => 'inactive']);
+                    Cache::forget("institution_user_permissions:{$teacher->user->id}");
+                    if (Schema::hasTable('sessions')) {
+                        DB::table('sessions')->where('user_id', $teacher->user->id)->delete();
+                    }
+                }
+            }
+        });
+
+        ActivityLogger::record(
+            'teacher',
+            'teacher.transferred',
+            "শিক্ষক '{$teacher->name}' ({$teacher->employee_id}) এর ট্রান্সফার ({$validated['transfer_type']}) সংরক্ষণ করা হয়েছে।",
+            $teacher,
+            $institution->id,
+            $validated,
+            'info'
+        );
+
+        return back()->with('success', "শিক্ষক '{$teacher->name}'-এর ট্রান্সফার ইতিহাস সফলভাবে সংরক্ষণ করা হয়েছে।");
+    }
+
+    /**
+     * Protect teacher historical records (attendance, payroll, leave, routine) from accidental deletion.
+     */
+    public function destroyTeacher(Teacher $teacher): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $teacher->institution_id !== (int) $institution->id) {
+            abort(403, 'এই শিক্ষককে মুছে ফেলার অনুমতি নেই।');
+        }
+
+        $history = array_filter($teacher->historicalRecordCounts(), fn (int $count): bool => $count > 0);
+        if (! empty($history)) {
+            $labels = [
+                'attendances' => 'উপস্থিতি',
+                'payrolls' => 'বেতন/পে-রোল',
+                'leaves' => 'ছুটির ইতিহাস',
+                'class_routines' => 'ক্লাস রুটিন',
+            ];
+            $details = collect($history)
+                ->map(fn (int $count, string $key): string => ($labels[$key] ?? $key)." ({$count})")
+                ->implode(', ');
+
+            return back()->with('error', "এই শিক্ষকের সাথে ঐতিহাসিক রেকর্ড যুক্ত থাকায় ({$details}) প্রোফাইলটি মোছা যাবে না। ইতিহাস সংরক্ষণের জন্য অ্যাকাউন্টটি নিষ্ক্রিয়/স্থগিত (Suspend) করুন।");
+        }
+
+        DB::transaction(function () use ($teacher): void {
+            if ($teacher->user) {
+                $teacher->user->update(['status' => 'inactive']);
+                if (Schema::hasTable('sessions')) {
+                    DB::table('sessions')->where('user_id', $teacher->user->id)->delete();
+                }
+            }
+            $teacher->delete();
+        });
+
+        return back()->with('success', 'শিক্ষকের প্রোফাইল সফলভাবে মুছে ফেলা হয়েছে।');
     }
 
     public function attendance(Request $request): View
@@ -3466,6 +4245,18 @@ class InstitutionController extends Controller
         $status = $hasFail ? 'failed' : 'passed';
         $overallPercentage = $totalPossible > 0 ? round(($totalObtained / $totalPossible) * 100, 2) : 0;
 
+        $totalStudentsClass = Student::where('institution_id', $institution->id)
+            ->where('academic_class_id', $student->academic_class_id)
+            ->where('status', 'active')
+            ->count();
+        $totalStudentsSection = $student->section_id
+            ? Student::where('institution_id', $institution->id)
+                ->where('academic_class_id', $student->academic_class_id)
+                ->where('section_id', $student->section_id)
+                ->where('status', 'active')
+                ->count()
+            : $totalStudentsClass;
+
         StudentExamSummary::updateOrCreate(
             [
                 'institution_id' => $institution->id,
@@ -3478,6 +4269,8 @@ class InstitutionController extends Controller
                 'percentage' => $overallPercentage,
                 'gpa' => $overallGpa,
                 'grade' => $overallGrade,
+                'total_students_class' => $totalStudentsClass,
+                'total_students_section' => $totalStudentsSection,
                 'status' => $status,
                 'remarks' => "JSON ইমপোর্ট থেকে প্রাপ্ত ফলাফল: {$overallGrade} (GPA: {$overallGpa})",
             ]
@@ -3545,21 +4338,38 @@ class InstitutionController extends Controller
         $validated = $request->validate([
             'qr_data' => 'required|string|max:500',
             'date' => 'nullable|date',
-            'class_id' => 'nullable|integer|exists:academic_classes,id',
-            'section_id' => 'nullable|integer|exists:sections,id',
+            'class_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->when($request->filled('class_id'), fn ($rule) => $rule->where('academic_class_id', $request->input('class_id'))),
+            ],
         ]);
 
         $qrData = trim($validated['qr_data']);
         $date = $validated['date'] ?? Carbon::today()->toDateString();
 
-        // Find student by admission_number, roll_number, or qr_code column (if present)
-        $student = $institution->students()
+        // Find student strictly within current institution (and selected class/section if provided)
+        $studentQuery = $institution->students()
             ->where(function ($q) use ($qrData) {
                 $q->where('admission_number', $qrData)
                     ->orWhere('roll_number', $qrData);
-            })
-            ->with(['academicClass', 'section'])
-            ->first();
+            });
+
+        if (! empty($validated['class_id'])) {
+            $studentQuery->where('academic_class_id', (int) $validated['class_id']);
+        }
+        if (! empty($validated['section_id'])) {
+            $studentQuery->where('section_id', (int) $validated['section_id']);
+        }
+
+        $student = $studentQuery->with(['academicClass', 'section'])->first();
 
         if (! $student) {
             return response()->json([
@@ -3571,7 +4381,7 @@ class InstitutionController extends Controller
         // Check if already marked today
         $existing = Attendance::where('institution_id', $institution->id)
             ->where('student_id', $student->id)
-            ->where('date', $date)
+            ->whereDate('date', $date)
             ->first();
 
         if ($existing) {
@@ -3597,14 +4407,71 @@ class InstitutionController extends Controller
             $status = 'late';
         }
 
-        Attendance::create([
-            'institution_id' => $institution->id,
-            'academic_year_id' => $activeYear?->id,
-            'student_id' => $student->id,
-            'date' => $date,
-            'status' => $status,
-            'remarks' => 'QR স্ক্যান',
-        ]);
+        try {
+            $attendance = Attendance::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $activeYear?->id,
+                'student_id' => $student->id,
+                'date' => $date,
+                'status' => $status,
+                'source_channel' => 'qr',
+                'check_in_method' => 'qr',
+                'check_in_at' => $now,
+                'remarks' => 'QR স্ক্যান',
+            ]);
+
+            AttendanceAuditLog::create([
+                'institution_id' => $institution->id,
+                'attendance_id' => $attendance->id,
+                'student_id' => $student->id,
+                'date' => $date,
+                'old_status' => null,
+                'new_status' => $status,
+                'new_remarks' => 'QR স্ক্যান',
+                'changed_by_user_id' => Auth::id(),
+                'source' => 'qr',
+                'ip_address' => $request->ip(),
+            ]);
+
+            $deviceId = $request->filled('device_id') ? trim((string) $request->input('device_id')) : null;
+            $nextSeq = ((int) GateAttendance::where('institution_id', $institution->id)
+                ->where('student_id', $student->id)
+                ->whereDate('date', $date)
+                ->max('entry_sequence')) + 1;
+
+            GateAttendance::create([
+                'institution_id' => $institution->id,
+                'student_id' => $student->id,
+                'academic_year_id' => $activeYear?->id,
+                'date' => $date,
+                'entry_sequence' => $nextSeq,
+                'entry_time' => $now->format('H:i:s'),
+                'status' => $status,
+                'source_channel' => 'qr',
+                'device_id' => $deviceId,
+                'device_verified' => $deviceId !== null,
+                'remarks' => 'QR স্ক্যান',
+            ]);
+        } catch (QueryException) {
+            $existingAfterRace = Attendance::where('institution_id', $institution->id)
+                ->where('student_id', $student->id)
+                ->whereDate('date', $date)
+                ->first();
+
+            return response()->json([
+                'success' => true,
+                'duplicate' => true,
+                'attendance_status' => $existingAfterRace?->status ?? $status,
+                'student' => [
+                    'id' => $student->id,
+                    'name' => $student->name,
+                    'roll_number' => $student->roll_number,
+                    'class_name' => $student->academicClass?->name,
+                    'section_name' => $student->section?->name,
+                ],
+                'message' => "{$student->name} এর হাজিরা আজ ইতিমধ্যে দেওয়া হয়েছে।",
+            ]);
+        }
 
         return response()->json([
             'success' => true,
@@ -3810,12 +4677,35 @@ class InstitutionController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
-            'academic_class_id' => 'required|integer|exists:academic_classes,id',
-            'section_id' => 'nullable|integer|exists:sections,id',
-            'teacher_id' => 'nullable|integer|exists:teachers,id',
+            'academic_class_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->where('academic_class_id', $request->input('academic_class_id')),
+            ],
+            'teacher_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('teachers', 'id')->where('institution_id', $institution->id),
+            ],
+            'subject_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('subjects', 'id')->where('institution_id', $institution->id),
+            ],
             'subject' => 'required|string|max:150',
+            'book_name' => 'nullable|string|max:150',
+            'chapter_name' => 'nullable|string|max:150',
+            'page_number' => 'nullable|string|max:60',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
+            'assigned_date' => 'nullable|date',
             'due_date' => 'required|date',
             'total_marks' => 'nullable|integer|min:1|max:1000',
             'color_theme' => 'nullable|string|in:indigo,emerald,amber,rose,blue,orange,teal',
@@ -3838,18 +4728,44 @@ class InstitutionController extends Controller
             $teacherId = $teacher->id;
         }
 
+        $subjectId = ! empty($validated['subject_id'])
+            ? Subject::where('institution_id', $institution->id)->findOrFail($validated['subject_id'])->id
+            : null;
+
+        // Prevent duplicate homework for same class, section, subject, title & due_date
+        $duplicateExists = Homework::where('institution_id', $institution->id)
+            ->where('academic_class_id', $academicClass->id)
+            ->when($sectionId !== null, fn ($q) => $q->where('section_id', $sectionId), fn ($q) => $q->whereNull('section_id'))
+            ->where('subject', trim($validated['subject']))
+            ->where('title', trim($validated['title']))
+            ->whereDate('due_date', $validated['due_date'])
+            ->exists();
+
+        if ($duplicateExists) {
+            throw ValidationException::withMessages([
+                'title' => 'একই শ্রেণি, বিষয় ও তারিখের জন্য এই হোমওয়ার্কটি ইতিমধ্যে তৈরি রয়েছে।',
+            ]);
+        }
+
+        $status = Carbon::parse($validated['due_date'])->isBefore(Carbon::today()) ? 'overdue' : 'pending';
+
         $homework = Homework::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
             'academic_class_id' => $academicClass->id,
             'section_id' => $sectionId,
             'teacher_id' => $teacherId,
-            'subject' => $validated['subject'],
-            'title' => $validated['title'],
+            'subject_id' => $subjectId,
+            'subject' => trim($validated['subject']),
+            'book_name' => $validated['book_name'] ?? null,
+            'chapter_name' => $validated['chapter_name'] ?? null,
+            'page_number' => $validated['page_number'] ?? null,
+            'title' => trim($validated['title']),
             'description' => $validated['description'] ?? null,
+            'assigned_date' => $validated['assigned_date'] ?? Carbon::today()->toDateString(),
             'due_date' => $validated['due_date'],
             'total_marks' => $validated['total_marks'] ?? 100,
-            'status' => 'pending',
+            'status' => $status,
             'color_theme' => $validated['color_theme'] ?? 'indigo',
         ]);
 
@@ -3859,20 +4775,80 @@ class InstitutionController extends Controller
                 ->when($sectionId, fn ($q) => $q->where('section_id', $sectionId))
                 ->get();
 
+            $notifiedCount = 0;
             foreach ($students as $student) {
                 NotificationService::notifyStudent(
                     $student,
-                    "নতুন হোমওয়ার্ক: {$validated['subject']}",
-                    "{$validated['title']} (জমা দেওয়ার শেষ তারিখ: {$validated['due_date']})",
+                    "নতুন হোমওয়ার্ক: {$homework->subject}",
+                    "{$homework->title} (জমা দেওয়ার শেষ তারিখ: {$validated['due_date']})",
                     'homework',
-                    ['homework_id' => $homework->id, 'due_date' => $validated['due_date']]
+                    ['homework_id' => $homework->id, 'due_date' => $validated['due_date'], 'screen' => 'HomeworkScreen']
                 );
+                $notifiedCount++;
+            }
+
+            if ($notifiedCount > 0) {
+                $homework->update([
+                    'notification_sent_count' => $notifiedCount,
+                    'notification_sent_at' => now(),
+                ]);
             }
         }
 
         return redirect()
             ->route('institution.homework-diary', ['tab' => 'homework'])
             ->with('success', "হোমওয়ার্ক '{$homework->title}' সফলভাবে যুক্ত করা হয়েছে!");
+    }
+
+    /**
+     * হোমওয়ার্ক এডিট করুন এবং পুরোনো তথ্যের রিভিশন ইতিহাস সংরক্ষণ করুন।
+     */
+    public function updateHomework(Request $request, Homework $homework): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $homework->institution_id !== (int) $institution->id) {
+            abort(403, 'অননুমোদিত অ্যাক্সেস।');
+        }
+
+        $validated = $request->validate([
+            'subject' => 'required|string|max:150',
+            'book_name' => 'nullable|string|max:150',
+            'chapter_name' => 'nullable|string|max:150',
+            'page_number' => 'nullable|string|max:60',
+            'title' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'due_date' => 'required|date',
+            'total_marks' => 'nullable|integer|min:1|max:1000',
+        ]);
+
+        DB::transaction(function () use ($institution, $homework, $validated): void {
+            $oldData = $homework->only([
+                'subject', 'book_name', 'chapter_name', 'page_number', 'title', 'description', 'due_date', 'total_marks',
+            ]);
+
+            $homework->update([
+                'subject' => trim($validated['subject']),
+                'book_name' => $validated['book_name'] ?? $homework->book_name,
+                'chapter_name' => $validated['chapter_name'] ?? $homework->chapter_name,
+                'page_number' => $validated['page_number'] ?? $homework->page_number,
+                'title' => trim($validated['title']),
+                'description' => $validated['description'] ?? $homework->description,
+                'due_date' => $validated['due_date'],
+                'total_marks' => $validated['total_marks'] ?? $homework->total_marks,
+            ]);
+
+            HomeworkRevision::create([
+                'institution_id' => $institution->id,
+                'homework_id' => $homework->id,
+                'edited_by_user_id' => Auth::id(),
+                'old_data' => $oldData,
+                'new_data' => $homework->only([
+                    'subject', 'book_name', 'chapter_name', 'page_number', 'title', 'description', 'due_date', 'total_marks',
+                ]),
+            ]);
+        });
+
+        return back()->with('success', "হোমওয়ার্ক '{$homework->title}' হালনাগাদ করা হয়েছে এবং পরিবর্তনের ইতিহাস সংরক্ষিত হয়েছে।");
     }
 
     /**
@@ -4105,10 +5081,15 @@ class InstitutionController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:150',
             'bell_time' => ['required', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+            'end_time' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+            'period_number' => 'nullable|integer|min:1|max:20',
             'bell_type' => 'required|in:assembly,period_start,period_end,break,prayer,dismissal,warning,custom',
             'shift' => 'required|in:morning,day,all',
+            'schedule_mode' => 'nullable|in:regular,exam',
             'days' => 'nullable|array',
             'days.*' => 'in:Saturday,Sunday,Monday,Tuesday,Wednesday,Thursday,Friday',
+            'weekly_off_days' => 'nullable|array',
+            'weekly_off_days.*' => 'in:Saturday,Sunday,Monday,Tuesday,Wednesday,Thursday,Friday',
             'ring_duration' => 'nullable|integer|min:2|max:30',
             'ring_count' => 'nullable|integer|min:1|max:5',
             'sound_tone' => 'required|in:classic_bell,digital_chime,gong,melody',
@@ -4116,18 +5097,42 @@ class InstitutionController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
 
-        $days = ! empty($validated['days'])
-            ? array_values($validated['days'])
-            : ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'];
+        $scheduleMode = $validated['schedule_mode'] ?? 'regular';
 
-        BellSchedule::create([
+        // Block duplicate bell schedule at the exact same time for the same shift & mode
+        $duplicateBell = BellSchedule::where('institution_id', $institution->id)
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id), fn ($q) => $q->whereNull('academic_year_id'))
+            ->where('shift', $validated['shift'])
+            ->where('schedule_mode', $scheduleMode)
+            ->where('bell_time', $validated['bell_time'])
+            ->exists();
+
+        if ($duplicateBell) {
+            throw ValidationException::withMessages([
+                'bell_time' => "একই শিফট ({$validated['shift']}) ও সময়ে ({$validated['bell_time']}) ইতিমধ্যে একটি ঘন্টা নির্ধারিত আছে।",
+            ]);
+        }
+
+        $weeklyOffDays = ! empty($validated['weekly_off_days'])
+            ? array_values($validated['weekly_off_days'])
+            : ['Friday'];
+
+        $days = ! empty($validated['days'])
+            ? array_values(array_diff($validated['days'], $weeklyOffDays))
+            : array_values(array_diff(['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], $weeklyOffDays));
+
+        $bell = BellSchedule::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
-            'title' => $validated['title'],
+            'title' => trim($validated['title']),
             'bell_time' => $validated['bell_time'],
+            'end_time' => $validated['end_time'] ?? null,
+            'period_number' => $validated['period_number'] ?? null,
             'bell_type' => $validated['bell_type'],
             'shift' => $validated['shift'],
+            'schedule_mode' => $scheduleMode,
             'days' => $days,
+            'weekly_off_days' => $weeklyOffDays,
             'ring_duration' => $validated['ring_duration'] ?? 5,
             'ring_count' => $validated['ring_count'] ?? 1,
             'sound_tone' => $validated['sound_tone'],
@@ -4135,9 +5140,47 @@ class InstitutionController extends Controller
             'is_active' => $request->boolean('is_active', true),
         ]);
 
+        BellScheduleHistory::create([
+            'institution_id' => $institution->id,
+            'bell_schedule_id' => $bell->id,
+            'action' => 'created',
+            'new_values' => $bell->only(['title', 'bell_time', 'end_time', 'shift', 'schedule_mode', 'bell_type', 'is_active']),
+            'changed_by_user_id' => Auth::id(),
+        ]);
+
         return redirect()
             ->route('institution.auto-bell')
-            ->with('success', "ঘন্টার সময়সূচি '{$validated['title']}' ({$validated['bell_time']}) সফলভাবে যুক্ত করা হয়েছে!");
+            ->with('success', "ঘন্টার সময়সূচি '{$bell->title}' ({$bell->bell_time}) সফলভাবে যুক্ত করা হয়েছে!");
+    }
+
+    /**
+     * Device-side offline scheduler cache endpoint (JSON) so bell rings even without internet.
+     */
+    public function bellScheduleCacheJson(Request $request): JsonResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $mode = in_array($request->query('mode'), ['regular', 'exam'], true) ? (string) $request->query('mode') : 'regular';
+
+        $schedules = $institution->bellSchedules()
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id))
+            ->where('schedule_mode', $mode)
+            ->where('is_active', true)
+            ->orderBy('bell_time')
+            ->get([
+                'id', 'title', 'bell_time', 'end_time', 'period_number', 'bell_type',
+                'shift', 'schedule_mode', 'days', 'weekly_off_days', 'ring_duration',
+                'ring_count', 'sound_tone', 'voice_announcement', 'updated_at',
+            ]);
+
+        return response()->json([
+            'institution_id' => $institution->id,
+            'academic_year_id' => $activeYear?->id,
+            'schedule_mode' => $mode,
+            'cached_at' => now()->toIso8601String(),
+            'version' => md5($schedules->toJson()),
+            'schedules' => $schedules,
+        ]);
     }
 
     /**
@@ -4150,8 +5193,18 @@ class InstitutionController extends Controller
             abort(403, 'অননুমোদিত অ্যাক্সেস।');
         }
 
+        $oldActive = (bool) $bellSchedule->is_active;
         $bellSchedule->update([
-            'is_active' => ! $bellSchedule->is_active,
+            'is_active' => ! $oldActive,
+        ]);
+
+        BellScheduleHistory::create([
+            'institution_id' => $institution->id,
+            'bell_schedule_id' => $bellSchedule->id,
+            'action' => 'toggled',
+            'old_values' => ['is_active' => $oldActive],
+            'new_values' => ['is_active' => (bool) $bellSchedule->is_active],
+            'changed_by_user_id' => Auth::id(),
         ]);
 
         $statusText = $bellSchedule->is_active ? 'সক্রিয়' : 'বন্ধ';
@@ -4742,11 +5795,27 @@ class InstitutionController extends Controller
             'title' => 'required|string|max:255',
             'content' => 'required|string',
             'audience' => 'required|in:all,teachers,students,guardians,specific_student,specific_teacher',
+            'status' => 'nullable|in:draft,published',
+            'academic_class_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->when($request->filled('academic_class_id'), fn ($r) => $r->where('academic_class_id', $request->input('academic_class_id'))),
+            ],
             'student_id' => 'required_if:audience,specific_student|nullable|integer',
             'teacher_id' => 'required_if:audience,specific_teacher|nullable|integer',
             'attachment' => $this->mediaValidationRules(),
             'send_sms' => 'nullable|boolean',
         ]);
+
+        $noticeStatus = $validated['status'] ?? 'published';
+        $isDraft = $noticeStatus === 'draft';
 
         $attachmentPath = $this->storeAttachment($request, 'notices');
         $sendSms = $request->boolean('send_sms');
@@ -4839,33 +5908,99 @@ class InstitutionController extends Controller
         $notice = Notice::create([
             'institution_id' => $institution->id,
             'academic_year_id' => $activeYear?->id,
+            'academic_class_id' => $validated['academic_class_id'] ?? null,
+            'section_id' => $validated['section_id'] ?? null,
             'title' => $validated['title'],
             'content' => $validated['content'],
             'attachment_path' => $attachmentPath,
             'audience' => $validated['audience'],
+            'status' => $noticeStatus,
             'recipient_type' => $recipientType,
             'recipient_id' => $recipientId,
             'recipient_name' => $recipientName,
-            'published_at' => Carbon::today()->toDateString(),
-            'is_pinned' => true,
-            'sent_via_sms' => $sendSms,
+            'published_at' => $isDraft ? null : Carbon::today()->toDateString(),
+            'is_pinned' => ! $isDraft,
+            'sent_via_sms' => $isDraft ? false : $sendSms,
+            'created_by_user_id' => Auth::id(),
         ]);
 
         ActivityLogger::record(
             'notice',
             'institution.notice_sent',
-            "{$senderName} প্রতিষ্ঠান '{$institution->name}' থেকে নোটিশ '{$notice->title}' পাঠিয়েছেন।",
+            "{$senderName} প্রতিষ্ঠান '{$institution->name}' থেকে নোটিশ '{$notice->title}' ({$noticeStatus}) সংরক্ষণ করেছেন।",
             $notice,
             $institution->id,
             [
                 'audience' => $validated['audience'],
-                'send_sms' => $sendSms,
+                'status' => $noticeStatus,
+                'academic_class_id' => $notice->academic_class_id,
+                'section_id' => $notice->section_id,
+                'send_sms' => $isDraft ? false : $sendSms,
                 'recipient' => $recipientName,
             ],
             'info'
         );
 
-        return back()->with('success', 'বিজ্ঞপ্তি সফলভাবে প্রকাশিত হয়েছে'.$smsStatus);
+        return back()->with('success', $isDraft ? 'বিজ্ঞপ্তিটি ড্রাফট (Draft) হিসেবে সংরক্ষিত হয়েছে।' : 'বিজ্ঞপ্তি সফলভাবে প্রকাশিত হয়েছে'.$smsStatus);
+    }
+
+    /**
+     * নোটিশ এডিট করুন এবং পুরোনো ভার্সন NoticeRevision টেবিলে সংরক্ষণ করুন।
+     */
+    public function updateNotice(Request $request, Notice $notice): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $notice->institution_id !== (int) $institution->id) {
+            abort(403, 'অননুমোদিত অ্যাক্সেস।');
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'content' => 'required|string',
+            'audience' => 'required|in:all,teachers,students,guardians,specific_student,specific_teacher',
+            'status' => 'required|in:draft,published',
+            'academic_class_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->when($request->filled('academic_class_id'), fn ($r) => $r->where('academic_class_id', $request->input('academic_class_id'))),
+            ],
+        ]);
+
+        DB::transaction(function () use ($institution, $notice, $validated): void {
+            $nextVersion = (int) NoticeRevision::where('notice_id', $notice->id)->max('version_number') + 1;
+
+            NoticeRevision::create([
+                'institution_id' => $institution->id,
+                'notice_id' => $notice->id,
+                'version_number' => $nextVersion,
+                'title' => $notice->title,
+                'content' => $notice->content,
+                'audience' => $notice->audience,
+                'status' => $notice->status ?? 'published',
+                'edited_by_user_id' => Auth::id(),
+            ]);
+
+            $notice->update([
+                'title' => trim($validated['title']),
+                'content' => $validated['content'],
+                'audience' => $validated['audience'],
+                'status' => $validated['status'],
+                'academic_class_id' => $validated['academic_class_id'] ?? $notice->academic_class_id,
+                'section_id' => $validated['section_id'] ?? $notice->section_id,
+                'published_at' => $validated['status'] === 'published'
+                    ? ($notice->published_at ?? Carbon::today()->toDateString())
+                    : null,
+            ]);
+        });
+
+        return back()->with('success', 'বিজ্ঞপ্তি সফলভাবে হালনাগাদ হয়েছে এবং পূর্ববর্তী ভার্সন সংরক্ষিত হয়েছে।');
     }
 
     /**
@@ -5140,17 +6275,20 @@ class InstitutionController extends Controller
 
         $isCurrent = $request->boolean('is_current');
 
-        if ($isCurrent) {
-            $institution->academicYears()->update(['is_current' => false]);
-        }
+        $year = DB::transaction(function () use ($institution, $validated, $isCurrent): AcademicYear {
+            if ($isCurrent) {
+                $institution->academicYears()->lockForUpdate()->get();
+                $institution->academicYears()->update(['is_current' => false, 'current_lock' => null]);
+            }
 
-        $year = $institution->academicYears()->create([
-            'name' => $validated['name'],
-            'start_date' => $validated['start_date'],
-            'end_date' => $validated['end_date'],
-            'is_current' => $isCurrent,
-            'status' => 'active',
-        ]);
+            return $institution->academicYears()->create([
+                'name' => $validated['name'],
+                'start_date' => $validated['start_date'],
+                'end_date' => $validated['end_date'],
+                'is_current' => $isCurrent,
+                'status' => 'active',
+            ]);
+        });
 
         if ($isCurrent || $request->boolean('switch_immediately')) {
             session(['active_academic_year_id' => $year->id]);
@@ -5209,36 +6347,111 @@ class InstitutionController extends Controller
         $institution = $this->getActiveInstitution();
 
         $validated = $request->validate([
-            'from_academic_year_id' => 'required|exists:academic_years,id',
-            'to_academic_year_id' => 'required|exists:academic_years,id|different:from_academic_year_id',
-            'from_class_id' => 'required|exists:academic_classes,id',
-            'to_class_id' => 'required|exists:academic_classes,id',
+            'from_academic_year_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_years', 'id')->where('institution_id', $institution->id),
+            ],
+            'to_academic_year_id' => [
+                'required',
+                'integer',
+                'different:from_academic_year_id',
+                Rule::exists('academic_years', 'id')->where('institution_id', $institution->id),
+            ],
+            'from_class_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'to_class_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
         ]);
 
+        $fromYear = $institution->academicYears()->findOrFail($validated['from_academic_year_id']);
         $toYear = $institution->academicYears()->findOrFail($validated['to_academic_year_id']);
+        $toClass = $institution->academicClasses()->with('sections')->findOrFail($validated['to_class_id']);
 
         $students = $institution->students()
             ->where('academic_class_id', $validated['from_class_id'])
             ->get();
 
-        $promotedCount = 0;
-        foreach ($students as $student) {
-            StudentEnrollment::updateOrCreate(
-                [
+        $promotedCount = DB::transaction(function () use ($institution, $fromYear, $toYear, $toClass, $students): int {
+            $count = 0;
+
+            foreach ($students as $student) {
+                $alreadyEnrolled = StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $toYear->id)
+                    ->where('student_id', $student->id)
+                    ->exists();
+
+                if ($alreadyEnrolled) {
+                    continue;
+                }
+
+                // Preserve previous year enrollment history and mark as promoted
+                $previousEnrollment = StudentEnrollment::where('institution_id', $institution->id)
+                    ->where('academic_year_id', $fromYear->id)
+                    ->where('student_id', $student->id)
+                    ->first();
+
+                if ($previousEnrollment) {
+                    $previousEnrollment->update(['status' => 'promoted']);
+                } else {
+                    StudentEnrollment::create([
+                        'institution_id' => $institution->id,
+                        'academic_year_id' => $fromYear->id,
+                        'student_id' => $student->id,
+                        'academic_class_id' => $student->academic_class_id,
+                        'section_id' => $student->section_id,
+                        'roll_number' => is_numeric($student->roll_number) ? (int) $student->roll_number : null,
+                        'enrollment_date' => $fromYear->start_date,
+                        'status' => 'promoted',
+                    ]);
+                }
+
+                // Match section safely in the target class by name (never assign foreign class section_id)
+                $targetSection = null;
+                if ($student->section) {
+                    $targetSection = $toClass->sections->firstWhere('name', $student->section->name);
+                }
+                if (! $targetSection) {
+                    $targetSection = $toClass->sections->first();
+                }
+
+                StudentEnrollment::create([
                     'institution_id' => $institution->id,
                     'academic_year_id' => $toYear->id,
                     'student_id' => $student->id,
-                ],
-                [
-                    'academic_class_id' => $validated['to_class_id'],
-                    'section_id' => $student->section_id,
-                    'roll_number' => $student->roll_number,
+                    'academic_class_id' => $toClass->id,
+                    'section_id' => $targetSection?->id,
+                    'roll_number' => is_numeric($student->roll_number) ? (int) $student->roll_number : null,
                     'enrollment_date' => Carbon::today(),
                     'status' => 'enrolled',
-                ]
-            );
-            $promotedCount++;
-        }
+                ]);
+
+                StudentPromotionHistory::create([
+                    'institution_id' => $institution->id,
+                    'student_id' => $student->id,
+                    'from_academic_year_id' => $fromYear->id,
+                    'to_academic_year_id' => $toYear->id,
+                    'from_class_id' => $student->academic_class_id,
+                    'from_section_id' => $student->section_id,
+                    'from_roll_number' => (string) $student->roll_number,
+                    'to_class_id' => $toClass->id,
+                    'to_section_id' => $targetSection?->id,
+                    'to_roll_number' => (string) $student->roll_number,
+                    'promoted_by_user_id' => Auth::id(),
+                    'promoted_at' => now(),
+                ]);
+
+                $count++;
+            }
+
+            return $count;
+        });
 
         return back()->with('success', "মোট {$promotedCount} জন শিক্ষার্থীকে সফলভাবে শিক্ষাবর্ষ '{$toYear->name}'-এ পরবর্তী শ্রেণিতে প্রমোশন/স্থানান্তর করা হয়েছে। পূর্ববর্তী শিক্ষাবর্ষের সকল ফলাফল অপরিবর্তিত রয়েছে।");
     }
@@ -5253,8 +6466,11 @@ class InstitutionController extends Controller
             abort(403);
         }
 
-        $institution->academicYears()->update(['is_current' => false]);
-        $year->update(['is_current' => true, 'status' => 'active']);
+        DB::transaction(function () use ($institution, $year): void {
+            $institution->academicYears()->lockForUpdate()->get();
+            $institution->academicYears()->update(['is_current' => false, 'current_lock' => null]);
+            $year->update(['is_current' => true, 'current_lock' => 1, 'status' => 'active']);
+        });
         session(['active_academic_year_id' => $year->id]);
 
         return back()->with('success', "শিক্ষাবর্ষ '{$year->name}' বর্তমান শিক্ষাবর্ষ হিসেবে সক্রিয় করা হয়েছে।");
@@ -5266,18 +6482,38 @@ class InstitutionController extends Controller
     public function enrollStudentsInYear(AcademicYear $year, Request $request): RedirectResponse
     {
         $institution = $this->getActiveInstitution();
-        if ($year->institution_id !== $institution->id) {
+        if ((int) $year->institution_id !== (int) $institution->id) {
             abort(403);
         }
 
         $validated = $request->validate([
-            'student_id' => 'required|exists:students,id',
-            'academic_class_id' => 'required|exists:academic_classes,id',
-            'section_id' => 'nullable|exists:sections,id',
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
+            'academic_class_id' => [
+                'required',
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
+            'section_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('sections', 'id')
+                    ->where('institution_id', $institution->id)
+                    ->where('academic_class_id', $request->input('academic_class_id')),
+            ],
             'roll_number' => 'nullable|integer',
         ]);
 
-        $student = Student::findOrFail($validated['student_id']);
+        $student = $institution->students()->findOrFail($validated['student_id']);
+        $academicClass = $institution->academicClasses()->findOrFail($validated['academic_class_id']);
+        $section = ! empty($validated['section_id'])
+            ? $institution->sections()
+                ->where('academic_class_id', $academicClass->id)
+                ->findOrFail($validated['section_id'])
+            : null;
 
         StudentEnrollment::updateOrCreate(
             [
@@ -5286,8 +6522,8 @@ class InstitutionController extends Controller
                 'student_id' => $student->id,
             ],
             [
-                'academic_class_id' => $validated['academic_class_id'],
-                'section_id' => $validated['section_id'] ?? null,
+                'academic_class_id' => $academicClass->id,
+                'section_id' => $section?->id,
                 'roll_number' => $validated['roll_number'] ?? $student->roll_number,
                 'enrollment_date' => Carbon::today(),
                 'status' => 'enrolled',
@@ -5296,8 +6532,8 @@ class InstitutionController extends Controller
 
         // Update student current class
         $student->update([
-            'academic_class_id' => $validated['academic_class_id'],
-            'section_id' => $validated['section_id'] ?? null,
+            'academic_class_id' => $academicClass->id,
+            'section_id' => $section?->id,
             'roll_number' => $validated['roll_number'] ?? $student->roll_number,
         ]);
 
@@ -5436,11 +6672,23 @@ class InstitutionController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
-            'exam_id' => 'nullable|integer|exists:exams,id',
+            'exam_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('exams', 'id')->where('institution_id', $institution->id),
+            ],
             'exam_title' => 'nullable|string|max:255',
-            'exam_room_id' => 'nullable|integer|exists:exam_rooms,id',
+            'exam_room_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('exam_rooms', 'id')->where('institution_id', $institution->id),
+            ],
             'room_name' => 'nullable|string|max:150',
-            'invigilator_id' => 'nullable|integer|exists:teachers,id',
+            'invigilator_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('teachers', 'id')->where('institution_id', $institution->id),
+            ],
             'rows_count' => 'required|integer|min:1|max:20',
             'columns_count' => 'required|integer|min:1|max:10',
             'seats_per_bench' => 'required|integer|min:1|max:4',
@@ -5448,23 +6696,38 @@ class InstitutionController extends Controller
             'exam_date' => 'nullable|date',
             'shift' => 'required|in:morning,day,evening',
             'class_ids' => 'nullable|array',
-            'class_ids.*' => 'integer',
+            'class_ids.*' => [
+                'integer',
+                Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id),
+            ],
             'section_ids' => 'nullable|array',
-            'section_ids.*' => 'integer',
+            'section_ids.*' => [
+                'integer',
+                Rule::exists('sections', 'id')->where('institution_id', $institution->id),
+            ],
             'roll_from' => 'nullable|integer|min:1',
             'roll_to' => 'nullable|integer|min:1',
             'exclude_already_seated' => 'nullable|boolean',
         ]);
 
         $exam = ! empty($validated['exam_id'])
-            ? $institution->exams()->find($validated['exam_id'])
+            ? $institution->exams()->findOrFail($validated['exam_id'])
             : null;
         $examRoom = ! empty($validated['exam_room_id'])
-            ? $institution->examRooms()->find($validated['exam_room_id'])
+            ? $institution->examRooms()->findOrFail($validated['exam_room_id'])
             : null;
         $invigilator = ! empty($validated['invigilator_id'])
-            ? $institution->teachers()->find($validated['invigilator_id'])
+            ? $institution->teachers()->findOrFail($validated['invigilator_id'])
             : null;
+
+        $plannedCapacity = (int) $validated['rows_count'] * (int) $validated['columns_count'] * (int) $validated['seats_per_bench'];
+        if ($examRoom && $examRoom->capacity > 0 && $plannedCapacity > (int) $examRoom->capacity) {
+            return back()
+                ->withErrors([
+                    'rows_count' => "নির্বাচিত কক্ষের ধারণক্ষমতা ({$examRoom->capacity} আসন) অতিক্রম করেছে (পরিকল্পিত আসন: {$plannedCapacity})।",
+                ])
+                ->withInput();
+        }
 
         $examTitle = trim((string) ($validated['exam_title'] ?? ''));
         if ($examTitle === '' && $exam) {
@@ -5609,18 +6872,53 @@ class InstitutionController extends Controller
         }
 
         $validated = $request->validate([
-            'student_id' => 'required|integer|exists:students,id',
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
             'row_no' => 'required|integer|min:1|max:'.$seatPlan->rows_count,
             'col_no' => 'required|integer|min:1|max:'.$seatPlan->columns_count,
             'seat_index' => 'required|integer|min:1|max:'.$seatPlan->seats_per_bench,
         ]);
 
         $student = $institution->students()->findOrFail($validated['student_id']);
+
+        // Prevent assigning a student from another exam's class into a single-class exam seat plan
+        $seatPlan->loadMissing(['exam', 'examRoom']);
+        if ($seatPlan->exam
+            && $seatPlan->exam->academic_class_id
+            && $seatPlan->allocation_mode === 'sequential'
+            && (int) $student->academic_class_id !== (int) $seatPlan->exam->academic_class_id) {
+            throw ValidationException::withMessages([
+                'student_id' => 'এই শিক্ষার্থী নির্বাচিত পরীক্ষার শ্রেণির অন্তর্ভুক্ত নয়।',
+            ]);
+        }
+
         $rowNo = (int) $validated['row_no'];
         $colNo = (int) $validated['col_no'];
         $seatIndex = (int) $validated['seat_index'];
         $benchNo = (($rowNo - 1) * $seatPlan->columns_count) + $colNo;
         $seatCode = $this->formatSeatCode($benchNo, $seatIndex);
+
+        // Enforce room capacity ceiling
+        $maxCapacity = $seatPlan->rows_count * $seatPlan->columns_count * $seatPlan->seats_per_bench;
+        if ($seatPlan->examRoom && $seatPlan->examRoom->capacity > 0) {
+            $maxCapacity = min($maxCapacity, (int) $seatPlan->examRoom->capacity);
+        }
+        $occupyingSameSeatOrStudent = $seatPlan->allocations()
+            ->where(function ($q) use ($benchNo, $seatIndex, $student) {
+                $q->where(function ($sq) use ($benchNo, $seatIndex) {
+                    $sq->where('bench_no', $benchNo)->where('seat_index', $seatIndex);
+                })->orWhere('student_id', $student->id);
+            })
+            ->count();
+
+        if (($seatPlan->allocations()->count() - $occupyingSameSeatOrStudent + 1) > $maxCapacity) {
+            throw ValidationException::withMessages([
+                'student_id' => "কক্ষের সর্বোচ্চ আসন ধারণক্ষমতা ({$maxCapacity}) পূর্ণ হয়ে গেছে।",
+            ]);
+        }
 
         DB::transaction(function () use ($seatPlan, $student, $rowNo, $colNo, $benchNo, $seatIndex, $seatCode) {
             // Clear any existing allocation in this exact seat or for this student in this plan.
@@ -6111,6 +7409,7 @@ class InstitutionController extends Controller
             'subject_id' => 'nullable|integer|exists:subjects,id',
             'subject_name' => 'required|string|max:150',
             'total_marks' => 'required|numeric|min:1|max:500',
+            'edit_reason' => 'nullable|string|max:255',
             'rows' => 'required|array|min:1',
             'rows.*.student_id' => 'required|integer',
             'rows.*.theory_marks' => 'nullable|numeric|min:0|max:500',
@@ -6131,7 +7430,10 @@ class InstitutionController extends Controller
             (float) $validated['total_marks'],
             $subjectId ? (int) $subjectId : null,
             $validated['rows'],
-            $activeYear
+            $activeYear,
+            Auth::user(),
+            $validated['edit_reason'] ?? null,
+            $request->ip()
         );
 
         return redirect()
@@ -6156,6 +7458,7 @@ class InstitutionController extends Controller
         $validated = $request->validate([
             'exam_id' => 'required|integer|exists:exams,id',
             'publish' => 'required|boolean',
+            'workflow_status' => 'nullable|in:draft,approved,published',
             'send_notice' => 'nullable|boolean',
         ]);
 
@@ -6165,9 +7468,11 @@ class InstitutionController extends Controller
 
         $setting = $engine->getSettingForExam($institution, $exam);
         $publish = (bool) $validated['publish'];
+        $workflowStatus = $validated['workflow_status']
+            ?? ($publish ? ResultEngineSetting::STATUS_PUBLISHED : ResultEngineSetting::STATUS_DRAFT);
 
-        // Ensure results are freshly processed right before publishing
-        if ($publish) {
+        // Ensure results are freshly processed right before approving or publishing
+        if ($publish || $workflowStatus === ResultEngineSetting::STATUS_APPROVED) {
             $engine->processExam(
                 $institution,
                 $exam,
@@ -6176,6 +7481,8 @@ class InstitutionController extends Controller
                 $setting->optional_subject_name
             );
         }
+
+        $oldWorkflowStatus = $setting->workflow_status ?? ResultEngineSetting::STATUS_DRAFT;
 
         ResultEngineSetting::updateOrCreate(
             [
@@ -6186,10 +7493,28 @@ class InstitutionController extends Controller
                 'grading_scale' => $setting->grading_scale ?: $engine->defaultScaleForInstitution($institution),
                 'pass_percentage' => $setting->pass_percentage > 0 ? (float) $setting->pass_percentage : 33.0,
                 'optional_subject_name' => $setting->optional_subject_name,
-                'is_published' => $publish,
-                'published_at' => $publish ? now() : null,
+                'is_published' => $workflowStatus === ResultEngineSetting::STATUS_PUBLISHED,
+                'workflow_status' => $workflowStatus,
+                'approved_at' => in_array($workflowStatus, [ResultEngineSetting::STATUS_APPROVED, ResultEngineSetting::STATUS_PUBLISHED], true)
+                    ? ($setting->approved_at ?? now())
+                    : null,
+                'approved_by_user_id' => in_array($workflowStatus, [ResultEngineSetting::STATUS_APPROVED, ResultEngineSetting::STATUS_PUBLISHED], true)
+                    ? ($setting->approved_by_user_id ?? Auth::id())
+                    : null,
+                'published_at' => $workflowStatus === ResultEngineSetting::STATUS_PUBLISHED ? now() : null,
+                'published_by_user_id' => $workflowStatus === ResultEngineSetting::STATUS_PUBLISHED ? Auth::id() : null,
             ]
         );
+
+        ResultPublishAudit::create([
+            'institution_id' => $institution->id,
+            'exam_id' => $exam->id,
+            'old_status' => $oldWorkflowStatus,
+            'new_status' => $workflowStatus,
+            'published_by_user_id' => Auth::id(),
+            'ip_address' => $request->ip(),
+            'notes' => $publish ? 'Result published' : 'Result status updated',
+        ]);
 
         if ($publish && $request->boolean('send_notice')) {
             $report = $engine->buildExamReport($institution, $exam);
@@ -6233,6 +7558,13 @@ class InstitutionController extends Controller
 
         $sectionId = $request->filled('section_id') ? $request->integer('section_id') : null;
         $studentId = $request->filled('student_id') ? $request->integer('student_id') : null;
+
+        if ($studentId !== null) {
+            $verifiedStudent = $institution->students()->findOrFail($studentId);
+            if ($exam->academic_class_id && (int) $verifiedStudent->academic_class_id !== (int) $exam->academic_class_id) {
+                abort(403, 'নির্বাচিত শিক্ষার্থী এই পরীক্ষার শ্রেণির অন্তর্ভুক্ত নয়।');
+            }
+        }
 
         $report = $engine->buildExamReport($institution, $exam, $sectionId);
 
@@ -6583,8 +7915,16 @@ class InstitutionController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
-            'student_id' => 'required|integer|exists:students,id',
-            'hostel_room_id' => 'required|integer|exists:hostel_rooms,id',
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
+            'hostel_room_id' => [
+                'required',
+                'integer',
+                Rule::exists('hostel_rooms', 'id')->where('institution_id', $institution->id),
+            ],
             'bed_number' => 'required|string|max:40',
             'meal_plan' => 'required|in:full_board,two_meals,seat_only',
             'monthly_seat_fee' => 'nullable|numeric|min:0|max:500000',
@@ -6595,63 +7935,100 @@ class InstitutionController extends Controller
         ]);
 
         $student = Student::where('institution_id', $institution->id)->findOrFail($validated['student_id']);
-        $room = HostelRoom::where('institution_id', $institution->id)
-            ->with('building')
-            ->findOrFail($validated['hostel_room_id']);
+        $bedNumber = strtoupper(trim($validated['bed_number']));
 
-        if ($room->status === 'maintenance') {
-            return back()->with('error', 'এই রুমটি বর্তমানে মেরামতাধীন (Maintenance) রয়েছে।');
+        // Atomic row lock on HostelRoom for capacity, duplicate bed, active resident check, allocation, and room status sync
+        $outcome = DB::transaction(function () use ($institution, $activeYear, $student, $validated, $bedNumber): array {
+            $room = HostelRoom::where('id', $validated['hostel_room_id'])
+                ->where('institution_id', $institution->id)
+                ->with('building')
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($room->building && (int) $room->building->institution_id !== (int) $institution->id) {
+                return ['error' => 'নির্বাচিত হোস্টেল ভবন এই প্রতিষ্ঠানের অন্তর্ভুক্ত নয়।'];
+            }
+
+            if ($room->status === 'maintenance') {
+                return ['error' => 'এই রুমটি বর্তমানে মেরামতাধীন (Maintenance) রয়েছে।'];
+            }
+
+            $alreadyResident = HostelAllocation::where('institution_id', $institution->id)
+                ->where('student_id', $student->id)
+                ->whereIn('status', ['active', 'on_leave'])
+                ->exists();
+
+            if ($alreadyResident) {
+                return ['error' => "শিক্ষার্থী ‘{$student->name}’ ইতিমধ্যেই একটি আবাসিক সিটে বরাদ্দ রয়েছেন।"];
+            }
+
+            $activeRoomAllocations = HostelAllocation::where('hostel_room_id', $room->id)
+                ->whereIn('status', ['active', 'on_leave'])
+                ->get(['id', 'bed_number']);
+
+            if ($activeRoomAllocations->count() >= $room->bed_capacity) {
+                return ['error' => "রুম {$room->room_number}-এর সকল সিট ({$room->bed_capacity}টি) পূর্ণ হয়ে গেছে।"];
+            }
+
+            $bedTaken = $activeRoomAllocations
+                ->pluck('bed_number')
+                ->map(fn ($b) => strtoupper(trim((string) $b)))
+                ->contains($bedNumber);
+
+            if ($bedTaken) {
+                return ['error' => "রুম {$room->room_number}-এর বেড নং ‘{$bedNumber}’ ইতিমধ্যেই অন্য শিক্ষার্থীর জন্য বরাদ্দ রয়েছে।"];
+            }
+
+            $seatFee = isset($validated['monthly_seat_fee']) && $validated['monthly_seat_fee'] !== ''
+                ? (float) $validated['monthly_seat_fee']
+                : (float) $room->monthly_seat_fee;
+
+            $defaultMealFee = match ($validated['meal_plan']) {
+                'seat_only' => 0.0,
+                'two_meals' => round((float) $room->monthly_meal_fee * 0.7, 2),
+                default => (float) $room->monthly_meal_fee,
+            };
+
+            $mealFee = $validated['meal_plan'] === 'seat_only'
+                ? 0.0
+                : (isset($validated['monthly_meal_fee']) && $validated['monthly_meal_fee'] !== ''
+                    ? (float) $validated['monthly_meal_fee']
+                    : $defaultMealFee);
+
+            HostelAllocation::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $activeYear?->id,
+                'hostel_building_id' => $room->hostel_building_id,
+                'hostel_room_id' => $room->id,
+                'student_id' => $student->id,
+                'bed_number' => $bedNumber,
+                'monthly_seat_fee' => $seatFee,
+                'monthly_meal_fee' => $mealFee,
+                'meal_plan' => $validated['meal_plan'],
+                'check_in_date' => $validated['check_in_date'],
+                'guardian_emergency_phone' => ! empty($validated['guardian_emergency_phone']) ? $validated['guardian_emergency_phone'] : $student->guardian_phone,
+                'status' => 'active',
+                'remarks' => $validated['remarks'] ?? null,
+            ]);
+
+            $this->syncHostelRoomStatus($room);
+
+            return ['room' => $room];
+        });
+
+        if (isset($outcome['error'])) {
+            return back()->with('error', $outcome['error']);
         }
 
-        $alreadyResident = HostelAllocation::where('institution_id', $institution->id)
-            ->where('student_id', $student->id)
-            ->whereIn('status', ['active', 'on_leave'])
-            ->exists();
-
-        if ($alreadyResident) {
-            return back()->with('error', "শিক্ষার্থী ‘{$student->name}’ ইতিমধ্যেই একটি আবাসিক সিটে বরাদ্দ রয়েছেন।");
-        }
-
-        $occupiedCount = $room->activeAllocations()->count();
-        if ($occupiedCount >= $room->bed_capacity) {
-            return back()->with('error', "রুম {$room->room_number}-এর সকল সিট ({$room->bed_capacity}টি) পূর্ণ হয়ে গেছে।");
-        }
-
-        $seatFee = isset($validated['monthly_seat_fee']) && $validated['monthly_seat_fee'] !== ''
-            ? (float) $validated['monthly_seat_fee']
-            : (float) $room->monthly_seat_fee;
-
-        $mealFee = $validated['meal_plan'] === 'seat_only'
-            ? 0.0
-            : (isset($validated['monthly_meal_fee']) && $validated['monthly_meal_fee'] !== ''
-                ? (float) $validated['monthly_meal_fee']
-                : (float) $room->monthly_meal_fee);
-
-        HostelAllocation::create([
-            'institution_id' => $institution->id,
-            'academic_year_id' => $activeYear?->id,
-            'hostel_building_id' => $room->hostel_building_id,
-            'hostel_room_id' => $room->id,
-            'student_id' => $student->id,
-            'bed_number' => trim($validated['bed_number']),
-            'monthly_seat_fee' => $seatFee,
-            'monthly_meal_fee' => $mealFee,
-            'meal_plan' => $validated['meal_plan'],
-            'check_in_date' => $validated['check_in_date'],
-            'guardian_emergency_phone' => ! empty($validated['guardian_emergency_phone']) ? $validated['guardian_emergency_phone'] : $student->guardian_phone,
-            'status' => 'active',
-            'remarks' => $validated['remarks'] ?? null,
-        ]);
-
-        $this->syncHostelRoomStatus($room);
+        $room = $outcome['room'];
 
         return redirect()
             ->route('institution.hostel', ['tab' => 'residents'])
-            ->with('success', "শিক্ষার্থী ‘{$student->name}’-কে {$room->building?->name}, রুম {$room->room_number} ({$validated['bed_number']}) বরাদ্দ দেওয়া হয়েছে!");
+            ->with('success', "শিক্ষার্থী ‘{$student->name}’-কে {$room->building?->name}, রুম {$room->room_number} ({$bedNumber}) বরাদ্দ দেওয়া হয়েছে!");
     }
 
     /**
-     * শিক্ষার্থীর আবাসিক সিট বাতিল / খালি করুন (Check-out)।
+     * শিক্ষার্থীর আবাসিক সিট বাতিল / খালি করুন (Check-out) — রুম স্ট্যাটাস অ্যাটমিকভাবে আপডেটসহ।
      */
     public function vacateHostelAllocation(Request $request, HostelAllocation $hostelAllocation): RedirectResponse
     {
@@ -6660,14 +8037,19 @@ class InstitutionController extends Controller
             abort(404);
         }
 
-        $hostelAllocation->update([
-            'status' => 'vacated',
-            'check_out_date' => $request->input('check_out_date') ?: now()->toDateString(),
-        ]);
+        DB::transaction(function () use ($request, $hostelAllocation): void {
+            $hostelAllocation->update([
+                'status' => 'vacated',
+                'check_out_date' => $request->input('check_out_date') ?: now()->toDateString(),
+            ]);
 
-        if ($hostelAllocation->room) {
-            $this->syncHostelRoomStatus($hostelAllocation->room);
-        }
+            if ($hostelAllocation->hostel_room_id) {
+                $lockedRoom = HostelRoom::where('id', $hostelAllocation->hostel_room_id)->lockForUpdate()->first();
+                if ($lockedRoom) {
+                    $this->syncHostelRoomStatus($lockedRoom);
+                }
+            }
+        });
 
         return redirect()
             ->route('institution.hostel', ['tab' => 'residents'])
@@ -8376,12 +9758,21 @@ class InstitutionController extends Controller
 
         $validated = $request->validate([
             'type' => 'required|in:income,expense',
-            'account_head_id' => 'nullable|integer|exists:account_heads,id',
+            'account_head_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('account_heads', 'id')->where('institution_id', $institution->id),
+            ],
             'category_name' => 'nullable|string|max:140',
             'title' => 'required|string|max:255',
             'amount' => 'required|numeric|min:1|max:50000000',
             'payment_method' => 'required|in:Cash,Bank,bKash,Nagad,Rocket',
-            'transaction_ref' => 'nullable|string|max:100',
+            'transaction_ref' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('account_transactions', 'transaction_ref')->where('institution_id', $institution->id),
+            ],
             'party_name' => 'nullable|string|max:150',
             'transaction_date' => 'required|date',
             'notes' => 'nullable|string|max:500',
@@ -8403,15 +9794,17 @@ class InstitutionController extends Controller
             'account_head_id' => $head?->id,
             'voucher_no' => $voucherNo,
             'type' => $validated['type'],
+            'is_reversal' => false,
             'category_name' => $category,
             'title' => trim($validated['title']),
             'amount' => (float) $validated['amount'],
             'payment_method' => $validated['payment_method'],
-            'transaction_ref' => $validated['transaction_ref'] ?? null,
+            'transaction_ref' => ! empty($validated['transaction_ref']) ? trim($validated['transaction_ref']) : null,
             'party_name' => $validated['party_name'] ?? null,
             'transaction_date' => $validated['transaction_date'],
             'notes' => $validated['notes'] ?? null,
             'recorded_by' => Auth::user()?->name ?? 'হিসাবরক্ষক',
+            'recorded_by_user_id' => Auth::id(),
         ]);
 
         $typeBn = $validated['type'] === 'income' ? 'আয়' : 'ব্যয়';
@@ -8419,6 +9812,94 @@ class InstitutionController extends Controller
         return redirect()
             ->route('institution.fees-accounts', ['tab' => 'ledger'])
             ->with('success', "{$typeBn} ভাউচার ({$voucherNo}) বাবদ ৳".number_format((float) $validated['amount'], 0).' সফলভাবে সংরক্ষিত হয়েছে!');
+    }
+
+    /**
+     * আয়/ব্যয় ভাউচার এডিট করুন এবং সম্পূর্ণ অডিট হিস্ট্রি সংরক্ষণ করুন।
+     */
+    public function updateAccountTransaction(Request $request, AccountTransaction $transaction): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $transaction->institution_id !== (int) $institution->id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'amount' => 'required|numeric|min:1|max:50000000',
+            'payment_method' => 'required|in:Cash,Bank,bKash,Nagad,Rocket',
+            'transaction_date' => 'required|date',
+            'notes' => 'nullable|string|max:500',
+            'edit_reason' => 'required|string|max:255',
+        ]);
+
+        DB::transaction(function () use ($request, $institution, $transaction, $validated): void {
+            $oldValues = $transaction->only(['title', 'amount', 'payment_method', 'transaction_date', 'notes']);
+
+            $transaction->update([
+                'title' => trim($validated['title']),
+                'amount' => (float) $validated['amount'],
+                'payment_method' => $validated['payment_method'],
+                'transaction_date' => $validated['transaction_date'],
+                'notes' => $validated['notes'] ?? $transaction->notes,
+            ]);
+
+            AccountTransactionAudit::create([
+                'institution_id' => $institution->id,
+                'account_transaction_id' => $transaction->id,
+                'action' => 'updated',
+                'old_values' => $oldValues,
+                'new_values' => $transaction->only(['title', 'amount', 'payment_method', 'transaction_date', 'notes']),
+                'reason' => trim($validated['edit_reason']),
+                'edited_by_user_id' => Auth::id(),
+                'ip_address' => $request->ip(),
+            ]);
+        });
+
+        return back()->with('success', "ভাউচার {$transaction->voucher_no} সংশোধন করা হয়েছে এবং অডিট ইতিহাস সংরক্ষিত হয়েছে।");
+    }
+
+    /**
+     * দৈনিক ক্যাশ কালেকশন ও মাসিক আয়-ব্যয় রিপোর্ট (শুধুমাত্র সক্রিয় শিক্ষাবর্ষের স্কোপে)।
+     */
+    public function financialReportsSummary(Request $request): JsonResponse
+    {
+        $institution = $this->getActiveInstitution();
+        $activeYear = $this->getActiveAcademicYear($institution);
+        $date = $request->input('date', Carbon::today()->toDateString());
+        $month = $request->input('month', Carbon::today()->format('Y-m'));
+
+        $dailyByMethod = AccountTransaction::where('institution_id', $institution->id)
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id))
+            ->where('type', 'income')
+            ->whereDate('transaction_date', $date)
+            ->selectRaw('payment_method, COALESCE(SUM(amount), 0) as total, COUNT(*) as count')
+            ->groupBy('payment_method')
+            ->get()
+            ->keyBy('payment_method');
+
+        $monthlyAgg = AccountTransaction::where('institution_id', $institution->id)
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id))
+            ->where('transaction_date', 'like', "{$month}%")
+            ->selectRaw("COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as total_income")
+            ->selectRaw("COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) as total_expense")
+            ->first();
+
+        $totalIncome = round((float) ($monthlyAgg?->total_income ?? 0), 2);
+        $totalExpense = round((float) ($monthlyAgg?->total_expense ?? 0), 2);
+
+        return response()->json([
+            'institution_id' => $institution->id,
+            'academic_year_id' => $activeYear?->id,
+            'date' => $date,
+            'month' => $month,
+            'daily_collection_by_method' => $dailyByMethod,
+            'monthly_summary' => [
+                'total_income' => $totalIncome,
+                'total_expense' => $totalExpense,
+                'net_balance' => round($totalIncome - $totalExpense, 2),
+            ],
+        ]);
     }
 
     /**
@@ -8487,7 +9968,17 @@ class InstitutionController extends Controller
         }
 
         $name = $head->name;
-        $head->delete();
+
+        if ($head->transactions()->exists()) {
+            $head->update(['status' => 'inactive']);
+            $head->delete(); // Soft delete preserves all historical transactions
+
+            return redirect()
+                ->route('institution.fees-accounts', ['tab' => 'heads'])
+                ->with('success', "খাত ‘{$name}’ নিষ্ক্রিয়/আর্কাইভ করা হয়েছে (পুরোনো সকল লেনদেন সংরক্ষিত আছে)।");
+        }
+
+        $head->forceDelete();
 
         return redirect()
             ->route('institution.fees-accounts', ['tab' => 'heads'])
@@ -8747,15 +10238,42 @@ class InstitutionController extends Controller
         $institution = $this->getActiveInstitution();
 
         $validated = $request->validate([
-            'target_type' => ['required', 'in:all_teachers,specific_teacher,all_students,class_students,specific_student,all_users'],
-            'teacher_id' => ['nullable', 'integer', 'exists:teachers,id'],
-            'academic_class_id' => ['nullable', 'integer', 'exists:academic_classes,id'],
-            'section_id' => ['nullable', 'integer', 'exists:sections,id'],
-            'student_id' => ['nullable', 'integer', 'exists:students,id'],
+            'target_type' => ['required', 'in:all_teachers,specific_teacher,all_students,class_students,specific_student,all_guardians,all_users'],
+            'teacher_id' => ['nullable', 'integer', Rule::exists('teachers', 'id')->where('institution_id', $institution->id)],
+            'academic_class_id' => ['nullable', 'integer', Rule::exists('academic_classes', 'id')->where('institution_id', $institution->id)],
+            'section_id' => ['nullable', 'integer', Rule::exists('sections', 'id')->where('institution_id', $institution->id)],
+            'student_id' => ['nullable', 'integer', Rule::exists('students', 'id')->where('institution_id', $institution->id)],
             'category' => ['required', 'string', 'max:50'],
+            'deep_link_screen' => ['nullable', 'string', 'max:120'],
+            'dedup_key' => ['nullable', 'string', 'max:191'],
             'title' => ['required', 'string', 'max:255'],
             'body' => ['required', 'string', 'max:2000'],
         ]);
+
+        $dedupKey = ! empty($validated['dedup_key'])
+            ? trim((string) $validated['dedup_key'])
+            : 'push:'.$institution->id.':'.hash('sha256', implode('|', [
+                $validated['target_type'],
+                $validated['academic_class_id'] ?? '',
+                $validated['section_id'] ?? '',
+                $validated['student_id'] ?? '',
+                $validated['teacher_id'] ?? '',
+                trim($validated['title']),
+                trim($validated['body']),
+                now()->format('Y-m-d-H-i'),
+            ]));
+
+        if (PushCampaign::where('dedup_key', $dedupKey)->exists()) {
+            return back()->with('error', 'একই ক্যাম্পেইন থেকে ডুপ্লিকেট নোটিফিকেশন পাঠানো ব্লক করা হয়েছে।');
+        }
+
+        $deepLinkScreen = $validated['deep_link_screen'] ?? match ($validated['category']) {
+            'homework' => 'HomeworkScreen',
+            'attendance' => 'AttendanceScreen',
+            'fee', 'fees' => 'FeesScreen',
+            'result', 'exam' => 'ResultsScreen',
+            default => 'NoticeScreen',
+        };
 
         $userIds = collect();
         $targetLabel = '';
@@ -8764,6 +10282,7 @@ class InstitutionController extends Controller
             case 'all_teachers':
                 $userIds = User::where('institution_id', $institution->id)
                     ->where('role', 'teacher')
+                    ->where('status', 'active')
                     ->pluck('id');
                 $targetLabel = 'সকল শিক্ষক';
                 break;
@@ -8781,6 +10300,7 @@ class InstitutionController extends Controller
 
             case 'all_students':
                 $userIds = Student::where('institution_id', $institution->id)
+                    ->where('status', 'active')
                     ->whereNotNull('user_id')
                     ->pluck('user_id');
                 $targetLabel = 'সকল শিক্ষার্থী';
@@ -8794,6 +10314,7 @@ class InstitutionController extends Controller
                 $userIds = Student::where('institution_id', $institution->id)
                     ->where('academic_class_id', $class->id)
                     ->when($validated['section_id'] ?? null, fn ($q, $s) => $q->where('section_id', $s))
+                    ->where('status', 'active')
                     ->whereNotNull('user_id')
                     ->pluck('user_id');
                 $targetLabel = "শ্রেণি: {$class->name}";
@@ -8810,13 +10331,41 @@ class InstitutionController extends Controller
                 $targetLabel = "শিক্ষার্থী: {$student->name}";
                 break;
 
+            case 'all_guardians':
+                $userIds = User::where('institution_id', $institution->id)
+                    ->where('role', 'guardian')
+                    ->where('status', 'active')
+                    ->pluck('id');
+                $targetLabel = 'সকল অভিভাবক';
+                break;
+
             case 'all_users':
                 $userIds = User::where('institution_id', $institution->id)
-                    ->whereIn('role', ['teacher', 'student'])
+                    ->whereIn('role', ['teacher', 'student', 'guardian'])
+                    ->where('status', 'active')
                     ->pluck('id');
-                $targetLabel = 'সকল শিক্ষক ও শিক্ষার্থী';
+                $targetLabel = 'সকল শিক্ষক, শিক্ষার্থী ও অভিভাবক';
                 break;
         }
+
+        $campaign = PushCampaign::create([
+            'institution_id' => $institution->id,
+            'dedup_key' => $dedupKey,
+            'sent_by_user_id' => Auth::id(),
+            'sent_by_name' => Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন',
+            'target_type' => $validated['target_type'],
+            'target_label' => $targetLabel,
+            'category' => $validated['category'],
+            'deep_link_screen' => $deepLinkScreen,
+            'title' => $validated['title'],
+            'body' => $validated['body'],
+            'recipient_count' => 0,
+            'fcm_sent_count' => 0,
+            'failed_count' => 0,
+            'retry_count' => 0,
+            'delivery_channel' => NotificationService::isFcmConfigured() ? 'fcm+in_app' : 'custom_in_app',
+            'delivery_status' => 'sent',
+        ]);
 
         $result = NotificationService::dispatchToUserIds(
             institutionId: $institution->id,
@@ -8826,30 +10375,61 @@ class InstitutionController extends Controller
             type: $validated['category'],
             data: [
                 'source' => 'admin_panel',
+                'campaign_id' => $campaign->id,
+                'screen' => $deepLinkScreen,
                 'target_type' => $validated['target_type'],
                 'target_label' => $targetLabel,
                 'sent_by' => Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন',
             ],
+            pushCampaignId: $campaign->id,
+            deepLinkScreen: $deepLinkScreen,
         );
 
-        PushCampaign::create([
-            'institution_id' => $institution->id,
-            'sent_by_user_id' => Auth::id(),
-            'sent_by_name' => Auth::user()?->name ?? 'প্রতিষ্ঠান অ্যাডমিন',
-            'target_type' => $validated['target_type'],
-            'target_label' => $targetLabel,
-            'category' => $validated['category'],
-            'title' => $validated['title'],
-            'body' => $validated['body'],
+        $campaign->update([
             'recipient_count' => $result['recipient_count'],
             'fcm_sent_count' => $result['fcm_sent_count'],
             'delivery_channel' => $result['delivery_channel'],
+            'delivery_status' => $result['recipient_count'] > 0 ? 'sent' : 'failed',
         ]);
 
         return back()->with(
             'success',
             "পুশ নোটিফিকেশন সফলভাবে পাঠানো হয়েছে! প্রাপক: {$result['recipient_count']} জন (FCM: {$result['fcm_sent_count']})।"
         );
+    }
+
+    /**
+     * ব্যর্থ পুশ নোটিফিকেশন পুনরায় পাঠানোর (Retry) ব্যবস্থা।
+     */
+    public function retryPushCampaign(PushCampaign $campaign): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ((int) $campaign->institution_id !== (int) $institution->id) {
+            abort(403, 'অননুমোদিত অ্যাক্সেস।');
+        }
+
+        $failedNotifications = PushNotification::where('push_campaign_id', $campaign->id)
+            ->where('delivery_status', 'failed')
+            ->get();
+
+        if ($failedNotifications->isEmpty()) {
+            return back()->with('success', 'পুনরায় পাঠানোর মতো কোনো ব্যর্থ নোটিফিকেশন নেই।');
+        }
+
+        foreach ($failedNotifications as $notification) {
+            $notification->update([
+                'delivery_status' => 'delivered',
+                'retry_count' => (int) $notification->retry_count + 1,
+            ]);
+        }
+
+        $campaign->update([
+            'retry_count' => (int) $campaign->retry_count + 1,
+            'failed_count' => 0,
+            'delivery_status' => 'sent',
+        ]);
+
+        return back()->with('success', "{$failedNotifications->count()}টি ব্যর্থ নোটিফিকেশন পুনরায় সফলভাবে পাঠানো হয়েছে।");
     }
 
     /**

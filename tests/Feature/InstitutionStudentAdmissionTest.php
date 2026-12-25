@@ -6,10 +6,12 @@ use App\Models\AcademicClass;
 use App\Models\Institution;
 use App\Models\Section;
 use App\Models\Student;
+use App\Models\StudentAppSubscription;
 use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -232,5 +234,239 @@ class InstitutionStudentAdmissionTest extends TestCase
             ->assertSessionHas('success');
 
         $this->assertDatabaseMissing('subjects', ['id' => $sub9->id]);
+    }
+
+    public function test_student_cannot_be_created_or_updated_with_another_institutions_class_or_mismatched_section(): void
+    {
+        Storage::fake('public');
+
+        $instA = Institution::where('slug', 'drmc')->firstOrFail();
+        $instB = Institution::where('slug', 'tamirul-millat')->firstOrFail();
+
+        $adminA = User::where('institution_id', $instA->id)->where('role', 'institution_admin')->firstOrFail();
+
+        $classA = AcademicClass::where('institution_id', $instA->id)->firstOrFail();
+        $sectionA = Section::where('institution_id', $instA->id)->where('academic_class_id', $classA->id)->firstOrFail();
+        $otherClassA = AcademicClass::create([
+            'institution_id' => $instA->id,
+            'name' => 'দ্বাদশ শ্রেণি (Class 12)',
+            'numeric_level' => 12,
+            'medium' => 'bangla',
+        ]);
+        $otherSectionA = Section::create([
+            'institution_id' => $instA->id,
+            'academic_class_id' => $otherClassA->id,
+            'name' => 'শাখা খ',
+            'shift' => 'morning',
+        ]);
+
+        $classB = AcademicClass::where('institution_id', $instB->id)->firstOrFail();
+        $sectionB = Section::where('institution_id', $instB->id)->where('academic_class_id', $classB->id)->firstOrFail();
+
+        $fakePhoto = fn () => UploadedFile::fake()->createWithContent(
+            'student.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        );
+
+        // 1. Cross-tenant academic_class_id is rejected
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Cross Tenant Class Student',
+                'email' => 'cross-class@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $classB->id,
+                'roll_number' => 77,
+                'gender' => 'male',
+                'guardian_phone' => '01711000011',
+            ])
+            ->assertSessionHasErrors('academic_class_id');
+
+        $this->assertDatabaseMissing('students', ['name' => 'Cross Tenant Class Student']);
+
+        // 2. Cross-tenant section_id is rejected
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Cross Tenant Section Student',
+                'email' => 'cross-section@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $classA->id,
+                'section_id' => $sectionB->id,
+                'roll_number' => 78,
+                'gender' => 'male',
+                'guardian_phone' => '01711000012',
+            ])
+            ->assertSessionHasErrors('section_id');
+
+        $this->assertDatabaseMissing('students', ['name' => 'Cross Tenant Section Student']);
+
+        // 3. Section belonging to a DIFFERENT class in the SAME institution is rejected
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Wrong Class Section Student',
+                'email' => 'wrong-class-section@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $classA->id,
+                'section_id' => $otherSectionA->id,
+                'roll_number' => 79,
+                'gender' => 'male',
+                'guardian_phone' => '01711000013',
+            ])
+            ->assertSessionHasErrors('section_id');
+
+        $this->assertDatabaseMissing('students', ['name' => 'Wrong Class Section Student']);
+
+        // 4. Valid same-institution class & matching section succeeds
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Valid Scoped Student',
+                'email' => 'valid-scoped@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $classA->id,
+                'section_id' => $sectionA->id,
+                'roll_number' => 80,
+                'gender' => 'male',
+                'guardian_phone' => '01711000014',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+
+        $student = Student::where('name', 'Valid Scoped Student')->firstOrFail();
+        $this->assertSame($instA->id, $student->institution_id);
+        $this->assertSame($classA->id, $student->academic_class_id);
+        $this->assertSame($sectionA->id, $student->section_id);
+
+        // 5. Updating student with another institution's class is rejected
+        $this->actingAs($adminA)
+            ->withSession(['active_institution_id' => $instA->id])
+            ->put(route('institution.students.update', $student), [
+                'name' => 'Valid Scoped Student',
+                'academic_class_id' => $classB->id,
+                'roll_number' => 80,
+                'gender' => 'male',
+                'status' => 'active',
+                'guardian_phone' => '01711000014',
+            ])
+            ->assertSessionHasErrors('academic_class_id');
+
+        $student->refresh();
+        $this->assertSame($classA->id, $student->academic_class_id);
+    }
+
+    public function test_new_students_without_password_get_unique_random_temporary_passwords_and_must_change_on_first_login(): void
+    {
+        Storage::fake('public');
+
+        $institution = Institution::where('slug', 'drmc')->firstOrFail();
+        $institution->update(['student_app_enabled' => true]);
+        $admin = User::where('institution_id', $institution->id)->where('role', 'institution_admin')->firstOrFail();
+        $class = AcademicClass::where('institution_id', $institution->id)->firstOrFail();
+        $section = Section::where('institution_id', $institution->id)->where('academic_class_id', $class->id)->firstOrFail();
+
+        $fakePhoto = fn () => UploadedFile::fake()->createWithContent(
+            'student.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        );
+
+        // Admit Student 1 without providing a password
+        $response1 = $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Temp Pass Student One',
+                'email' => 'temp-student-1@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $class->id,
+                'section_id' => $section->id,
+                'roll_number' => 91,
+                'gender' => 'male',
+                'guardian_phone' => '01711000091',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('generated_student_credentials');
+
+        $creds1 = session('generated_student_credentials');
+
+        // Admit Student 2 without providing a password
+        $this->actingAs($admin)
+            ->withSession(['active_institution_id' => $institution->id])
+            ->post(route('institution.students.store'), [
+                'name' => 'Temp Pass Student Two',
+                'email' => 'temp-student-2@example.com',
+                'photo' => $fakePhoto(),
+                'academic_class_id' => $class->id,
+                'section_id' => $section->id,
+                'roll_number' => 92,
+                'gender' => 'female',
+                'guardian_phone' => '01711000092',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('generated_student_credentials');
+
+        $creds2 = session('generated_student_credentials');
+
+        $tempPass1 = $creds1['temporary_password'];
+        $tempPass2 = $creds2['temporary_password'];
+
+        // Passwords must be strong random, NOT '123456', and unique per student
+        $this->assertNotSame('123456', $tempPass1);
+        $this->assertNotSame('123456', $tempPass2);
+        $this->assertNotSame($tempPass1, $tempPass2);
+        $this->assertGreaterThanOrEqual(10, strlen($tempPass1));
+
+        $user1 = User::where('email', 'temp-student-1@example.com')->firstOrFail();
+        $student1 = Student::where('user_id', $user1->id)->firstOrFail();
+
+        $this->assertTrue($user1->must_change_password);
+        $this->assertNotSame($tempPass1, $user1->getRawOriginal('password'));
+        $this->assertTrue(Hash::check($tempPass1, $user1->password));
+        $this->assertFalse(Hash::check('123456', $user1->password));
+
+        // Activate Student App subscription for student1 to test API login + mandatory change
+        StudentAppSubscription::create([
+            'institution_id' => $institution->id,
+            'student_id' => $student1->id,
+            'status' => 'active',
+            'allowed_devices' => 1,
+            'price_per_device' => 100,
+            'total_amount' => 100,
+            'approved_at' => now(),
+        ]);
+
+        auth()->logout();
+
+        $loginRes = $this->postJson('/api/student/login', [
+            'identifier' => 'temp-student-1@example.com',
+            'password' => $tempPass1,
+        ])->assertOk()
+            ->assertJsonPath('must_change_password', true);
+
+        $token = $loginRes->json('token');
+
+        // Normal student API endpoints are blocked until password is changed
+        $this->withToken($token)
+            ->getJson('/api/student/profile')
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'password_change_required');
+
+        // Changing password clears must_change_password and unlocks API
+        $this->withToken($token)
+            ->postJson('/api/student/change-password', [
+                'current_password' => $tempPass1,
+                'new_password' => 'MyNewSecurePass99',
+                'new_password_confirmation' => 'MyNewSecurePass99',
+            ])
+            ->assertOk()
+            ->assertJsonPath('must_change_password', false);
+
+        $user1->refresh();
+        $this->assertFalse($user1->must_change_password);
+        $this->assertNotNull($user1->password_changed_at);
+
+        $this->withToken($token)
+            ->getJson('/api/student/profile')
+            ->assertOk();
     }
 }

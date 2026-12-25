@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class BellSchedule extends Model
 {
@@ -19,7 +20,9 @@ class BellSchedule extends Model
         'period_number',
         'bell_type',
         'shift',
+        'schedule_mode',
         'days',
+        'weekly_off_days',
         'ring_duration',
         'ring_count',
         'sound_tone',
@@ -35,6 +38,7 @@ class BellSchedule extends Model
     {
         return [
             'days' => 'array',
+            'weekly_off_days' => 'array',
             'period_number' => 'integer',
             'ring_duration' => 'integer',
             'ring_count' => 'integer',
@@ -52,5 +56,10 @@ class BellSchedule extends Model
     public function academicYear(): BelongsTo
     {
         return $this->belongsTo(AcademicYear::class);
+    }
+
+    public function histories(): HasMany
+    {
+        return $this->hasMany(BellScheduleHistory::class)->latest();
     }
 }

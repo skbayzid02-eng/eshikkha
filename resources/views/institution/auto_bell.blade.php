@@ -72,6 +72,21 @@
     ringTimers: [],
 
     init() {
+        const cacheKey = 'eshikkha_bell_schedule_cache_{{ $institution->id }}';
+        try {
+            if (Array.isArray(this.schedules) && this.schedules.length > 0) {
+                localStorage.setItem(cacheKey, JSON.stringify({
+                    cached_at: new Date().toISOString(),
+                    schedules: this.schedules,
+                }));
+            } else {
+                const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+                if (cached && Array.isArray(cached.schedules)) {
+                    this.schedules = cached.schedules;
+                }
+            }
+        } catch (e) {}
+
         this.tick();
         setInterval(() => this.tick(), 1000);
     },

@@ -11,6 +11,7 @@ use App\Models\InAppMessage;
 use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\OfflineSyncConflict;
+use App\Models\OfflineSyncConflictHistory;
 use App\Models\OfflineSyncOperation;
 use App\Models\PushNotification;
 use App\Models\Student;
@@ -23,12 +24,61 @@ use App\Models\Textbook;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
 class OfflineSyncService
 {
+    /**
+     * Canonical supported entity types (including Teacher App / Admin Panel aliases).
+     *
+     * @var array<int, string>
+     */
+    public const SUPPORTED_ENTITY_TYPES = [
+        'attendance',
+        'attendance_bulk',
+        'bulk_attendance',
+        'homework',
+        'homework_submission',
+        'class_report',
+        'notice',
+        'class_notice',
+        'guardian_message',
+        'teaching_material',
+        'syllabus_progress',
+        'teacher_attendance',
+        'chat_message',
+        'student_leave',
+        'student_notification_read',
+        'notice_read',
+        'study_progress_update',
+        'exam_prep_update',
+    ];
+
+    /**
+     * Allowed actor types for offline sync operations.
+     *
+     * @var array<int, string>
+     */
+    public const ALLOWED_ACTOR_TYPES = [
+        'student',
+        'teacher',
+        'institution_admin',
+        'guardian',
+        'staff',
+    ];
+
+    public static function normalizeEntityType(string $entityType): string
+    {
+        return match (trim($entityType)) {
+            'bulk_attendance' => 'attendance_bulk',
+            'class_notice' => 'notice',
+            default => trim($entityType),
+        };
+    }
+
     /**
      * Process a batch of offline client mutations idempotently with zero-data-loss conflict preservation.
      *
@@ -50,19 +100,47 @@ class OfflineSyncService
             'failed' => 0,
         ];
 
+        // Validate actor & institution relationship up front
+        if (! in_array($actorType, self::ALLOWED_ACTOR_TYPES, true)) {
+            return [
+                'server_timestamp' => now()->toIso8601String(),
+                'summary' => array_merge($summary, ['failed' => count($operations)]),
+                'results' => array_map(fn (array $item): array => [
+                    'client_mutation_id' => (string) ($item['client_mutation_id'] ?? ''),
+                    'entity_type' => (string) ($item['entity_type'] ?? ''),
+                    'status' => OfflineSyncOperation::STATUS_FAILED,
+                    'message' => "Invalid actor_type [{$actorType}].",
+                ], $operations),
+            ];
+        }
+
+        if ($user->role !== 'super_admin' && $institutionId !== null && $user->institution_id !== null && (int) $user->institution_id !== (int) $institutionId) {
+            return [
+                'server_timestamp' => now()->toIso8601String(),
+                'summary' => array_merge($summary, ['failed' => count($operations)]),
+                'results' => array_map(fn (array $item): array => [
+                    'client_mutation_id' => (string) ($item['client_mutation_id'] ?? ''),
+                    'entity_type' => (string) ($item['entity_type'] ?? ''),
+                    'status' => OfflineSyncOperation::STATUS_FAILED,
+                    'message' => 'Actor does not belong to the target institution.',
+                ], $operations),
+            ];
+        }
+
         foreach ($operations as $item) {
             $clientMutationId = trim((string) ($item['client_mutation_id'] ?? ''));
-            $entityType = trim((string) ($item['entity_type'] ?? ''));
+            $rawEntityType = trim((string) ($item['entity_type'] ?? ''));
+            $entityType = self::normalizeEntityType($rawEntityType);
             $operation = trim((string) ($item['operation'] ?? 'upsert'));
             $payload = is_array($item['payload'] ?? null) ? $item['payload'] : [];
             $clientUpdatedAt = $this->parseTimestamp($item['client_updated_at'] ?? null) ?? now();
             $baseVersionAt = $this->parseTimestamp($item['base_version_at'] ?? null);
 
-            if ($clientMutationId === '' || $entityType === '') {
+            if ($clientMutationId === '' || $rawEntityType === '') {
                 $summary['failed']++;
                 $results[] = [
                     'client_mutation_id' => $clientMutationId,
-                    'entity_type' => $entityType,
+                    'entity_type' => $rawEntityType,
                     'status' => OfflineSyncOperation::STATUS_FAILED,
                     'message' => 'Missing client_mutation_id or entity_type.',
                 ];
@@ -70,24 +148,51 @@ class OfflineSyncService
                 continue;
             }
 
-            // 1. Strict Idempotency Check: never duplicate an already-processed mutation.
-            $existingOp = OfflineSyncOperation::where('client_mutation_id', $clientMutationId)->first();
-
-            if ($existingOp) {
-                $summary['duplicate']++;
+            if (! in_array($rawEntityType, self::SUPPORTED_ENTITY_TYPES, true)) {
+                $summary['failed']++;
                 $results[] = [
                     'client_mutation_id' => $clientMutationId,
-                    'entity_type' => $existingOp->entity_type,
-                    'entity_id' => $existingOp->entity_id,
-                    'status' => OfflineSyncOperation::STATUS_DUPLICATE,
-                    'message' => 'Already synced previously (duplicate safely skipped).',
+                    'entity_type' => $rawEntityType,
+                    'status' => OfflineSyncOperation::STATUS_FAILED,
+                    'message' => "Unsupported entity_type [{$rawEntityType}].",
                 ];
 
                 continue;
             }
 
+            // 1. Strict Idempotency + Cross-Institution Replay Check + Failed Retry Handling
+            $existingOp = OfflineSyncOperation::where('client_mutation_id', $clientMutationId)->first();
+
+            if ($existingOp) {
+                if ($existingOp->institution_id !== null && $institutionId !== null && (int) $existingOp->institution_id !== (int) $institutionId) {
+                    $summary['failed']++;
+                    $results[] = [
+                        'client_mutation_id' => $clientMutationId,
+                        'entity_type' => $rawEntityType,
+                        'status' => OfflineSyncOperation::STATUS_FAILED,
+                        'message' => 'Mutation ID belongs to another institution and cannot be replayed.',
+                    ];
+
+                    continue;
+                }
+
+                if ($existingOp->status !== OfflineSyncOperation::STATUS_FAILED) {
+                    $summary['duplicate']++;
+                    $results[] = [
+                        'client_mutation_id' => $clientMutationId,
+                        'entity_type' => $existingOp->entity_type,
+                        'entity_id' => $existingOp->entity_id,
+                        'status' => OfflineSyncOperation::STATUS_DUPLICATE,
+                        'message' => 'Already synced previously (duplicate safely skipped).',
+                    ];
+
+                    continue;
+                }
+            }
+
             try {
                 $outcome = DB::transaction(function () use (
+                    $existingOp,
                     $clientMutationId,
                     $entityType,
                     $operation,
@@ -104,7 +209,7 @@ class OfflineSyncService
                         'homework' => $this->applyHomework($payload, $operation, $institutionId, $user, $actorType, $clientMutationId, $baseVersionAt),
                         'homework_submission' => $this->applyHomeworkSubmission($payload, $institutionId, $user, $actorType, $clientMutationId, $clientUpdatedAt, $baseVersionAt),
                         'class_report' => $this->applyClassReport($payload, $operation, $institutionId, $user, $actorType, $clientMutationId, $baseVersionAt),
-                        'notice', 'class_notice' => $this->applyNotice($payload, $operation, $institutionId, $user, $actorType, $clientMutationId, $baseVersionAt),
+                        'notice' => $this->applyNotice($payload, $operation, $institutionId, $user, $actorType, $clientMutationId, $baseVersionAt),
                         'guardian_message' => $this->applyGuardianMessage($payload, $institutionId, $user),
                         'teaching_material' => $this->applyTeachingMaterial($payload, $operation, $institutionId, $user, $clientMutationId),
                         'syllabus_progress' => $this->applySyllabusProgress($payload, $operation, $institutionId, $user, $clientMutationId),
@@ -126,21 +231,36 @@ class OfflineSyncService
                         ],
                     };
 
-                    OfflineSyncOperation::create([
-                        'client_mutation_id' => $clientMutationId,
-                        'institution_id' => $institutionId,
-                        'user_id' => $user->id,
-                        'actor_type' => $actorType,
-                        'entity_type' => $entityType,
-                        'entity_id' => $applied['entity_id'] ?? null,
-                        'operation' => $operation,
-                        'client_updated_at' => $clientUpdatedAt,
-                        'base_version_at' => $baseVersionAt,
-                        'payload' => $payload,
-                        'status' => $applied['status'],
-                        'resolution_note' => $applied['message'] ?? null,
-                        'synced_at' => now(),
-                    ]);
+                    if ($existingOp) {
+                        $existingOp->update([
+                            'entity_type' => $entityType,
+                            'entity_id' => $applied['entity_id'] ?? null,
+                            'payload' => $payload,
+                            'status' => $applied['status'],
+                            'retry_count' => (int) $existingOp->retry_count + 1,
+                            'resolution_note' => $applied['message'] ?? null,
+                            'synced_at' => now(),
+                            'last_attempted_at' => now(),
+                        ]);
+                    } else {
+                        OfflineSyncOperation::create([
+                            'client_mutation_id' => $clientMutationId,
+                            'institution_id' => $institutionId,
+                            'user_id' => $user->id,
+                            'actor_type' => $actorType,
+                            'entity_type' => $entityType,
+                            'entity_id' => $applied['entity_id'] ?? null,
+                            'operation' => $operation,
+                            'client_updated_at' => $clientUpdatedAt,
+                            'base_version_at' => $baseVersionAt,
+                            'payload' => $payload,
+                            'status' => $applied['status'],
+                            'retry_count' => 0,
+                            'resolution_note' => $applied['message'] ?? null,
+                            'synced_at' => now(),
+                            'last_attempted_at' => now(),
+                        ]);
+                    }
 
                     return $applied;
                 });
@@ -162,12 +282,52 @@ class OfflineSyncService
                     'message' => $outcome['message'] ?? 'Synced.',
                 ];
             } catch (Throwable $e) {
+                Log::error('Offline sync mutation failed', [
+                    'client_mutation_id' => $clientMutationId,
+                    'institution_id' => $institutionId,
+                    'user_id' => $user->id,
+                    'actor_type' => $actorType,
+                    'entity_type' => $entityType,
+                    'error' => $e->getMessage(),
+                ]);
+
+                try {
+                    if ($existingOp) {
+                        $existingOp->update([
+                            'status' => OfflineSyncOperation::STATUS_FAILED,
+                            'retry_count' => (int) $existingOp->retry_count + 1,
+                            'resolution_note' => 'Internal sync error (logged with mutation ID).',
+                            'last_attempted_at' => now(),
+                        ]);
+                    } else {
+                        OfflineSyncOperation::create([
+                            'client_mutation_id' => $clientMutationId,
+                            'institution_id' => $institutionId,
+                            'user_id' => $user->id,
+                            'actor_type' => $actorType,
+                            'entity_type' => $entityType,
+                            'operation' => $operation,
+                            'client_updated_at' => $clientUpdatedAt,
+                            'base_version_at' => $baseVersionAt,
+                            'payload' => $payload,
+                            'status' => OfflineSyncOperation::STATUS_FAILED,
+                            'retry_count' => 0,
+                            'resolution_note' => 'Internal sync error (logged with mutation ID).',
+                            'synced_at' => now(),
+                            'last_attempted_at' => now(),
+                        ]);
+                    }
+                } catch (Throwable) {
+                    // Never leak secondary persistence errors to client.
+                }
+
                 $summary['failed']++;
                 $results[] = [
                     'client_mutation_id' => $clientMutationId,
                     'entity_type' => $entityType,
                     'status' => OfflineSyncOperation::STATUS_FAILED,
-                    'message' => $e->getMessage(),
+                    'message' => 'অফলাইন ডেটা সিঙ্ক ব্যর্থ হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর পুনরায় চেষ্টা করুন।',
+                    'trace_id' => $clientMutationId,
                 ];
             }
         }
@@ -188,39 +348,55 @@ class OfflineSyncService
         User $resolver,
         ?string $note = null
     ): OfflineSyncConflict {
+        if ($conflict->status !== OfflineSyncConflict::STATUS_OPEN) {
+            throw new \InvalidArgumentException('Only open conflicts can be resolved.');
+        }
+
+        if ($resolver->role !== 'super_admin' && $conflict->institution_id !== null && (int) $resolver->institution_id !== (int) $conflict->institution_id) {
+            throw new \InvalidArgumentException('Resolver does not belong to the conflict institution.');
+        }
+
         return DB::transaction(function () use ($conflict, $decision, $resolver, $note): OfflineSyncConflict {
+            $previousStatus = $conflict->status;
+            $institutionId = $conflict->institution_id;
+
             if ($decision === 'apply_client') {
                 $client = $conflict->client_snapshot;
+                $normalizedType = self::normalizeEntityType((string) $conflict->entity_type);
 
-                if ($conflict->entity_type === 'attendance' && $conflict->entity_id) {
-                    $record = Attendance::find($conflict->entity_id);
-                    if ($record) {
-                        $record->update([
-                            'status' => $client['status'] ?? $record->status,
-                            'remarks' => $client['remarks'] ?? $record->remarks,
-                        ]);
+                if ($normalizedType === 'attendance' && $conflict->entity_id) {
+                    $record = Attendance::where('institution_id', $institutionId)->find($conflict->entity_id);
+                    if (! $record) {
+                        throw new \InvalidArgumentException('Target attendance record does not belong to this institution.');
                     }
-                } elseif ($conflict->entity_type === 'homework' && $conflict->entity_id) {
-                    $record = Homework::find($conflict->entity_id);
-                    if ($record) {
-                        $record->update(array_intersect_key($client, array_flip([
-                            'subject', 'title', 'description', 'due_date', 'total_marks', 'status',
-                        ])));
+                    $record->update([
+                        'status' => $client['status'] ?? $record->status,
+                        'remarks' => $client['remarks'] ?? $record->remarks,
+                    ]);
+                } elseif ($normalizedType === 'homework' && $conflict->entity_id) {
+                    $record = Homework::where('institution_id', $institutionId)->find($conflict->entity_id);
+                    if (! $record) {
+                        throw new \InvalidArgumentException('Target homework record does not belong to this institution.');
                     }
-                } elseif ($conflict->entity_type === 'class_report' && $conflict->entity_id) {
-                    $record = ClassReport::find($conflict->entity_id);
-                    if ($record) {
-                        $record->update(array_intersect_key($client, array_flip([
-                            'topics_covered', 'homework_assigned', 'next_class_plan', 'remarks', 'present_count', 'absent_count',
-                        ])));
+                    $record->update(array_intersect_key($client, array_flip([
+                        'subject', 'title', 'description', 'due_date', 'total_marks', 'status',
+                    ])));
+                } elseif ($normalizedType === 'class_report' && $conflict->entity_id) {
+                    $record = ClassReport::where('institution_id', $institutionId)->find($conflict->entity_id);
+                    if (! $record) {
+                        throw new \InvalidArgumentException('Target class report does not belong to this institution.');
                     }
-                } elseif ($conflict->entity_type === 'notice' && $conflict->entity_id) {
-                    $record = Notice::find($conflict->entity_id);
-                    if ($record) {
-                        $record->update(array_intersect_key($client, array_flip([
-                            'title', 'content', 'audience',
-                        ])));
+                    $record->update(array_intersect_key($client, array_flip([
+                        'topics_covered', 'homework_assigned', 'next_class_plan', 'remarks', 'present_count', 'absent_count',
+                    ])));
+                } elseif ($normalizedType === 'notice' && $conflict->entity_id) {
+                    $record = Notice::where('institution_id', $institutionId)->find($conflict->entity_id);
+                    if (! $record) {
+                        throw new \InvalidArgumentException('Target notice record does not belong to this institution.');
                     }
+                    $record->update(array_intersect_key($client, array_flip([
+                        'title', 'content', 'audience',
+                    ])));
                 }
 
                 $conflict->status = OfflineSyncConflict::STATUS_RESOLVED_APPLY_CLIENT;
@@ -232,6 +408,16 @@ class OfflineSyncService
             $conflict->resolved_by = $resolver->id;
             $conflict->resolved_at = now();
             $conflict->save();
+
+            OfflineSyncConflictHistory::create([
+                'institution_id' => $institutionId,
+                'offline_sync_conflict_id' => $conflict->id,
+                'action' => $conflict->status,
+                'previous_status' => $previousStatus,
+                'new_status' => $conflict->status,
+                'acted_by_user_id' => $resolver->id,
+                'note' => $note,
+            ]);
 
             return $conflict->fresh();
         });
@@ -757,7 +943,7 @@ class OfflineSyncService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function applyNotice(
+    protected function applyNotice(
         array $payload,
         string $operation,
         ?int $institutionId,

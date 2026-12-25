@@ -13,6 +13,7 @@ use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class StudentFeeLedgerService
 {
@@ -434,7 +435,20 @@ class StudentFeeLedgerService
                 $fee = Fee::where('id', $data['fee_id'])
                     ->where('institution_id', $institution->id)
                     ->where('student_id', $student->id)
+                    ->lockForUpdate()
                     ->first();
+            }
+
+            // Prevent duplicate payment reference / transaction_ref within institution
+            if (! empty($data['transaction_id'])) {
+                $dupRef = StudentFeePayment::where('institution_id', $institution->id)
+                    ->where('transaction_ref', $trxRef)
+                    ->exists();
+                if ($dupRef) {
+                    throw ValidationException::withMessages([
+                        'transaction_id' => 'এই পেমেন্ট রেফারেন্স / ট্রানজ্যাকশন আইডি ইতিমধ্যে ব্যবহৃত হয়েছে (ডুপ্লিকেট পেমেন্ট অনুমোদিত নয়)।',
+                    ]);
+                }
             }
 
             $category = ! empty($data['category'])
@@ -446,21 +460,25 @@ class StudentFeeLedgerService
                 : ($fee?->title ?: $category);
 
             // If no existing fee invoice was selected, create one when bill_amount is provided (> 0).
-            // If bill_amount is 0 or omitted with is_advance, record as an unlinked advance payment!
             if (! $fee && isset($data['bill_amount']) && (float) $data['bill_amount'] > 0) {
                 $fee = $this->createFeeCharge($institution, $student, [
                     'title' => $title,
                     'category' => $category,
                     'amount' => (float) $data['bill_amount'],
+                    'discount_amount' => (float) ($data['discount_amount'] ?? 0),
+                    'waiver_amount' => (float) ($data['waiver_amount'] ?? 0),
+                    'waiver_reason' => $data['waiver_reason'] ?? null,
                     'due_date' => $data['due_date'] ?? now()->toDateString(),
                     'notes' => $notes,
                     'academic_year_id' => $academicYearId,
+                    'recorded_by_user_id' => $actor?->id,
                 ]);
             }
 
             if ($fee) {
+                $netPayable = $fee->netPayableAmount();
                 $newPaidTotal = round((float) $fee->paid_amount + $received, 2);
-                $newStatus = $newPaidTotal >= (float) $fee->amount ? 'paid' : 'partial';
+                $newStatus = $newPaidTotal >= $netPayable ? 'paid' : 'partial';
 
                 $fee->update([
                     'paid_amount' => $newPaidTotal,
@@ -471,7 +489,12 @@ class StudentFeeLedgerService
                 ]);
             }
 
-            $receiptNo = 'RCP-'.$institution->code.'-'.date('Ymd').'-'.strtoupper(Str::random(5));
+            $receiptSeq = InstitutionSequenceService::nextNumber(
+                $institution->id,
+                'fee_receipt_'.date('Y'),
+                StudentFeePayment::where('institution_id', $institution->id)->count()
+            );
+            $receiptNo = 'RCP-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $receiptSeq, 5, '0', STR_PAD_LEFT);
 
             $payment = StudentFeePayment::create([
                 'institution_id' => $institution->id,
@@ -482,6 +505,7 @@ class StudentFeeLedgerService
                 'category' => $category,
                 'title' => $title,
                 'amount' => $received,
+                'is_refund' => false,
                 'payment_method' => $paymentMethod,
                 'transaction_ref' => $trxRef,
                 'collected_by_user_id' => $actor?->id,
@@ -505,6 +529,7 @@ class StudentFeeLedgerService
                 'fee_id' => $fee?->id,
                 'voucher_no' => 'VCH-INC-'.date('Ymd').'-'.strtoupper(Str::random(5)),
                 'type' => 'income',
+                'is_reversal' => false,
                 'category_name' => $feeHead?->name ?? $category,
                 'title' => $fee ? "{$title} ({$fee->invoice_no})" : "{$title} ({$receiptNo})",
                 'amount' => $received,
@@ -514,9 +539,104 @@ class StudentFeeLedgerService
                 'transaction_date' => now()->toDateString(),
                 'notes' => $notes ?: ($payment->sourceLabel().' থেকে স্বয়ংক্রিয় পোস্টিং'),
                 'recorded_by' => $collectorName,
+                'recorded_by_user_id' => $actor?->id,
             ]);
 
             return $payment->load('fee', 'student');
+        });
+    }
+
+    /**
+     * Refund a student fee payment atomically with row lock and a reverse AccountTransaction ledger entry.
+     */
+    public function refundPayment(
+        Institution $institution,
+        StudentFeePayment $payment,
+        float $refundAmount,
+        string $reason,
+        ?User $actor = null,
+    ): StudentFeePayment {
+        $refundAmount = round($refundAmount, 2);
+
+        return DB::transaction(function () use ($institution, $payment, $refundAmount, $reason, $actor): StudentFeePayment {
+            $lockedPayment = StudentFeePayment::where('id', $payment->id)
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $alreadyRefunded = (float) StudentFeePayment::where('reversed_payment_id', $lockedPayment->id)
+                ->where('is_refund', true)
+                ->sum(DB::raw('ABS(amount)'));
+
+            $maxRefundable = round((float) $lockedPayment->amount - $alreadyRefunded, 2);
+            if ($refundAmount <= 0 || $refundAmount > $maxRefundable) {
+                throw ValidationException::withMessages([
+                    'refund_amount' => "রিফান্ডের পরিমাণ (৳{$refundAmount}) প্রকৃত পরিশোধিত অবশিষ্ট পরিমাণ (৳{$maxRefundable}) অতিক্রম করতে পারবে না।",
+                ]);
+            }
+
+            if ($lockedPayment->fee_id) {
+                $lockedFee = Fee::where('id', $lockedPayment->fee_id)->lockForUpdate()->first();
+                if ($lockedFee) {
+                    $newPaid = max(0.0, round((float) $lockedFee->paid_amount - $refundAmount, 2));
+                    $netPayable = $lockedFee->netPayableAmount();
+                    $newStatus = $newPaid <= 0 ? 'unpaid' : ($newPaid >= $netPayable ? 'paid' : 'partial');
+                    $lockedFee->update([
+                        'paid_amount' => $newPaid,
+                        'status' => $newStatus,
+                    ]);
+                }
+            }
+
+            $receiptSeq = InstitutionSequenceService::nextNumber(
+                $institution->id,
+                'fee_refund_'.date('Y'),
+                StudentFeePayment::where('institution_id', $institution->id)->where('is_refund', true)->count()
+            );
+            $refundReceiptNo = 'REF-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $receiptSeq, 5, '0', STR_PAD_LEFT);
+            $refundTxRef = 'REFTX-'.strtoupper(Str::random(8));
+
+            $refundPayment = StudentFeePayment::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $lockedPayment->academic_year_id,
+                'student_id' => $lockedPayment->student_id,
+                'fee_id' => $lockedPayment->fee_id,
+                'receipt_no' => $refundReceiptNo,
+                'category' => $lockedPayment->category,
+                'title' => "রিফান্ড: {$lockedPayment->title}",
+                'amount' => -$refundAmount,
+                'is_refund' => true,
+                'reversed_payment_id' => $lockedPayment->id,
+                'payment_method' => $lockedPayment->payment_method,
+                'transaction_ref' => $refundTxRef,
+                'collected_by_user_id' => $actor?->id,
+                'collected_by_name' => $actor?->name ?? 'হিসাবরক্ষক',
+                'collected_by_role' => $actor?->role ?? 'institution_admin',
+                'source' => StudentFeePayment::SOURCE_INSTITUTION_PANEL,
+                'notes' => $reason,
+                'paid_at' => now(),
+            ]);
+
+            AccountTransaction::create([
+                'institution_id' => $institution->id,
+                'academic_year_id' => $lockedPayment->academic_year_id,
+                'fee_id' => $lockedPayment->fee_id,
+                'voucher_no' => 'VCH-REV-'.date('Ymd').'-'.strtoupper(Str::random(5)),
+                'type' => 'expense',
+                'is_reversal' => true,
+                'category_name' => 'ফি রিফান্ড / রিভার্সাল',
+                'title' => "রিফান্ড ({$lockedPayment->receipt_no}) — {$reason}",
+                'amount' => $refundAmount,
+                'payment_method' => $lockedPayment->payment_method,
+                'transaction_ref' => $refundTxRef,
+                'party_name' => $lockedPayment->student?->name,
+                'transaction_date' => now()->toDateString(),
+                'notes' => $reason,
+                'recorded_by' => $actor?->name ?? 'হিসাবরক্ষক',
+                'recorded_by_user_id' => $actor?->id,
+            ]);
+
+            return $refundPayment;
         });
     }
 

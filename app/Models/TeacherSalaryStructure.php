@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Services\ActivityLogger;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use InvalidArgumentException;
 
 class TeacherSalaryStructure extends Model
 {
@@ -25,6 +27,38 @@ class TeacherSalaryStructure extends Model
         'bank_name',
         'account_number',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $structure): void {
+            if ($structure->teacher_id) {
+                $teacher = Teacher::query()->find($structure->teacher_id);
+                if ($teacher && (int) $teacher->institution_id !== (int) $structure->institution_id) {
+                    throw new InvalidArgumentException('Salary structure teacher must belong to the same institution.');
+                }
+            }
+        });
+
+        static::updated(function (self $structure): void {
+            $changed = $structure->getChanges();
+            unset($changed['updated_at']);
+            if ($changed === []) {
+                return;
+            }
+
+            $old = array_intersect_key($structure->getOriginal(), $changed);
+            ActivityLogger::recordAudit(
+                category: 'finance',
+                action: 'teacher_salary_changed',
+                description: "Teacher #{$structure->teacher_id} salary structure updated.",
+                subject: $structure,
+                institutionId: (int) $structure->institution_id,
+                oldData: $old,
+                newData: $changed,
+                referenceId: "SAL-{$structure->teacher_id}"
+            );
+        });
+    }
 
     protected function casts(): array
     {

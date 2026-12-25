@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ActivityLogger;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -33,6 +34,29 @@ class InstitutionRole extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        static::updated(function (self $role): void {
+            $changed = $role->getChanges();
+            unset($changed['updated_at']);
+            if ($changed === []) {
+                return;
+            }
+
+            $old = array_intersect_key($role->getOriginal(), $changed);
+            ActivityLogger::recordAudit(
+                category: 'admin',
+                action: 'staff_permission_changed',
+                description: "Institution role '{$role->name}' permissions/settings updated.",
+                subject: $role,
+                institutionId: (int) $role->institution_id,
+                oldData: $old,
+                newData: $changed,
+                referenceId: "ROLE-{$role->id}"
+            );
+        });
+    }
+
     /**
      * Granular institution panel permission catalog.
      *
@@ -46,14 +70,17 @@ class InstitutionRole extends Model
             'manage_teachers' => ['label' => 'শিক্ষক ও স্টাফ ব্যবস্থাপনা', 'group' => 'প্রশাসন'],
             'manage_attendance' => ['label' => 'দৈনিক ও QR হাজিরা', 'group' => 'একাডেমিক'],
             'manage_exams_results' => ['label' => 'পরীক্ষা, মার্কশিট ও রেজাল্ট ইঞ্জিন', 'group' => 'একাডেমিক'],
+            'edit_published_results' => ['label' => 'প্রকাশিত ফলাফল সংশোধন (Published Result Edit)', 'group' => 'একাডেমিক'],
             'manage_fees_accounts' => ['label' => 'ফি আদায় ও অ্যাকাউন্টস লেজার', 'group' => 'হিসাব'],
             'manage_payroll' => ['label' => 'শিক্ষক ও স্টাফ বেতন (Payroll)', 'group' => 'হিসাব'],
             'manage_leaves' => ['label' => 'শিক্ষক ও শিক্ষার্থী ছুটি অনুমোদন', 'group' => 'প্রশাসন'],
             'manage_library' => ['label' => 'গ্রন্থাগার (Library) ব্যবস্থাপনা', 'group' => 'অপারেশন'],
             'manage_transport' => ['label' => 'পরিবহন (Transport) ব্যবস্থাপনা', 'group' => 'অপারেশন'],
             'manage_inventory' => ['label' => 'ইনভেন্টরি ও স্টোর ব্যবস্থাপনা', 'group' => 'অপারেশন'],
+            'adjust_inventory_stock' => ['label' => 'ইনভেন্টরি স্টক সমন্বয় (Stock Adjustment)', 'group' => 'অপারেশন'],
             'manage_calendar_notices' => ['label' => 'শিক্ষাপঞ্জি, ছুটি ও নোটিশ', 'group' => 'প্রশাসন'],
             'manage_documents' => ['label' => 'নিরাপদ ডকুমেন্ট ভল্ট', 'group' => 'প্রশাসন'],
+            'view_confidential_documents' => ['label' => 'গোপনীয় ডকুমেন্ট অ্যাক্সেস (Confidential Vault)', 'group' => 'প্রশাসন'],
             'view_reports' => ['label' => 'উন্নত রিপোর্ট (Excel ও PDF)', 'group' => 'রিপোর্ট'],
             'manage_roles_permissions' => ['label' => 'রোল ও পারমিশন ব্যবস্থাপনা', 'group' => 'প্রশাসন'],
         ];
@@ -118,6 +145,22 @@ class InstitutionRole extends Model
                 ],
             ],
         ];
+    }
+
+    /**
+     * Default permission keys of a standard role preset.
+     *
+     * @return list<string>
+     */
+    public static function defaultPermissionsFor(string $slug): array
+    {
+        foreach (self::defaultRolePresets() as $preset) {
+            if ($preset['slug'] === $slug) {
+                return $preset['permissions'];
+            }
+        }
+
+        return [];
     }
 
     public static function ensureDefaultsForInstitution(Institution $institution): void

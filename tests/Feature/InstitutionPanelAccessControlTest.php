@@ -53,7 +53,8 @@ class InstitutionPanelAccessControlTest extends TestCase
         $this->actingAs($superAdmin)
             ->get(route('institution.dashboard'))
             ->assertOk()
-            ->assertSee('পর্যবেক্ষণ মোড (Read-Only — পরিবর্তন বন্ধ)')
+            ->assertSee('পর্যবেক্ষণ মোড')
+            ->assertSee('পরিবর্তন বন্ধ')
             ->assertSee('অভিযোগ ও সাপোর্ট যাচাই');
 
         // Any mutation (POST) in Read-Only Mode is strictly BLOCKED (403) and logged
@@ -139,6 +140,39 @@ class InstitutionPanelAccessControlTest extends TestCase
             'institution_id' => $institution->id,
             'title' => 'বিশেষ অ্যাক্সেসে প্রকাশিত নোটিশ',
         ]);
+
+        // Every allowed mutation under Special Write Access is audit-logged
+        $this->assertDatabaseHas('activity_logs', [
+            'actor_id' => $superAdmin->id,
+            'category' => 'security',
+            'action' => 'institution.special_write_action',
+            'institution_id' => $institution->id,
+        ]);
+
+        // 2b. Switching to a DIFFERENT institution blocks writes even while Special Write session for Institution A is active
+        $otherInstitution = Institution::where('id', '!=', $institution->id)->first();
+        if ($otherInstitution) {
+            $this->actingAs($superAdmin)
+                ->withSession([
+                    'super_admin_access_session_id' => $specialSession->id,
+                    'super_admin_inspecting' => true,
+                    'active_institution_id' => $otherInstitution->id,
+                ])
+                ->post(route('institution.notices.store'), [
+                    'title' => 'অন্য প্রতিষ্ঠানে অননুমোদিত পরিবর্তন',
+                    'content' => 'প্রতিষ্ঠান আইডি না মেলায় এটি ব্লক হতে হবে।',
+                    'audience' => 'all',
+                ])
+                ->assertStatus(403);
+
+            $this->assertDatabaseMissing('notices', [
+                'institution_id' => $otherInstitution->id,
+                'title' => 'অন্য প্রতিষ্ঠানে অননুমোদিত পরিবর্তন',
+            ]);
+
+            // Restore session to original institution for expiry & revoke checks
+            session(['active_institution_id' => $institution->id]);
+        }
 
         // 3. Once the special session expires, writes are automatically BLOCKED (403)
         $specialSession->update(['expires_at' => now()->subMinute()]);

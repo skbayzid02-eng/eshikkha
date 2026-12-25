@@ -6,10 +6,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use InvalidArgumentException;
 
 class LibraryBook extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'institution_id',
@@ -27,6 +29,30 @@ class LibraryBook extends Model
         'daily_fine_rate',
         'status',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $book): void {
+            if ((int) $book->total_copies < 0) {
+                throw new InvalidArgumentException('Library book total_copies cannot be negative.');
+            }
+
+            if ((int) $book->available_copies < 0) {
+                throw new InvalidArgumentException('Library book available_copies cannot be negative.');
+            }
+
+            if ((int) $book->available_copies > (int) $book->total_copies) {
+                throw new InvalidArgumentException('Library book available_copies cannot exceed total_copies.');
+            }
+
+            if ($book->library_category_id) {
+                $category = LibraryCategory::query()->find($book->library_category_id);
+                if ($category && (int) $category->institution_id !== (int) $book->institution_id) {
+                    throw new InvalidArgumentException('Library book category must belong to the same institution.');
+                }
+            }
+        });
+    }
 
     /**
      * @return array<string, string>

@@ -110,6 +110,29 @@
     </div>
     @endif
 
+    @if(session('generated_student_credentials'))
+    @php
+        $credInfo = session('generated_student_credentials');
+    @endphp
+    <div class="bg-amber-50 border border-amber-300 p-4 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs">
+        <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-base shrink-0">
+                <i class="fa-solid fa-key"></i>
+            </div>
+            <div>
+                <div class="font-bold text-amber-950 text-sm">এককালীন অস্থায়ী লগইন তথ্য (নিরাপদে সংরক্ষণ করুন)</div>
+                <p class="text-amber-800 mt-0.5">
+                    শিক্ষার্থী <strong>{{ $credInfo['name'] }}</strong>-এর জন্য স্বয়ংক্রিয়ভাবে র‍্যান্ডম অস্থায়ী পাসওয়ার্ড তৈরি হয়েছে। প্রথমবার লগইনে পাসওয়ার্ড পরিবর্তন বাধ্যতামূলক। এই পাসওয়ার্ডটি আর দেখানো হবে না।
+                </p>
+                <div class="mt-2 flex flex-wrap items-center gap-3 font-mono text-xs">
+                    <span class="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-slate-800">ইমেইল: <strong>{{ $credInfo['email'] }}</strong></span>
+                    <span class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-rose-700">অস্থায়ী পাসওয়ার্ড: <strong>{{ $credInfo['temporary_password'] }}</strong></span>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endif
+
     @if(session('generated_id_card'))
     @php
         $cardInfo = session('generated_id_card');
@@ -492,6 +515,10 @@
                         <div>
                             <label class="block text-slate-700 font-semibold mb-1">জন্ম তারিখ (Date of Birth)</label>
                             <input type="date" name="dob" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-slate-700 font-semibold mb-1">জন্ম নিবন্ধন নম্বর (Birth Certificate No.)</label>
+                            <input type="text" name="birth_certificate_no" maxlength="60" placeholder="ডুপ্লিকেট ভর্তি ঠেকাতে জন্ম নিবন্ধন নম্বর দিন (ঐচ্ছিক)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500 focus:bg-white text-slate-800 transition">
                         </div>
                     </div>
                 </div>

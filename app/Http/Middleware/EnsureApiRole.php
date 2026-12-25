@@ -53,6 +53,17 @@ class EnsureApiRole
 
         // Defense-in-depth: block any Student ID tampering on student API routes
         if ($user->role === 'student') {
+            if ($user->must_change_password
+                && ! $request->is('api/student/change-password')
+                && ! $request->is('api/student/logout')) {
+                return response()->json([
+                    'success' => false,
+                    'error_code' => 'password_change_required',
+                    'must_change_password' => true,
+                    'message' => 'প্রথমবার লগইনের পর নিরাপত্তা নিশ্চিত করতে আপনার অস্থায়ী পাসওয়ার্ড পরিবর্তন করা বাধ্যতামূলক।',
+                ], 403);
+            }
+
             $requestedStudentId = $request->query('student_id') ?? $request->input('student_id');
             if ($requestedStudentId !== null && $requestedStudentId !== '' && is_numeric($requestedStudentId)) {
                 $ownStudentId = Student::where('user_id', $user->id)->value('id');

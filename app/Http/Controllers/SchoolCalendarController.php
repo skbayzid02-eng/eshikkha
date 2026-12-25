@@ -6,12 +6,15 @@ use App\Models\AcademicYear;
 use App\Models\Institution;
 use App\Models\Notice;
 use App\Models\SchoolCalendarEvent;
+use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SchoolCalendarController extends Controller
@@ -56,7 +59,7 @@ class SchoolCalendarController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -109,7 +112,7 @@ class SchoolCalendarController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'calendar');
         if (! in_array($activeTab, ['calendar', 'holidays', 'events', 'notices'], true)) {
@@ -210,6 +213,18 @@ class SchoolCalendarController extends Controller
         $start = Carbon::parse($validated['start_date'])->startOfDay();
         $end = Carbon::parse($validated['end_date'])->startOfDay();
         $daysCount = (int) $start->diffInDays($end) + 1;
+
+        $duplicateExists = SchoolCalendarEvent::where('institution_id', $institution->id)
+            ->when($activeYear, fn ($q) => $q->where('academic_year_id', $activeYear->id))
+            ->where('title', trim($validated['title']))
+            ->whereDate('start_date', $start->toDateString())
+            ->exists();
+
+        if ($duplicateExists) {
+            throw ValidationException::withMessages([
+                'title' => 'একই তারিখ ও শিরোনামে একটি ছুটি/ইভেন্ট ইতিমধ্যেই শিক্ষাপঞ্জিতে যুক্ত রয়েছে।',
+            ]);
+        }
 
         $isHoliday = in_array($validated['event_type'], [
             SchoolCalendarEvent::TYPE_GOVERNMENT_HOLIDAY,
@@ -324,9 +339,52 @@ class SchoolCalendarController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
         $this->createLinkedNotice($institution, $activeYear, $calendarEvent);
 
+        // Notify students, teachers, and/or guardians according to event audience
+        $targetRoles = match ($calendarEvent->audience) {
+            'students' => ['student'],
+            'teachers' => ['teacher'],
+            'guardians' => ['guardian'],
+            default => ['student', 'teacher', 'guardian'],
+        };
+
+        $recipientUserIds = User::where('institution_id', $institution->id)
+            ->whereIn('role', $targetRoles)
+            ->where('status', 'active')
+            ->pluck('id');
+
+        if ($recipientUserIds->isNotEmpty()) {
+            NotificationService::dispatchToUserIds(
+                institutionId: $institution->id,
+                userIds: $recipientUserIds,
+                title: "শিক্ষাপঞ্জি নোটিশ: {$calendarEvent->title}",
+                body: "{$calendarEvent->title} ({$calendarEvent->start_date?->toDateString()} থেকে {$calendarEvent->end_date?->toDateString()})।",
+                type: 'calendar_notice',
+                data: ['calendar_event_id' => $calendarEvent->id, 'screen' => 'NoticeScreen']
+            );
+        }
+
         return redirect()
             ->route('institution.calendar', ['tab' => 'notices', 'year' => $calendarEvent->start_date->year])
             ->with('success', "'{$calendarEvent->title}' এর অফিসিয়াল ছুটির নোটিশ প্রকাশিত হয়েছে!");
+    }
+
+    /**
+     * Archive or restore an old Calendar Event.
+     */
+    public function archiveEvent(SchoolCalendarEvent $calendarEvent): RedirectResponse
+    {
+        $institution = $this->getActiveInstitution();
+        if ($calendarEvent->institution_id !== $institution->id) {
+            abort(404);
+        }
+
+        $nextArchived = ! (bool) $calendarEvent->is_archived;
+        $calendarEvent->update([
+            'is_archived' => $nextArchived,
+            'archived_at' => $nextArchived ? now() : null,
+        ]);
+
+        return back()->with('success', $nextArchived ? 'শিক্ষাপঞ্জির ইভেন্টটি আর্কাইভ করা হয়েছে।' : 'ইভেন্টটি আর্কাইভ থেকে পুনরুদ্ধার করা হয়েছে।');
     }
 
     /**

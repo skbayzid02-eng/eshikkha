@@ -10,7 +10,10 @@ use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -57,7 +60,7 @@ class InstitutionRoleController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -75,7 +78,7 @@ class InstitutionRoleController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         // Ensure all 6 standard institutional roles exist for this institution
         InstitutionRole::ensureDefaultsForInstitution($institution);
@@ -201,6 +204,12 @@ class InstitutionRoleController extends Controller
             'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $institutionRole->is_active,
         ]);
 
+        // Flush permission cache for all users assigned to this role
+        $affectedUserIds = $institutionRole->users()->pluck('id');
+        foreach ($affectedUserIds as $affectedUserId) {
+            Cache::forget("institution_user_permissions:{$affectedUserId}");
+        }
+
         ActivityLogger::record(
             'rbac',
             'institution_role.updated',
@@ -308,6 +317,12 @@ class InstitutionRoleController extends Controller
             'admin_role_title' => $instRole->name,
             'status' => $validated['status'] ?? $user->status ?? 'active',
         ]);
+
+        Cache::forget("institution_user_permissions:{$user->id}");
+
+        if ($user->status !== 'active' && Schema::hasTable('sessions')) {
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+        }
 
         ActivityLogger::record(
             'rbac',

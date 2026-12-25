@@ -182,14 +182,20 @@ class SuperAdminController extends Controller
     public function storeInstitution(Request $request): RedirectResponse
     {
         $validTypes = implode(',', Institution::validTypes());
+        $rawEiin = trim((string) $request->input('eiin', ''));
+        $request->merge([
+            'eiin' => $rawEiin !== '' ? $rawEiin : null,
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'type' => ['required', 'string', 'in:'.$validTypes],
             'division' => ['required', 'string', 'max:100'],
             'district' => ['required', 'string', 'max:100'],
-            'phone' => ['required', 'string', 'max:30'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'eiin' => ['nullable', 'string', 'max:50'],
+            'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+\-\s]{7,20}$/'],
+            'email' => ['required', 'email', 'max:255', 'unique:users,email', 'unique:institutions,email'],
+            'eiin' => ['nullable', 'string', 'max:50', Rule::unique('institutions', 'eiin')],
             'subscription_plan' => ['nullable', 'in:free,starter,standard,premium,enterprise'],
             'student_app_enabled' => ['nullable', 'boolean'],
             'student_app_price_per_device' => ['nullable', 'integer', 'min:0', 'max:10000'],
@@ -197,6 +203,7 @@ class SuperAdminController extends Controller
             'address' => ['nullable', 'string', 'max:500'],
         ], [
             'email.unique' => 'এই ইমেইল ঠিকানা দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি আছে। অনুগ্রহ করে ভিন্ন ইমেইল ব্যবহার করুন।',
+            'eiin.unique' => 'এই EIIN নম্বর দিয়ে ইতিমধ্যে একটি প্রতিষ্ঠান নিবন্ধিত রয়েছে।',
         ]);
 
         $schoolCode = $this->generateUniqueSchoolCode();
@@ -565,6 +572,19 @@ class SuperAdminController extends Controller
         $institution->update($updates);
 
         $isSuspended = $validated['status'] === 'suspended';
+
+        if ($isSuspended) {
+            $institutionUserIds = User::where('institution_id', $institution->id)->pluck('id');
+
+            foreach ($institutionUserIds as $institutionUserId) {
+                Cache::forget("institution_user_permissions:{$institutionUserId}");
+            }
+
+            if ($institutionUserIds->isNotEmpty() && Schema::hasTable('sessions')) {
+                DB::table('sessions')->whereIn('user_id', $institutionUserIds)->delete();
+            }
+        }
+
         $actorName = Auth::user()?->name ?? 'Super Admin';
 
         ActivityLogger::record(
@@ -589,6 +609,37 @@ class SuperAdminController extends Controller
         };
 
         return back()->with('success', $msg);
+    }
+
+    /**
+     * Safely suspend & soft-archive an institution instead of hard-deleting (prevents cascade loss of student/teacher data).
+     */
+    public function archiveInstitution(Request $request, Institution $institution): RedirectResponse
+    {
+        DB::transaction(function () use ($institution): void {
+            $institution->update(['status' => 'suspended']);
+            $institution->delete(); // Soft delete preserves all student, teacher & financial data
+
+            $userIds = User::where('institution_id', $institution->id)->pluck('id');
+            foreach ($userIds as $uid) {
+                Cache::forget("institution_user_permissions:{$uid}");
+            }
+            if ($userIds->isNotEmpty() && Schema::hasTable('sessions')) {
+                DB::table('sessions')->whereIn('user_id', $userIds)->delete();
+            }
+        });
+
+        ActivityLogger::record(
+            'institution',
+            'institution.archived',
+            "প্রতিষ্ঠান '{$institution->name}' ({$institution->code}) আর্কাইভ ও স্থগিত করা হয়েছে।",
+            $institution,
+            $institution->id,
+            ['code' => $institution->code],
+            'danger'
+        );
+
+        return back()->with('success', "প্রতিষ্ঠান '{$institution->name}' নিরাপদে আর্কাইভ করা হয়েছে এবং সংশ্লিষ্ট সকল সেশন বন্ধ করা হয়েছে।");
     }
 
     public function updatePlan(Request $request, Institution $institution): RedirectResponse

@@ -11,14 +11,72 @@ class AcademicClass extends Model
 {
     use HasFactory;
 
+    /**
+     * Supported academic program types across Play/Nursery/KG, Class 1-12, Madrasah, Vocational, Degree & Masters.
+     *
+     * @var list<string>
+     */
+    public const PROGRAM_TYPES = [
+        'pre_primary',
+        'primary',
+        'school',
+        'college',
+        'madrasah',
+        'vocational',
+        'degree',
+        'masters',
+    ];
+
     protected $fillable = [
         'institution_id',
         'academic_year_id',
         'name',
         'numeric_level',
+        'program_type',
         'group',
         'medium',
+        'is_archived',
+        'archived_at',
     ];
+
+    public static function inferProgramType(int $level, string $name = ''): string
+    {
+        $lower = mb_strtolower($name);
+        if (str_contains($lower, 'masters') || str_contains($lower, 'm.sc') || str_contains($lower, 'm.a') || str_contains($name, 'মাস্টার্স')) {
+            return 'masters';
+        }
+        if (str_contains($lower, 'degree') || str_contains($lower, 'honours') || str_contains($lower, 'b.sc') || str_contains($name, 'ডিগ্রি')) {
+            return 'degree';
+        }
+        if (str_contains($lower, 'vocational') || str_contains($lower, 'diploma') || str_contains($name, 'ভোকেশনাল') || str_contains($name, 'ডিপ্লোমা')) {
+            return 'vocational';
+        }
+        if ($level <= 0) {
+            return 'pre_primary';
+        }
+        if ($level <= 5) {
+            return 'primary';
+        }
+        if ($level <= 10) {
+            return 'school';
+        }
+        if ($level <= 12) {
+            return 'college';
+        }
+
+        return 'degree';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'is_archived' => 'boolean',
+            'archived_at' => 'datetime',
+        ];
+    }
 
     /**
      * Only classes 9 and above support academic groups (Science, Arts, Commerce).
@@ -101,5 +159,29 @@ class AcademicClass extends Model
     public function classReports(): HasMany
     {
         return $this->hasMany(ClassReport::class);
+    }
+
+    /**
+     * Count all historical and operational records linked to this class across all academic years.
+     *
+     * @return array<string, int>
+     */
+    public function historicalDependencyCounts(): array
+    {
+        return [
+            'students' => $this->students()->count(),
+            'enrollments' => $this->enrollments()->count(),
+            'exams' => $this->exams()->count(),
+            'exam_results' => ExamResult::whereIn('exam_id', $this->exams()->select('id'))->count(),
+            'class_routines' => $this->classRoutines()->count(),
+            'homeworks' => $this->homeworks()->count(),
+            'class_reports' => $this->classReports()->count(),
+            'subjects' => $this->subjects()->count(),
+        ];
+    }
+
+    public function hasHistoricalDependencies(): bool
+    {
+        return array_sum($this->historicalDependencyCounts()) > 0;
     }
 }

@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use InvalidArgumentException;
 
 class LibraryIssue extends Model
 {
@@ -26,11 +27,13 @@ class LibraryIssue extends Model
         'due_date',
         'returned_at',
         'status',
+        'active_issue_lock',
         'daily_fine_rate',
         'late_days',
         'fine_amount',
         'fine_paid_amount',
         'fine_status',
+        'fine_calculated_at',
         'fine_payment_method',
         'fine_paid_at',
         'account_transaction_id',
@@ -38,6 +41,29 @@ class LibraryIssue extends Model
         'returned_by',
         'remarks',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $issue): void {
+            $institutionId = (int) $issue->institution_id;
+
+            if ($issue->library_book_id) {
+                $book = LibraryBook::withTrashed()->find($issue->library_book_id);
+                if ($book && (int) $book->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Library issue book must belong to the same institution.');
+                }
+            }
+
+            if ($issue->student_id) {
+                $student = Student::query()->find($issue->student_id);
+                if ($student && (int) $student->institution_id !== $institutionId) {
+                    throw new InvalidArgumentException('Library issue student must belong to the same institution.');
+                }
+            }
+
+            $issue->active_issue_lock = ((string) $issue->status === self::STATUS_ISSUED) ? 1 : null;
+        });
+    }
 
     /**
      * @return array<string, string>
@@ -48,6 +74,7 @@ class LibraryIssue extends Model
             'issue_date' => 'date',
             'due_date' => 'date',
             'returned_at' => 'datetime',
+            'active_issue_lock' => 'integer',
             'daily_fine_rate' => 'decimal:2',
             'late_days' => 'integer',
             'fine_amount' => 'decimal:2',

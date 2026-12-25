@@ -15,10 +15,13 @@ class Notice extends Model
     protected $fillable = [
         'institution_id',
         'academic_year_id',
+        'academic_class_id',
+        'section_id',
         'title',
         'content',
         'attachment_path',
         'audience',
+        'status',
         'scope_type',
         'target_division',
         'target_district',
@@ -61,8 +64,23 @@ class Notice extends Model
         return $this->belongsTo(AcademicYear::class);
     }
 
+    public function academicClass(): BelongsTo
+    {
+        return $this->belongsTo(AcademicClass::class);
+    }
+
+    public function section(): BelongsTo
+    {
+        return $this->belongsTo(Section::class);
+    }
+
     public function deliveries(): HasMany
     {
         return $this->hasMany(NoticeDelivery::class);
+    }
+
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(NoticeRevision::class)->orderByDesc('version_number');
     }
 }

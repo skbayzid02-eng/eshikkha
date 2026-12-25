@@ -40,12 +40,22 @@ class NotificationService
         string $body,
         string $type = 'general',
         array $data = [],
+        ?int $pushCampaignId = null,
+        ?string $deepLinkScreen = null,
     ): array {
         $uniqueIds = collect($userIds)
             ->filter(fn ($id) => is_numeric($id) && (int) $id > 0)
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->values();
+
+        if ($pushCampaignId !== null && $uniqueIds->isNotEmpty()) {
+            $alreadySentIds = PushNotification::where('push_campaign_id', $pushCampaignId)
+                ->whereIn('user_id', $uniqueIds)
+                ->pluck('user_id')
+                ->all();
+            $uniqueIds = $uniqueIds->reject(fn ($id) => in_array($id, $alreadySentIds, true))->values();
+        }
 
         if ($uniqueIds->isEmpty()) {
             return [
@@ -60,10 +70,14 @@ class NotificationService
         foreach ($uniqueIds as $uid) {
             $rows[] = [
                 'institution_id' => $institutionId,
+                'push_campaign_id' => $pushCampaignId,
                 'user_id' => $uid,
                 'title' => $title,
                 'body' => $body,
                 'type' => $type,
+                'deep_link_screen' => $deepLinkScreen,
+                'delivery_status' => 'delivered',
+                'retry_count' => 0,
                 'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
                 'is_read' => false,
                 'created_at' => $now,

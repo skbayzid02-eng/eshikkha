@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicYear;
+use App\Models\DocumentVerificationLog;
 use App\Models\Institution;
 use App\Models\InstitutionDocument;
 use App\Services\ActivityLogger;
@@ -11,6 +12,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -56,7 +59,7 @@ class DocumentVaultController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -74,7 +77,7 @@ class DocumentVaultController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'student_required');
         if (! in_array($activeTab, ['student_required', 'teacher_certificate', 'appointment_letter', 'other_important'], true)) {
@@ -138,8 +141,18 @@ class DocumentVaultController extends Controller
 
         $validated = $request->validate([
             'owner_type' => 'required|in:student,teacher,institution',
-            'student_id' => 'required_if:owner_type,student|nullable|integer|exists:students,id',
-            'teacher_id' => 'required_if:owner_type,teacher|nullable|integer|exists:teachers,id',
+            'student_id' => [
+                'required_if:owner_type,student',
+                'nullable',
+                'integer',
+                Rule::exists('students', 'id')->where('institution_id', $institution->id),
+            ],
+            'teacher_id' => [
+                'required_if:owner_type,teacher',
+                'nullable',
+                'integer',
+                Rule::exists('teachers', 'id')->where('institution_id', $institution->id),
+            ],
             'document_category' => 'required|in:student_required,teacher_certificate,appointment_letter,other_important',
             'title' => 'required|string|max:255',
             'document_number' => 'nullable|string|max:100',
@@ -162,12 +175,41 @@ class DocumentVaultController extends Controller
         }
 
         $file = $request->file('document_file');
+
+        // Inspect actual file content MIME type (prevents spoofed file extensions)
+        $allowedMimes = [
+            'application/pdf',
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ];
+        $detectedMime = (string) $file->getMimeType();
+        if (! in_array($detectedMime, $allowedMimes, true)) {
+            throw ValidationException::withMessages([
+                'document_file' => "অননুমোদিত ফাইল কন্টেন্ট ({$detectedMime})। শুধুমাত্র PDF, JPG, PNG, WEBP বা DOC/DOCX আপলোড করুন।",
+            ]);
+        }
+
+        // Detect duplicate upload via SHA-256 checksum before storing file
+        $checksum = hash_file('sha256', $file->getRealPath());
+        $duplicateDoc = InstitutionDocument::where('institution_id', $institution->id)
+            ->where('sha256_checksum', $checksum)
+            ->first();
+
+        if ($duplicateDoc) {
+            throw ValidationException::withMessages([
+                'document_file' => "এই একই ফাইলটি ইতিমধ্যেই ভল্টে সংরক্ষিত আছে ('{$duplicateDoc->title}')।",
+            ]);
+        }
+
         $extension = strtolower($file->getClientOriginalExtension() ?: 'bin');
         $storedName = Str::uuid()->toString().'.'.$extension;
         $directory = "private_documents/inst_{$institution->id}";
+        $safeOriginalName = preg_replace('/[^\pL\pN\.\-_ ]+/u', '_', basename((string) $file->getClientOriginalName())) ?: $storedName;
 
         $filePath = Storage::disk('local')->putFileAs($directory, $file, $storedName);
-        $checksum = hash_file('sha256', $file->getRealPath());
 
         $document = InstitutionDocument::create([
             'institution_id' => $institution->id,
@@ -181,8 +223,8 @@ class DocumentVaultController extends Controller
             'expiry_date' => $validated['expiry_date'] ?? null,
             'disk' => 'local',
             'file_path' => $filePath,
-            'original_name' => $file->getClientOriginalName(),
-            'mime_type' => $file->getClientMimeType(),
+            'original_name' => $safeOriginalName,
+            'mime_type' => $detectedMime,
             'file_size' => (int) $file->getSize(),
             'sha256_checksum' => $checksum,
             'is_confidential' => $request->boolean('is_confidential', true),
@@ -216,6 +258,10 @@ class DocumentVaultController extends Controller
             abort(404);
         }
 
+        if ($document->is_confidential && ! Auth::user()?->hasInstitutionPermission('view_confidential_documents')) {
+            abort(403, 'গোপনীয় ডকুমেন্ট ডাউনলোডের অনুমতি আপনার রোলে নেই।');
+        }
+
         $disk = $document->disk ?: 'local';
         if (! Storage::disk($disk)->exists($document->file_path)) {
             abort(404, 'ডকুমেন্ট ফাইলটি সার্ভারে পাওয়া যায়নি।');
@@ -227,7 +273,12 @@ class DocumentVaultController extends Controller
             "ডকুমেন্ট '{$document->title}' ডাউনলোড করা হয়েছে।",
             $document,
             $institution->id,
-            ['original_name' => $document->original_name],
+            [
+                'original_name' => $document->original_name,
+                'user_id' => Auth::id(),
+                'ip' => request()->ip(),
+                'sha256_checksum' => $document->sha256_checksum,
+            ],
             'info'
         );
 
@@ -235,7 +286,7 @@ class DocumentVaultController extends Controller
     }
 
     /**
-     * Toggle Document Verification Status.
+     * Toggle Document Verification Status and record verification history.
      */
     public function toggleVerify(InstitutionDocument $document): RedirectResponse
     {
@@ -249,6 +300,14 @@ class DocumentVaultController extends Controller
             'is_verified' => $nextVerified,
             'verified_by' => $nextVerified ? (Auth::user()?->name ?? 'অ্যাডমিন') : null,
             'verified_at' => $nextVerified ? now() : null,
+        ]);
+
+        DocumentVerificationLog::create([
+            'institution_id' => $institution->id,
+            'institution_document_id' => $document->id,
+            'action' => $nextVerified ? 'verified' : 'unverified',
+            'verified_by_user_id' => Auth::id(),
+            'ip_address' => request()->ip(),
         ]);
 
         return redirect()

@@ -10,13 +10,18 @@ use App\Models\Institution;
 use App\Models\Section;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
+use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\InstitutionSequenceService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AdmissionController extends Controller
@@ -61,7 +66,7 @@ class AdmissionController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -137,7 +142,7 @@ class AdmissionController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'applications');
         if (! in_array($activeTab, ['applications', 'verification', 'results', 'fees', 'waitlist', 'sessions'], true)) {
@@ -394,6 +399,28 @@ class AdmissionController extends Controller
             $session = $institution->admissionSessions()->findOrFail($validated['admission_session_id']);
         }
 
+        // Duplicate applicant check by birth_certificate_no within the institution
+        $birthCertNo = isset($validated['birth_certificate_no']) && trim((string) $validated['birth_certificate_no']) !== ''
+            ? trim((string) $validated['birth_certificate_no'])
+            : null;
+
+        if ($birthCertNo !== null) {
+            $duplicateApplication = AdmissionApplication::where('institution_id', $institution->id)
+                ->where('birth_certificate_no', $birthCertNo)
+                ->whereNotIn('status', [AdmissionApplication::STATUS_CANCELLED, AdmissionApplication::STATUS_REJECTED])
+                ->exists();
+
+            $duplicateStudent = Student::where('institution_id', $institution->id)
+                ->where('birth_certificate_no', $birthCertNo)
+                ->exists();
+
+            if ($duplicateApplication || $duplicateStudent) {
+                throw ValidationException::withMessages([
+                    'birth_certificate_no' => 'এই জন্ম নিবন্ধন নম্বর দিয়ে ইতিমধ্যে আবেদন বা ভর্তি সম্পন্ন রয়েছে।',
+                ]);
+            }
+        }
+
         $feeAmount = isset($validated['fee_amount']) && $validated['fee_amount'] !== null
             ? (float) $validated['fee_amount']
             : (float) ($session?->admission_fee ?? 0);
@@ -574,7 +601,13 @@ class AdmissionController extends Controller
             $viva = 0;
             $finalScore = 0;
         } elseif ($written !== null) {
-            $finalScore = min($totalMarks + $viva, $written + $viva);
+            if ($written > $totalMarks) {
+                throw ValidationException::withMessages([
+                    'exam_obtained_marks' => "লিখিত পরীক্ষায় প্রাপ্ত নম্বর ({$written}) মোট নম্বর ({$totalMarks}) অতিক্রম করতে পারবে না।",
+                ]);
+            }
+
+            $finalScore = round($written + $viva, 2);
             if (! in_array($examStatus, ['passed', 'failed'], true)) {
                 $examStatus = $finalScore >= $passMarks ? 'passed' : 'failed';
             }
@@ -680,12 +713,17 @@ class AdmissionController extends Controller
         $session = null;
         if (! empty($validated['admission_session_id'])) {
             $session = $institution->admissionSessions()->findOrFail($validated['admission_session_id']);
+
+            if ($session->merit_locked && ! Auth::user()?->hasInstitutionPermission('edit_published_results')) {
+                abort(403, 'মেধা তালিকা ইতিমধ্যে প্রকাশিত ও লক করা হয়েছে। পরিবর্তনের জন্য বিশেষ অনুমোদন প্রয়োজন।');
+            }
         }
 
         $seatLimit = (int) ($validated['seat_limit'] ?? $session?->seat_limit ?? 60);
         $autoAllocate = $request->boolean('auto_allocate', true);
         $actorName = Auth::user()?->name ?? 'অ্যাডমিন';
 
+        // Deterministic tie-breaking rule: final_score -> exam_obtained_marks -> previous_gpa -> dob (older first) -> id
         $passedApplications = $institution->admissionApplications()
             ->where('exam_status', 'passed')
             ->whereNotIn('status', [AdmissionApplication::STATUS_CANCELLED, AdmissionApplication::STATUS_REJECTED])
@@ -693,6 +731,8 @@ class AdmissionController extends Controller
             ->when(! empty($validated['academic_class_id']), fn ($q) => $q->where('academic_class_id', $validated['academic_class_id']))
             ->orderByDesc('final_score')
             ->orderByDesc('exam_obtained_marks')
+            ->orderByDesc('previous_gpa')
+            ->orderBy('dob')
             ->orderBy('id')
             ->get();
 
@@ -705,7 +745,7 @@ class AdmissionController extends Controller
         $approvedCount = 0;
         $waitlistedCount = 0;
 
-        DB::transaction(function () use ($passedApplications, $seatLimit, $autoAllocate, $actorName, &$approvedCount, &$waitlistedCount): void {
+        DB::transaction(function () use ($passedApplications, $session, $seatLimit, $autoAllocate, $actorName, &$approvedCount, &$waitlistedCount): void {
             $waitlistCounter = 1;
 
             foreach ($passedApplications as $index => $application) {
@@ -731,6 +771,13 @@ class AdmissionController extends Controller
                 }
 
                 $application->update($updates);
+            }
+
+            if ($session) {
+                $session->update([
+                    'merit_published_at' => now(),
+                    'merit_locked' => true,
+                ]);
             }
         });
 
@@ -792,6 +839,17 @@ class AdmissionController extends Controller
             ? trim($validated['transaction_id'])
             : 'ADMTX-'.strtoupper(Str::random(7));
 
+        if (! empty($validated['transaction_id'])) {
+            $dupTx = AccountTransaction::where('institution_id', $institution->id)
+                ->where('transaction_ref', $trxId)
+                ->exists();
+            if ($dupTx) {
+                throw ValidationException::withMessages([
+                    'transaction_id' => 'এই ট্রানজ্যাকশন আইডি ইতিমধ্যে ব্যবহৃত হয়েছে।',
+                ]);
+            }
+        }
+
         $receiptNo = $application->receipt_no ?: $this->generateReceiptNo($institution);
         $actorName = Auth::user()?->name ?? 'হিসাবরক্ষক';
 
@@ -801,13 +859,31 @@ class AdmissionController extends Controller
             $feeAmount,
             $discountAmount,
             $netPayable,
-            $applied,
+            $received,
             $validated,
             $trxId,
             $receiptNo,
-            $actorName
+            $actorName,
+            &$applied
         ): void {
-            $newPaidTotal = (float) $application->paid_amount + $applied;
+            $lockedApp = AdmissionApplication::where('id', $application->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedApp->fee_status === 'paid' && $netPayable > 0 && (float) $lockedApp->paid_amount >= $netPayable) {
+                throw ValidationException::withMessages([
+                    'received_amount' => 'এই আবেদনের ভর্তি ফি ইতিমধ্যে সম্পূর্ণ পরিশোধিত হয়েছে (ডাবল পেমেন্ট অনুমোদিত নয়)।',
+                ]);
+            }
+
+            $remaining = max(0.0, $netPayable - (float) $lockedApp->paid_amount);
+            $applied = $remaining > 0 ? min($received, $remaining) : 0.0;
+
+            if ($applied <= 0) {
+                throw ValidationException::withMessages([
+                    'received_amount' => 'এই আবেদনটির কোনো বকেয়া ভর্তি ফি অবশিষ্ট নেই।',
+                ]);
+            }
+
+            $newPaidTotal = (float) $lockedApp->paid_amount + $applied;
             $feeStatus = ($netPayable > 0 && $newPaidTotal < $netPayable) ? 'partial' : 'paid';
 
             $feeHead = $institution->accountHeads()
@@ -820,22 +896,24 @@ class AdmissionController extends Controller
 
             $accountTx = AccountTransaction::create([
                 'institution_id' => $institution->id,
-                'academic_year_id' => $application->academic_year_id,
+                'academic_year_id' => $lockedApp->academic_year_id,
                 'account_head_id' => $feeHead?->id,
                 'voucher_no' => 'VCH-ADM-'.date('Ymd').'-'.strtoupper(Str::random(5)),
                 'type' => 'income',
+                'is_reversal' => false,
                 'category_name' => $feeHead?->name ?? 'ভর্তি ফি আদায়',
-                'title' => "ভর্তি ফি — {$application->applicant_name} ({$application->application_no})",
+                'title' => "ভর্তি ফি — {$lockedApp->applicant_name} ({$lockedApp->application_no})",
                 'amount' => $applied,
                 'payment_method' => $validated['payment_method'],
                 'transaction_ref' => $trxId,
-                'party_name' => $application->applicant_name,
+                'party_name' => $lockedApp->applicant_name,
                 'transaction_date' => now()->toDateString(),
                 'notes' => $validated['notes'] ?? "ভর্তি রসিদ নং: {$receiptNo}",
                 'recorded_by' => $actorName,
+                'recorded_by_user_id' => Auth::id(),
             ]);
 
-            $application->update([
+            $lockedApp->update([
                 'fee_amount' => $feeAmount,
                 'discount_amount' => $discountAmount,
                 'paid_amount' => $newPaidTotal,
@@ -920,6 +998,19 @@ class AdmissionController extends Controller
 
         $activeYear = $application->academicYear ?? $this->getActiveAcademicYear($institution);
 
+        // Duplicate student check by birth_certificate_no before admitting
+        if (! empty($application->birth_certificate_no)) {
+            $duplicateStudent = Student::where('institution_id', $institution->id)
+                ->where('birth_certificate_no', trim((string) $application->birth_certificate_no))
+                ->exists();
+
+            if ($duplicateStudent) {
+                throw ValidationException::withMessages([
+                    'birth_certificate_no' => 'এই জন্ম নিবন্ধন নম্বর দিয়ে ইতিমধ্যে একজন শিক্ষার্থী ভর্তি রয়েছে।',
+                ]);
+            }
+        }
+
         $rollNumber = $validated['roll_number'] ?? (
             (int) Student::where('institution_id', $institution->id)
                 ->where('academic_class_id', $classId)
@@ -927,71 +1018,140 @@ class AdmissionController extends Controller
                 ->max('roll_number') + 1
         );
 
-        $uploadedPhotoPath = $request->hasFile('photo')
+        // Ensure roll_number is unique for Academic Year + Class + Section
+        $rollExists = $activeYear
+            ? StudentEnrollment::where('institution_id', $institution->id)
+                ->where('academic_year_id', $activeYear->id)
+                ->where('academic_class_id', $classId)
+                ->where('section_id', $section->id)
+                ->where('roll_number', $rollNumber)
+                ->exists()
+            : Student::where('institution_id', $institution->id)
+                ->where('academic_class_id', $classId)
+                ->where('section_id', $section->id)
+                ->where('roll_number', $rollNumber)
+                ->where('status', 'active')
+                ->exists();
+
+        if ($rollExists) {
+            throw ValidationException::withMessages([
+                'roll_number' => "নির্বাচিত শ্রেণি ও শাখায় রোল নম্বর {$rollNumber} ইতিমধ্যে ব্যবহৃত হয়েছে।",
+            ]);
+        }
+
+        // Enforce admission session seat limit before confirming admission
+        if ($application->admission_session_id && $application->session && (int) $application->session->seat_limit > 0) {
+            $admittedInSession = $institution->admissionApplications()
+                ->where('admission_session_id', $application->admission_session_id)
+                ->where('status', AdmissionApplication::STATUS_ADMITTED)
+                ->count();
+
+            if ($admittedInSession >= (int) $application->session->seat_limit) {
+                return back()->with('error', "এই ভর্তি সেশনের আসন সীমা ({$application->session->seat_limit}টি) ইতিমধ্যে পূর্ণ হয়ে গেছে।");
+            }
+        }
+
+        $isNewUpload = $request->hasFile('photo');
+        $uploadedPhotoPath = $isNewUpload
             ? $request->file('photo')->store('photos/students', 'public')
             : $application->photo;
 
-        $student = DB::transaction(function () use ($institution, $application, $classId, $section, $activeYear, $rollNumber, $uploadedPhotoPath): Student {
-            $studentSequence = $institution->students()->count() + 1;
-            $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
-            $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
-
-            $resolvedClass = $institution->academicClasses()->find($classId);
-            $resolvedStudentGroup = ($resolvedClass && $resolvedClass->supportsGroups())
-                ? (in_array($application->group, ['science', 'humanities', 'business'], true) ? $application->group : 'science')
-                : null;
-
-            $student = Student::create([
-                'institution_id' => $institution->id,
-                'academic_class_id' => $classId,
-                'section_id' => $section->id,
-                'group' => $resolvedStudentGroup,
-                'admission_number' => $admissionNo,
-                'id_card_number' => $idCardNo,
-                'id_card_generated_at' => now(),
-                'roll_number' => $rollNumber,
-                'name' => $application->applicant_name,
-                'photo' => $uploadedPhotoPath,
-                'gender' => $application->gender,
-                'dob' => $application->dob,
-                'blood_group' => $application->blood_group,
-                'guardian_name' => $application->guardian_name ?? $application->father_name ?? $application->applicant_name,
-                'father_name' => $application->father_name,
-                'mother_name' => $application->mother_name,
-                'guardian_phone' => $application->guardian_phone,
-                'guardian_relation' => 'guardian',
-                'address' => $application->present_address,
-                'permanent_address' => $application->permanent_address ?? $application->present_address,
-                'status' => 'active',
-            ]);
-
-            if ($activeYear) {
-                StudentEnrollment::firstOrCreate(
-                    [
-                        'institution_id' => $institution->id,
-                        'academic_year_id' => $activeYear->id,
-                        'student_id' => $student->id,
-                    ],
-                    [
-                        'academic_class_id' => $classId,
-                        'section_id' => $section->id,
-                        'roll_number' => $rollNumber,
-                        'enrollment_date' => Carbon::today(),
-                        'status' => 'enrolled',
-                    ]
+        try {
+            $student = DB::transaction(function () use ($institution, $application, $classId, $section, $activeYear, $rollNumber, $uploadedPhotoPath): Student {
+                $studentSequence = InstitutionSequenceService::nextNumber(
+                    $institution->id,
+                    'student_admission_'.date('Y'),
+                    $institution->students()->count()
                 );
+                $admissionNo = $institution->code.'-ADM-'.date('Y').'-'.str_pad((string) $studentSequence, 3, '0', STR_PAD_LEFT);
+                $idCardNo = 'IDC-'.$institution->code.'-'.date('Y').'-'.str_pad((string) $studentSequence, 4, '0', STR_PAD_LEFT);
+
+                // Create student User login account atomically inside the same DB transaction
+                $candidateEmail = ! empty($application->guardian_email)
+                    ? strtolower(trim((string) $application->guardian_email))
+                    : strtolower($admissionNo).'@student.eshikkha.local';
+
+                if (User::where('email', $candidateEmail)->exists()) {
+                    $candidateEmail = strtolower($admissionNo).'-'.strtolower(Str::random(4)).'@student.eshikkha.local';
+                }
+
+                $studentUser = User::create([
+                    'institution_id' => $institution->id,
+                    'name' => $application->applicant_name,
+                    'email' => $candidateEmail,
+                    'phone' => $application->guardian_phone,
+                    'password' => Hash::make(User::generateTemporaryPassword(10)),
+                    'must_change_password' => true,
+                    'role' => 'student',
+                    'status' => 'active',
+                    'created_by_user_id' => Auth::id(),
+                ]);
+
+                $resolvedClass = $institution->academicClasses()->find($classId);
+                $resolvedStudentGroup = ($resolvedClass && $resolvedClass->supportsGroups())
+                    ? (in_array($application->group, ['science', 'humanities', 'business'], true) ? $application->group : 'science')
+                    : null;
+
+                $student = Student::create([
+                    'institution_id' => $institution->id,
+                    'user_id' => $studentUser->id,
+                    'academic_class_id' => $classId,
+                    'section_id' => $section->id,
+                    'group' => $resolvedStudentGroup,
+                    'admission_number' => $admissionNo,
+                    'id_card_number' => $idCardNo,
+                    'id_card_generated_at' => now(),
+                    'roll_number' => $rollNumber,
+                    'name' => $application->applicant_name,
+                    'photo' => $uploadedPhotoPath,
+                    'gender' => $application->gender,
+                    'dob' => $application->dob,
+                    'birth_certificate_no' => $application->birth_certificate_no ? trim((string) $application->birth_certificate_no) : null,
+                    'blood_group' => $application->blood_group,
+                    'guardian_name' => $application->guardian_name ?? $application->father_name ?? $application->applicant_name,
+                    'father_name' => $application->father_name,
+                    'mother_name' => $application->mother_name,
+                    'guardian_phone' => $application->guardian_phone,
+                    'guardian_relation' => 'guardian',
+                    'address' => $application->present_address,
+                    'permanent_address' => $application->permanent_address ?? $application->present_address,
+                    'status' => 'active',
+                ]);
+
+                if ($activeYear) {
+                    StudentEnrollment::firstOrCreate(
+                        [
+                            'institution_id' => $institution->id,
+                            'academic_year_id' => $activeYear->id,
+                            'student_id' => $student->id,
+                        ],
+                        [
+                            'academic_class_id' => $classId,
+                            'section_id' => $section->id,
+                            'roll_number' => $rollNumber,
+                            'enrollment_date' => Carbon::today(),
+                            'status' => 'enrolled',
+                        ]
+                    );
+                }
+
+                $application->update([
+                    'section_id' => $section->id,
+                    'student_id' => $student->id,
+                    'status' => AdmissionApplication::STATUS_ADMITTED,
+                    'admitted_at' => now(),
+                    'waitlist_position' => null,
+                ]);
+
+                return $student;
+            });
+        } catch (\Throwable $e) {
+            if ($isNewUpload && $uploadedPhotoPath) {
+                Storage::disk('public')->delete($uploadedPhotoPath);
             }
 
-            $application->update([
-                'section_id' => $section->id,
-                'student_id' => $student->id,
-                'status' => AdmissionApplication::STATUS_ADMITTED,
-                'admitted_at' => now(),
-                'waitlist_position' => null,
-            ]);
-
-            return $student;
-        });
+            throw $e;
+        }
 
         ActivityLogger::record(
             'admission',
@@ -1035,10 +1195,14 @@ class AdmissionController extends Controller
             'auto_promote_waitlist' => 'nullable|boolean',
         ]);
 
-        $refundAmount = min(
-            (float) ($validated['refund_amount'] ?? 0),
-            (float) $application->paid_amount
-        );
+        $requestedRefund = (float) ($validated['refund_amount'] ?? 0);
+        if ($requestedRefund > (float) $application->paid_amount) {
+            throw ValidationException::withMessages([
+                'refund_amount' => "রিফান্ডের পরিমাণ (৳{$requestedRefund}) প্রকৃত পরিশোধিত পরিমাণ (৳{$application->paid_amount}) অতিক্রম করতে পারবে না।",
+            ]);
+        }
+
+        $refundAmount = $requestedRefund;
         $actorName = Auth::user()?->name ?? 'অ্যাডমিন';
         $promotedApplicant = null;
 
@@ -1051,6 +1215,27 @@ class AdmissionController extends Controller
                         ->where('student_id', $student->id)
                         ->update(['status' => 'cancelled']);
                 }
+            }
+
+            if ($refundAmount > 0) {
+                AccountTransaction::create([
+                    'institution_id' => $institution->id,
+                    'academic_year_id' => $application->academic_year_id,
+                    'voucher_no' => 'VCH-REF-'.date('Ymd').'-'.strtoupper(Str::random(5)),
+                    'type' => 'expense',
+                    'is_reversal' => true,
+                    'reversed_transaction_id' => $application->account_transaction_id,
+                    'category_name' => 'ভর্তি ফি রিফান্ড',
+                    'title' => "ভর্তি ফি রিফান্ড — {$application->applicant_name} ({$application->application_no})",
+                    'amount' => $refundAmount,
+                    'payment_method' => $application->payment_method ?: 'Cash',
+                    'transaction_ref' => 'REF-'.strtoupper(Str::random(8)),
+                    'party_name' => $application->applicant_name,
+                    'transaction_date' => now()->toDateString(),
+                    'notes' => trim($validated['cancellation_reason']),
+                    'recorded_by' => $actorName,
+                    'recorded_by_user_id' => Auth::id(),
+                ]);
             }
 
             $application->update([
@@ -1119,6 +1304,18 @@ class AdmissionController extends Controller
 
         if ($application->status !== AdmissionApplication::STATUS_WAITLISTED) {
             return back()->with('error', 'শুধুমাত্র অপেক্ষমাণ তালিকার আবেদনকারীকে প্রমোট করা যাবে।');
+        }
+
+        // Re-verify seat limit before promoting from waitlist
+        if ($application->admission_session_id && $application->session && (int) $application->session->seat_limit > 0) {
+            $occupiedSeats = $institution->admissionApplications()
+                ->where('admission_session_id', $application->admission_session_id)
+                ->whereIn('status', [AdmissionApplication::STATUS_APPROVED, AdmissionApplication::STATUS_ADMITTED])
+                ->count();
+
+            if ($occupiedSeats >= (int) $application->session->seat_limit) {
+                return back()->with('error', "আসন সীমা ({$application->session->seat_limit}টি) পূর্ণ থাকায় অপেক্ষমাণ তালিকা থেকে প্রমোট করা যাচ্ছে না।");
+            }
         }
 
         $actorName = Auth::user()?->name ?? 'অ্যাডমিন';
@@ -1312,7 +1509,7 @@ class AdmissionController extends Controller
                 ->first();
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         $application = AdmissionApplication::create([

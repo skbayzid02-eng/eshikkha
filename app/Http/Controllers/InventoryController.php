@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class InventoryController extends Controller
@@ -57,7 +58,7 @@ class InventoryController extends Controller
             }
         }
 
-        $activeYear = $institution->academicYears()->where('is_active', true)->first()
+        $activeYear = $institution->academicYears()->where('is_current', true)->first()
             ?? $institution->academicYears()->latest('id')->first();
 
         if ($activeYear) {
@@ -87,7 +88,7 @@ class InventoryController extends Controller
         $institution = $this->getActiveInstitution();
         $activeYear = $this->getActiveAcademicYear($institution);
         $allInstitutions = Institution::orderBy('name')->get();
-        $allAcademicYears = $institution->academicYears()->orderByDesc('is_active')->orderByDesc('id')->get();
+        $allAcademicYears = $institution->academicYears()->orderByDesc('is_current')->orderByDesc('id')->get();
 
         $activeTab = $request->query('tab', 'stock');
         if (! in_array($activeTab, ['stock', 'equipment', 'transactions', 'damaged_lost'], true)) {
@@ -212,7 +213,15 @@ class InventoryController extends Controller
         }
 
         $name = $inventoryItem->name;
-        $inventoryItem->delete();
+        if ($inventoryItem->movements()->exists()) {
+            $inventoryItem->delete(); // Soft delete preserves all movement history
+
+            return redirect()
+                ->route('institution.inventory', ['tab' => 'stock'])
+                ->with('success', "মালামাল '{$name}' আর্কাইভ করা হয়েছে (পূর্ববর্তী সকল মুভমেন্ট ইতিহাস সংরক্ষিত রয়েছে)।");
+        }
+
+        $inventoryItem->forceDelete();
 
         return redirect()
             ->route('institution.inventory', ['tab' => 'stock'])
@@ -220,7 +229,7 @@ class InventoryController extends Controller
     }
 
     /**
-     * Record Purchase, Sale, Damaged, or Lost Stock Movement.
+     * Record Purchase, Sale, Damaged, Lost, or Adjustment Stock Movement atomically with row lock & idempotency.
      */
     public function storeMovement(Request $request): RedirectResponse
     {
@@ -228,54 +237,89 @@ class InventoryController extends Controller
         $activeYear = $this->getActiveAcademicYear($institution);
 
         $validated = $request->validate([
-            'inventory_item_id' => 'required|integer|exists:inventory_items,id',
-            'movement_type' => 'required|in:purchase,sale,damaged,lost',
+            'inventory_item_id' => [
+                'required',
+                'integer',
+                Rule::exists('inventory_items', 'id')->where('institution_id', $institution->id),
+            ],
+            'movement_type' => 'required|in:purchase,sale,damaged,lost,adjustment',
             'quantity' => 'required|integer|min:1|max:1000000',
+            'adjustment_direction' => 'nullable|in:increase,decrease',
             'unit_price' => 'nullable|numeric|min:0|max:10000000',
             'party_name' => 'nullable|string|max:255',
             'payment_method' => 'nullable|in:Cash,Bank,bKash,Nagad,Rocket',
             'movement_date' => 'required|date',
+            'dedup_key' => 'nullable|string|max:191',
             'post_to_ledger' => 'nullable|boolean',
             'remarks' => 'nullable|string|max:500',
         ]);
 
-        $item = $institution->inventoryItems()->findOrFail($validated['inventory_item_id']);
         $type = $validated['movement_type'];
-        $qty = (int) $validated['quantity'];
 
-        if (in_array($type, [InventoryMovement::TYPE_SALE, InventoryMovement::TYPE_DAMAGED, InventoryMovement::TYPE_LOST], true) && $item->stock_quantity < $qty) {
-            return back()->with('error', "'{$item->name}' এর পর্যাপ্ত স্টক নেই (বর্তমান স্টক: {$item->stock_quantity} {$item->unit})।");
+        if ($type === InventoryMovement::TYPE_ADJUSTMENT && ! Auth::user()?->hasInstitutionPermission('adjust_inventory_stock')) {
+            abort(403, 'স্টক সমন্বয় (Stock Adjustment) করার বিশেষ অনুমতি আপনার রোলে নেই।');
         }
 
-        $unitPrice = isset($validated['unit_price']) && $validated['unit_price'] !== '' && $validated['unit_price'] !== null
-            ? (float) $validated['unit_price']
-            : (float) $item->unit_price;
-        $totalAmount = round($qty * $unitPrice, 2);
+        $qty = (int) $validated['quantity'];
+        $dedupKey = ! empty($validated['dedup_key'])
+            ? trim((string) $validated['dedup_key'])
+            : 'inv:'.$institution->id.':'.hash('sha256', implode('|', [
+                $validated['inventory_item_id'],
+                $type,
+                $qty,
+                $validated['movement_date'],
+                trim((string) ($validated['party_name'] ?? '')),
+                trim((string) ($validated['remarks'] ?? '')),
+                now()->format('Y-m-d-H-i'),
+            ]));
+
+        if (InventoryMovement::where('dedup_key', $dedupKey)->exists()) {
+            return back()->with('error', 'একই স্টক মুভমেন্ট ডুপ্লিকেট সাবমিশন ব্লক করা হয়েছে।');
+        }
 
         $prefix = match ($type) {
             InventoryMovement::TYPE_PURCHASE => 'PUR',
             InventoryMovement::TYPE_SALE => 'SAL',
             InventoryMovement::TYPE_DAMAGED => 'DMG',
             InventoryMovement::TYPE_LOST => 'LST',
+            InventoryMovement::TYPE_ADJUSTMENT => 'ADJ',
             default => 'MOV',
         };
-        $refNo = "{$prefix}-".date('Ymd').'-'.strtoupper(Str::random(4));
+        $refNo = "{$prefix}-".date('Ymd').'-'.strtoupper(Str::random(5));
         $actorName = Auth::user()?->name ?? 'স্টোর কিপার';
+        $actorId = Auth::id();
         $postToLedger = $request->boolean('post_to_ledger', true);
 
-        $movement = DB::transaction(function () use (
+        // Atomic stock validation & update inside DB::transaction() with lockForUpdate()
+        $outcome = DB::transaction(function () use (
             $institution,
             $activeYear,
-            $item,
             $type,
             $qty,
-            $unitPrice,
-            $totalAmount,
             $refNo,
+            $dedupKey,
             $actorName,
+            $actorId,
             $postToLedger,
             $validated
-        ): InventoryMovement {
+        ): array {
+            $item = InventoryItem::where('id', $validated['inventory_item_id'])
+                ->where('institution_id', $institution->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $isDecrease = in_array($type, [InventoryMovement::TYPE_SALE, InventoryMovement::TYPE_DAMAGED, InventoryMovement::TYPE_LOST], true)
+                || ($type === InventoryMovement::TYPE_ADJUSTMENT && ($validated['adjustment_direction'] ?? 'decrease') === 'decrease');
+
+            if ($isDecrease && (int) $item->stock_quantity < $qty) {
+                return ['error' => "'{$item->name}' এর পর্যাপ্ত স্টক নেই (বর্তমান স্টক: {$item->stock_quantity} {$item->unit})। স্টক নেগেটিভ হতে পারবে না।"];
+            }
+
+            $unitPrice = isset($validated['unit_price']) && $validated['unit_price'] !== '' && $validated['unit_price'] !== null
+                ? (float) $validated['unit_price']
+                : (float) $item->unit_price;
+            $totalAmount = round($qty * $unitPrice, 2);
+
             $accountTxId = null;
 
             if ($type === InventoryMovement::TYPE_PURCHASE) {
@@ -290,6 +334,7 @@ class InventoryController extends Controller
                         'academic_year_id' => $activeYear?->id,
                         'voucher_no' => 'VCH-INV-'.date('Ymd').'-'.strtoupper(Str::random(5)),
                         'type' => 'expense',
+                        'is_reversal' => false,
                         'category_name' => 'মালামাল ও সরঞ্জাম ক্রয়',
                         'title' => "স্টোর ক্রয় — {$item->name} ({$qty} {$item->unit})",
                         'amount' => $totalAmount,
@@ -299,6 +344,7 @@ class InventoryController extends Controller
                         'transaction_date' => $validated['movement_date'],
                         'notes' => $validated['remarks'] ?? "রেফারেন্স: {$refNo}",
                         'recorded_by' => $actorName,
+                        'recorded_by_user_id' => $actorId,
                     ]);
                     $accountTxId = $tx->id;
                 }
@@ -311,6 +357,7 @@ class InventoryController extends Controller
                         'academic_year_id' => $activeYear?->id,
                         'voucher_no' => 'VCH-INV-'.date('Ymd').'-'.strtoupper(Str::random(5)),
                         'type' => 'income',
+                        'is_reversal' => false,
                         'category_name' => 'স্টোর মালামাল বিক্রয়',
                         'title' => "স্টোর বিক্রয় — {$item->name} ({$qty} {$item->unit})",
                         'amount' => $totalAmount,
@@ -320,6 +367,7 @@ class InventoryController extends Controller
                         'transaction_date' => $validated['movement_date'],
                         'notes' => $validated['remarks'] ?? "রেফারেন্স: {$refNo}",
                         'recorded_by' => $actorName,
+                        'recorded_by_user_id' => $actorId,
                     ]);
                     $accountTxId = $tx->id;
                 }
@@ -329,12 +377,19 @@ class InventoryController extends Controller
             } elseif ($type === InventoryMovement::TYPE_LOST) {
                 $item->decrement('stock_quantity', $qty);
                 $item->increment('lost_quantity', $qty);
+            } elseif ($type === InventoryMovement::TYPE_ADJUSTMENT) {
+                if ($isDecrease) {
+                    $item->decrement('stock_quantity', $qty);
+                } else {
+                    $item->increment('stock_quantity', $qty);
+                }
             }
 
-            return InventoryMovement::create([
+            $movement = InventoryMovement::create([
                 'institution_id' => $institution->id,
                 'inventory_item_id' => $item->id,
                 'reference_no' => $refNo,
+                'dedup_key' => $dedupKey,
                 'movement_type' => $type,
                 'quantity' => $qty,
                 'unit_price' => $unitPrice,
@@ -344,9 +399,22 @@ class InventoryController extends Controller
                 'movement_date' => $validated['movement_date'],
                 'account_transaction_id' => $accountTxId,
                 'recorded_by' => $actorName,
+                'recorded_by_user_id' => $actorId,
                 'remarks' => $validated['remarks'] ?? null,
             ]);
+
+            $item->refresh();
+
+            return ['movement' => $movement, 'item' => $item, 'totalAmount' => $totalAmount];
         });
+
+        if (isset($outcome['error'])) {
+            return back()->with('error', $outcome['error']);
+        }
+
+        $movement = $outcome['movement'];
+        $item = $outcome['item'];
+        $totalAmount = $outcome['totalAmount'];
 
         $redirectTab = in_array($type, [InventoryMovement::TYPE_DAMAGED, InventoryMovement::TYPE_LOST], true)
             ? 'damaged_lost'
@@ -358,13 +426,19 @@ class InventoryController extends Controller
             "'{$item->name}' ({$qty} {$item->unit}) — {$movement->movementTypeLabel()} নথিভুক্ত হয়েছে।",
             $movement,
             $institution->id,
-            ['reference_no' => $refNo, 'quantity' => $qty, 'total_amount' => $totalAmount],
+            ['reference_no' => $refNo, 'quantity' => $qty, 'total_amount' => $totalAmount, 'actor_id' => $actorId],
             in_array($type, [InventoryMovement::TYPE_DAMAGED, InventoryMovement::TYPE_LOST], true) ? 'warning' : 'success'
         );
 
-        return redirect()
+        $redirect = redirect()
             ->route('institution.inventory', ['tab' => $redirectTab])
             ->with('success', "'{$item->name}' ({$qty} {$item->unit}) এর {$movement->movementTypeLabel()} সফলভাবে সংরক্ষিত হয়েছে (রেফ: {$refNo})।");
+
+        if ($item->isLowStock()) {
+            $redirect->with('warning', "সতর্কতা: '{$item->name}' এর স্টক ন্যূনতম সীমায় ({$item->stock_quantity}/{$item->min_stock_level} {$item->unit}) নেমে এসেছে!");
+        }
+
+        return $redirect;
     }
 
     /**

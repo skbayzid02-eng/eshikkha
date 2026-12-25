@@ -2,16 +2,19 @@
 
 namespace App\Models;
 
+use App\Services\ActivityLogger;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use InvalidArgumentException;
 
 class Student extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'institution_id',
@@ -27,6 +30,7 @@ class Student extends Model
         'photo',
         'gender',
         'dob',
+        'birth_certificate_no',
         'blood_group',
         'guardian_name',
         'father_name',
@@ -44,6 +48,11 @@ class Student extends Model
         'permanent_district',
         'permanent_address',
         'status',
+        'transferred_at',
+        'transfer_reason',
+        'transferred_to_institution',
+        'graduated_at',
+        'graduation_note',
     ];
 
     protected function casts(): array
@@ -51,7 +60,64 @@ class Student extends Model
         return [
             'dob' => 'date',
             'id_card_generated_at' => 'datetime',
+            'transferred_at' => 'datetime',
+            'graduated_at' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $student): void {
+            if ($student->academic_class_id) {
+                $class = AcademicClass::find($student->academic_class_id);
+                if ($class && (int) $class->institution_id !== (int) $student->institution_id) {
+                    throw new InvalidArgumentException('Student academic_class_id must belong to the same institution.');
+                }
+            }
+
+            if ($student->section_id) {
+                $section = Section::withTrashed()->find($student->section_id);
+                if ($section) {
+                    if ((int) $section->institution_id !== (int) $student->institution_id) {
+                        throw new InvalidArgumentException('Student section_id must belong to the same institution.');
+                    }
+                    if ($student->academic_class_id && (int) $section->academic_class_id !== (int) $student->academic_class_id) {
+                        throw new InvalidArgumentException('Student section_id must belong to the student academic_class_id.');
+                    }
+                }
+            }
+        });
+
+        static::forceDeleting(function (self $student): void {
+            if (
+                $student->attendances()->exists()
+                || $student->examResults()->exists()
+                || $student->fees()->exists()
+                || $student->enrollments()->exists()
+            ) {
+                throw new \LogicException('Cannot permanently delete student with historical attendance, result, fee, or enrollment records. Archive or transfer instead.');
+            }
+        });
+
+        static::updated(function (self $student): void {
+            $changed = $student->getChanges();
+            unset($changed['updated_at']);
+            if ($changed === []) {
+                return;
+            }
+
+            $old = array_intersect_key($student->getOriginal(), $changed);
+            ActivityLogger::recordAudit(
+                category: 'student',
+                action: 'student_information_changed',
+                description: "Student #{$student->id} ({$student->name}) information updated.",
+                subject: $student,
+                institutionId: (int) $student->institution_id,
+                oldData: $old,
+                newData: $changed,
+                referenceId: $student->admission_number ?: "STU-{$student->id}"
+            );
+        });
     }
 
     /**

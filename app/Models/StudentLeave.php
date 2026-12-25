@@ -53,9 +53,11 @@ class StudentLeave extends Model
         'reason',
         'status',
         'approved_by',
+        'approved_by_user_id',
         'admin_remarks',
         'reviewed_at',
         'cancelled_by',
+        'cancelled_by_user_id',
         'cancelled_at',
     ];
 

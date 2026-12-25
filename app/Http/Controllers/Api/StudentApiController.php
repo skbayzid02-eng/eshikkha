@@ -34,6 +34,7 @@ use App\Models\TeachingMaterial;
 use App\Models\Textbook;
 use App\Models\User;
 use App\Models\UserDeviceToken;
+use App\Services\ActivityLogger;
 use App\Services\NotificationService;
 use App\Services\QrTokenService;
 use App\Services\StudentFeeLedgerService;
@@ -605,14 +606,15 @@ class StudentApiController extends Controller
 
         $user->forceFill(['last_login_at' => now()])->save();
 
-        $user->forceFill(['last_login_at' => now()])->save();
-
         $token = $user->createToken('student_app')->plainTextToken;
 
         return response()->json([
             'success' => true,
-            'message' => 'সফলভাবে লগইন হয়েছে (Login successful)',
+            'message' => $user->must_change_password
+                ? 'সফলভাবে লগইন হয়েছে। নিরাপত্তার স্বার্থে প্রথমবার লগইনে পাসওয়ার্ড পরিবর্তন করা বাধ্যতামূলক।'
+                : 'সফলভাবে লগইন হয়েছে (Login successful)',
             'token' => $token,
+            'must_change_password' => (bool) $user->must_change_password,
             'student' => $student,
             'subscription' => $subscriptionPayload,
             'user' => [
@@ -620,7 +622,62 @@ class StudentApiController extends Controller
                 'name' => $user->name,
                 'email' => $user->email,
                 'role' => $user->role,
+                'must_change_password' => (bool) $user->must_change_password,
             ],
+        ]);
+    }
+
+    /**
+     * Change the authenticated student's password (mandatory on first login with a temporary password).
+     */
+    public function changePassword(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || $user->role !== 'student') {
+            return response()->json([
+                'success' => false,
+                'message' => 'শুধুমাত্র শিক্ষার্থী অ্যাকাউন্ট থেকে পাসওয়ার্ড পরিবর্তন করা যাবে।',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'new_password' => ['required', 'string', 'min:8', 'max:100', 'confirmed', 'different:current_password'],
+        ], [
+            'new_password.min' => 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।',
+            'new_password.confirmed' => 'নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মেলেনি।',
+            'new_password.different' => 'নতুন পাসওয়ার্ড অবশ্যই পূর্বের অস্থায়ী পাসওয়ার্ড থেকে ভিন্ন হতে হবে।',
+        ]);
+
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'invalid_current_password',
+                'message' => 'বর্তমান পাসওয়ার্ড সঠিক নয়।',
+            ], 422);
+        }
+
+        $user->forceFill([
+            'password' => Hash::make($validated['new_password']),
+            'must_change_password' => false,
+            'password_changed_at' => now(),
+        ])->save();
+
+        ActivityLogger::record(
+            'security',
+            'student.password_changed',
+            "শিক্ষার্থী '{$user->name}' সফলভাবে পাসওয়ার্ড পরিবর্তন করেছেন।",
+            $user,
+            $user->institution_id,
+            ['ip' => $request->ip()],
+            'info',
+            $user
+        );
+
+        return response()->json([
+            'success' => true,
+            'must_change_password' => false,
+            'message' => 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে। এখন আপনি অ্যাপের সকল সুবিধা ব্যবহার করতে পারবেন।',
         ]);
     }
 

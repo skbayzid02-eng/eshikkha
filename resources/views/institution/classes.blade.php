@@ -27,10 +27,17 @@
             <p class="text-xs text-slate-500 mt-1">{{ $institution->name }} এর প্রতিটি শ্রেণি, ৯ম–১০ম শ্রেণির বিভাগ (বিজ্ঞান, মানবিক, ব্যবসায় শিক্ষা) এবং শ্রেণিভিত্তিক বই/বিষয় পরিচালনা করুন</p>
         </div>
 
-        <button type="button" @click="createModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition cursor-pointer">
-            <i class="fa-solid fa-plus"></i>
-            <span>নতুন শ্রেণি তৈরি করুন</span>
-        </button>
+        <div class="flex items-center gap-2 flex-wrap">
+            <a href="{{ route('institution.classes', ! empty($showArchived) ? [] : ['show_archived' => 1]) }}"
+               class="px-3.5 py-2.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 {{ ! empty($showArchived) ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200' }}">
+                <i class="fa-solid fa-box-archive"></i>
+                <span>{{ ! empty($showArchived) ? 'সক্রিয় শ্রেণি দেখুন' : 'আর্কাইভ শ্রেণি ('.($archivedClassesCount ?? 0).')' }}</span>
+            </a>
+            <button type="button" @click="createModal = true" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-plus"></i>
+                <span>নতুন শ্রেণি তৈরি করুন</span>
+            </button>
+        </div>
     </div>
 
     <!-- Academic Policy Info Strip -->
@@ -54,6 +61,17 @@
     <div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
         <i class="fa-solid fa-triangle-exclamation text-rose-600 text-sm"></i>
         <span>{{ session('error') }}</span>
+    </div>
+    @endif
+
+    @if($errors->any())
+    <div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+        @foreach($errors->all() as $err)
+        <div class="flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span>{{ $err }}</span>
+        </div>
+        @endforeach
     </div>
     @endif
 
@@ -164,13 +182,21 @@
                         </div>
                     </div>
 
-                    <form action="{{ route('institution.classes.destroy', $c->id) }}" method="POST" onsubmit="return confirm('আপনি কি নিশ্চিত যে এই শ্রেণিটি মুছে ফেলতে চান?')">
-                        @csrf
-                        @method('DELETE')
-                        <button type="submit" class="text-slate-300 hover:text-rose-600 transition p-1 cursor-pointer" title="শ্রেণি ডিলিট করুন">
-                            <i class="fa-solid fa-trash text-xs"></i>
-                        </button>
-                    </form>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <form action="{{ route('institution.classes.archive', $c->id) }}" method="POST" onsubmit="return confirm('{{ $c->is_archived ? 'এই শ্রেণিটি আর্কাইভ থেকে পুনরুদ্ধার করবেন?' : 'এই শ্রেণিটি আর্কাইভ করবেন? পূর্ববর্তী সকল রেকর্ড সংরক্ষিত থাকবে।' }}')">
+                            @csrf
+                            <button type="submit" class="text-slate-400 hover:text-amber-600 transition p-1 cursor-pointer" title="{{ $c->is_archived ? 'পুনরুদ্ধার করুন' : 'আর্কাইভ করুন' }}">
+                                <i class="fa-solid {{ $c->is_archived ? 'fa-box-open' : 'fa-box-archive' }} text-xs"></i>
+                            </button>
+                        </form>
+                        <form action="{{ route('institution.classes.destroy', $c->id) }}" method="POST" onsubmit="return confirm('আপনি কি নিশ্চিত যে এই শ্রেণিটি মুছে ফেলতে চান?')">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="text-slate-300 hover:text-rose-600 transition p-1 cursor-pointer" title="শ্রেণি ডিলিট করুন">
+                                <i class="fa-solid fa-trash text-xs"></i>
+                            </button>
+                        </form>
+                    </div>
                 </div>
 
                 <!-- Students count banner -->

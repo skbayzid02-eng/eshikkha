@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Institution;
 use App\Models\OfflineSyncConflict;
+use App\Models\User;
 use App\Services\OfflineSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,11 +42,19 @@ class InstitutionOfflineSyncController extends Controller
         ]);
 
         $institution = $this->resolveInstitution($request);
+        $user = $request->user();
+
+        foreach ($validated['operations'] as $operation) {
+            $requiredPermission = $this->permissionForEntityType((string) $operation['entity_type']);
+            if (! $user || ! $user->hasInstitutionPermission($requiredPermission)) {
+                abort(403, 'এই অফলাইন ডেটা সিঙ্ক করার অনুমতি আপনার রোলে নেই।');
+            }
+        }
 
         $result = $this->syncService->pushBatch(
             $validated['operations'],
-            $request->user(),
-            'institution_admin',
+            $user,
+            $this->resolveActorType($user),
             $institution->id
         );
 
@@ -53,6 +62,17 @@ class InstitutionOfflineSyncController extends Controller
             'success' => true,
             'data' => $result,
         ]);
+    }
+
+    private function resolveActorType(User $user): string
+    {
+        return match ($user->role) {
+            'teacher' => 'teacher',
+            'student' => 'student',
+            'guardian' => 'guardian',
+            'institution_admin', 'super_admin' => 'institution_admin',
+            default => 'staff',
+        };
     }
 
     /**
@@ -85,6 +105,11 @@ class InstitutionOfflineSyncController extends Controller
             abort(403, 'Conflict does not belong to this institution.');
         }
 
+        $requiredPermission = $this->permissionForEntityType((string) $conflict->entity_type);
+        if (! $request->user()?->hasInstitutionPermission($requiredPermission)) {
+            abort(403, 'এই কনফ্লিক্ট সমাধানের অনুমতি আপনার রোলে নেই।');
+        }
+
         $validated = $request->validate([
             'decision' => ['required', 'string', 'in:keep_server,apply_client'],
             'note' => ['nullable', 'string', 'max:500'],
@@ -101,6 +126,17 @@ class InstitutionOfflineSyncController extends Controller
             'success' => true,
             'data' => $resolved,
         ]);
+    }
+
+    private function permissionForEntityType(string $entityType): string
+    {
+        return match (OfflineSyncService::normalizeEntityType($entityType)) {
+            'attendance', 'attendance_bulk', 'teacher_attendance' => 'manage_attendance',
+            'homework', 'homework_submission', 'class_report', 'teaching_material', 'syllabus_progress' => 'manage_exams_results',
+            'notice', 'guardian_message', 'chat_message' => 'manage_calendar_notices',
+            'student_leave' => 'manage_leaves',
+            default => 'manage_roles_permissions',
+        };
     }
 
     private function resolveInstitution(Request $request): Institution

@@ -7,10 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Teacher extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'institution_id',
@@ -35,6 +36,18 @@ class Teacher extends Model
             'joining_date' => 'date',
             'id_card_generated_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Protect historical attendance and payroll records from permanent teacher deletion.
+     */
+    protected static function booted(): void
+    {
+        static::forceDeleting(function (self $teacher): void {
+            if ($teacher->attendances()->exists() || $teacher->payrolls()->exists()) {
+                throw new \LogicException('Cannot permanently delete teacher with historical attendance or payroll records. Mark inactive/archived instead.');
+            }
+        });
     }
 
     /**
@@ -102,5 +115,30 @@ class Teacher extends Model
     public function leaves(): HasMany
     {
         return $this->hasMany(TeacherLeave::class);
+    }
+
+    public function transfers(): HasMany
+    {
+        return $this->hasMany(TeacherTransfer::class)->latest('effective_date');
+    }
+
+    public function employmentHistories(): HasMany
+    {
+        return $this->hasMany(TeacherEmploymentHistory::class)->latest('start_date');
+    }
+
+    /**
+     * Check if this teacher has historical records that must never be destroyed.
+     *
+     * @return array<string, int>
+     */
+    public function historicalRecordCounts(): array
+    {
+        return [
+            'attendances' => $this->attendances()->count(),
+            'payrolls' => $this->payrolls()->count(),
+            'leaves' => $this->leaves()->count(),
+            'class_routines' => $this->classRoutines()->count(),
+        ];
     }
 }

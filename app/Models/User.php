@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable([
@@ -20,6 +21,8 @@ use Laravel\Sanctum\HasApiTokens;
     'name',
     'email',
     'password',
+    'must_change_password',
+    'password_changed_at',
     'role',
     'institution_role_id',
     'employee_code',
@@ -29,6 +32,7 @@ use Laravel\Sanctum\HasApiTokens;
     'phone',
     'avatar',
     'status',
+    'preferred_locale',
     'created_by_user_id',
     'last_login_at',
 ])]
@@ -200,9 +204,19 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
             'admin_permissions' => 'array',
             'last_login_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Generate a cryptographically random temporary password for newly created accounts.
+     */
+    public static function generateTemporaryPassword(int $length = 10): string
+    {
+        return Str::password($length, letters: true, numbers: true, symbols: false, spaces: false);
     }
 
     public function institution(): BelongsTo
@@ -345,16 +359,71 @@ class User extends Authenticatable
         return $this->belongsTo(InstitutionRole::class, 'institution_role_id');
     }
 
+    /**
+     * Determine whether the user may use a given Institution Panel permission.
+     *
+     * - Platform admins are governed by EnsureInstitutionPortalAccess (read-only / special access).
+     * - Users with an assigned Institution Role get exactly that role's permissions,
+     *   provided the role is active and belongs to the user's own institution.
+     * - Primary institution admins without an assigned role keep full access.
+     * - Legacy teachers without an assigned role fall back to the default "teacher" preset.
+     */
     public function hasInstitutionPermission(string $permission): bool
     {
         if ($this->isPlatformAdmin()) {
             return true;
         }
 
-        if ($this->institution_role_id) {
-            return (bool) $this->institutionRole?->hasPermission($permission);
+        if ($this->status !== null && $this->status !== 'active') {
+            return false;
         }
 
-        return $this->role === 'institution_admin';
+        if ($this->institution_role_id) {
+            $institutionRole = $this->institutionRole;
+
+            if (! $institutionRole || (int) $institutionRole->institution_id !== (int) $this->institution_id) {
+                return false;
+            }
+
+            return $institutionRole->hasPermission($permission);
+        }
+
+        if ($this->role === 'institution_admin') {
+            return true;
+        }
+
+        if ($this->role === 'teacher') {
+            return in_array($permission, InstitutionRole::defaultPermissionsFor('teacher'), true);
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine whether the user holds at least one active Institution Panel permission.
+     */
+    public function hasAnyInstitutionPermission(): bool
+    {
+        if ($this->isPlatformAdmin()) {
+            return true;
+        }
+
+        if ($this->status !== null && $this->status !== 'active') {
+            return false;
+        }
+
+        if ($this->institution_role_id) {
+            $institutionRole = $this->institutionRole;
+
+            if (! $institutionRole
+                || ! $institutionRole->is_active
+                || (int) $institutionRole->institution_id !== (int) $this->institution_id) {
+                return false;
+            }
+
+            return ! empty($institutionRole->permissions);
+        }
+
+        return in_array($this->role, ['institution_admin', 'teacher'], true);
     }
 }

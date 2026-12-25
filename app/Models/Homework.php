@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Homework extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $table = 'homeworks';
 
@@ -19,6 +20,7 @@ class Homework extends Model
         'academic_class_id',
         'section_id',
         'teacher_id',
+        'subject_id',
         'subject',
         'book_name',
         'chapter_name',
@@ -29,6 +31,8 @@ class Homework extends Model
         'due_date',
         'total_marks',
         'status',
+        'notification_sent_count',
+        'notification_sent_at',
         'color_theme',
         'submitted_at',
     ];
@@ -39,7 +43,22 @@ class Homework extends Model
             'assigned_date' => 'date',
             'due_date' => 'date',
             'submitted_at' => 'datetime',
+            'notification_sent_count' => 'integer',
+            'notification_sent_at' => 'datetime',
         ];
+    }
+
+    public function effectiveStatus(): string
+    {
+        if (in_array($this->status, ['submitted', 'completed'], true)) {
+            return (string) $this->status;
+        }
+
+        if ($this->due_date && $this->due_date->isBefore(today())) {
+            return 'overdue';
+        }
+
+        return (string) ($this->status ?: 'pending');
     }
 
     public function institution(): BelongsTo
@@ -70,5 +89,10 @@ class Homework extends Model
     public function submissions(): HasMany
     {
         return $this->hasMany(HomeworkSubmission::class);
+    }
+
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(HomeworkRevision::class)->latest();
     }
 }

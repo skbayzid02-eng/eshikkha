@@ -82,17 +82,35 @@
             </div>
 
             <!-- Navigation Links -->
+            @php
+                $canAccessModule = function (string ...$permissions): bool {
+                    $authUser = auth()->user();
+                    if (! $authUser) {
+                        return false;
+                    }
+                    foreach ($permissions as $permission) {
+                        if ($authUser->hasInstitutionPermission($permission)) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                };
+            @endphp
             <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1 text-sm">
                 <a href="{{ route('institution.dashboard') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.dashboard') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-chart-line w-5"></i>
                     <span>{{ __('institution.nav.dashboard') }}</span>
                 </a>
 
+                @if($canAccessModule('manage_students'))
                 <a href="{{ route('institution.academic-years') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.academic-years*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calendar-check w-5"></i>
                     <span>{{ __('institution.nav.academic_years') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_students'))
                 <a href="{{ route('institution.classes') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.classes*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-shapes w-5"></i>
                     <span>{{ __('institution.nav.classes') }}</span>
@@ -104,7 +122,9 @@
                         @endif
                     </span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_students'))
                 <a href="{{ route('institution.students') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.students*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-user-graduate w-5"></i>
                     <span>{{ __('institution.nav.students') }}</span>
@@ -116,17 +136,23 @@
                         @endif
                     </span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_admissions'))
                 <a href="{{ route('institution.admissions') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.admissions*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-user-plus w-5"></i>
                     <span>{{ __('institution.nav.admissions') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_leaves'))
                 <a href="{{ route('institution.student-leaves') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.student-leaves*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-file-pen w-5"></i>
                     <span>{{ __('institution.nav.student_leaves') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_teachers'))
                 <a href="{{ route('institution.teachers') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.teachers*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-chalkboard-user w-5"></i>
                     <span>{{ __('institution.nav.teachers') }}</span>
@@ -134,123 +160,168 @@
                         {{ $institution->teachers()->count() }}
                     </span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_payroll'))
                 <a href="{{ route('institution.payroll') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.payroll*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-money-check-dollar w-5"></i>
                     <span>{{ __('institution.nav.payroll') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_leaves'))
                 <a href="{{ route('institution.teacher-leaves') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.teacher-leaves*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calendar-xmark w-5"></i>
                     <span>{{ __('institution.nav.teacher_leaves') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_attendance'))
                 <a href="{{ route('institution.attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.attendance') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-clipboard-check w-5"></i>
                     <span>{{ __('institution.nav.attendance') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_attendance'))
                 <a href="{{ route('institution.qr-attendance') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.qr-attendance*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-qrcode w-5"></i>
                     <span>{{ __('institution.nav.qr_attendance') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_students', 'manage_teachers'))
                 <a href="{{ route('institution.id-cards') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.id-cards*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-id-card w-5"></i>
                     <span>{{ __('institution.nav.id_cards') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_fees_accounts'))
                 <a href="{{ route('institution.fees') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees') || request()->routeIs('institution.fees.store') || request()->routeIs('institution.fees.pay') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-receipt w-5"></i>
                     <span>{{ __('institution.nav.fees') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_fees_accounts'))
                 <a href="{{ route('institution.fees-accounts') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.fees-accounts*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-scale-balanced w-5"></i>
                     <span>{{ __('institution.nav.fees_accounts') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_exams_results'))
                 <a href="{{ route('institution.result-engine') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.result-engine*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calculator w-5"></i>
                     <span>{{ __('institution.nav.result_engine') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_exams_results'))
                 <a href="{{ route('institution.seat-plans') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.seat-plans*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-chair w-5"></i>
                     <span>{{ __('institution.nav.seat_plans') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_exams_results'))
                 <a href="{{ route('institution.routines') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.routines*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calendar-days w-5"></i>
                     <span>{{ __('institution.nav.routines') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_exams_results'))
                 <a href="{{ route('institution.homework-diary') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.homework-diary*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-book-open-reader w-5"></i>
                     <span>{{ __('institution.nav.homework_diary') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_exams_results'))
                 <a href="{{ route('institution.auto-bell') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.auto-bell*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bell-concierge w-5"></i>
                     <span>{{ __('institution.nav.auto_bell') }}</span>
                 </a>
+                @endif
 
-                @if($institution->has_hostel)
+                @if($institution->has_hostel && $canAccessModule('manage_students'))
                 <a href="{{ route('institution.hostel') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.hostel*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bed w-5"></i>
                     <span>{{ __('institution.nav.hostel') }}</span>
                 </a>
                 @endif
 
+                @if($canAccessModule('manage_library'))
                 <a href="{{ route('institution.library') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.library*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-book-bookmark w-5"></i>
                     <span>{{ __('institution.nav.library') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_transport'))
                 <a href="{{ route('institution.transport') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.transport*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bus w-5"></i>
                     <span>{{ __('institution.nav.transport') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_inventory'))
                 <a href="{{ route('institution.inventory') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.inventory*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-boxes-stacked w-5"></i>
                     <span>{{ __('institution.nav.inventory') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_calendar_notices'))
                 <a href="{{ route('institution.calendar') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.calendar*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-calendar-days w-5"></i>
                     <span>{{ __('institution.nav.calendar') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_documents'))
                 <a href="{{ route('institution.documents') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.documents*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-folder-closed w-5"></i>
                     <span>{{ __('institution.nav.documents') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('view_reports'))
                 <a href="{{ route('institution.reports') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.reports*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-chart-pie w-5"></i>
                     <span>{{ __('institution.nav.reports') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_roles_permissions'))
                 <a href="{{ route('institution.roles') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.roles*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-user-shield w-5"></i>
                     <span>{{ __('institution.nav.roles') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_students'))
                 <a href="{{ route('institution.testimonials') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.testimonials*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-award w-5"></i>
                     <span>{{ __('institution.nav.testimonials') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_calendar_notices'))
                 <a href="{{ route('institution.notices') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.notices*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-bell w-5"></i>
                     <span>{{ __('institution.nav.notices') }}</span>
                 </a>
+                @endif
 
+                @if($canAccessModule('manage_calendar_notices'))
                 <a href="{{ route('institution.push-notifications') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.push-notifications*') ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900' }}">
                     <i class="fa-solid fa-paper-plane w-5"></i>
                     <span>{{ __('institution.nav.push_notifications') }}</span>
                 </a>
+                @endif
 
                 <a href="{{ route('institution.complaints') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition {{ request()->routeIs('institution.complaints*') ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-700 bg-rose-50/60 hover:bg-rose-100' }}">
                     <i class="fa-solid fa-headset w-5"></i>
@@ -273,7 +344,10 @@
                     <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
                     <span>{{ __('institution.active_campus') }}</span>
                 </div>
-                <a href="{{ route('logout') }}" title="{{ __('institution.logout') }}" class="text-rose-600 hover:text-rose-700 font-medium">{{ __('institution.logout') }}</a>
+                <form method="POST" action="{{ route('logout') }}" class="inline">
+                    @csrf
+                    <button type="submit" title="{{ __('institution.logout') }}" class="text-rose-600 hover:text-rose-700 font-medium bg-transparent border-0 p-0 cursor-pointer">{{ __('institution.logout') }}</button>
+                </form>
             </div>
         </aside>
 
@@ -433,6 +507,34 @@
 
                 </div>
             </header>
+
+            @if(isset($superAdminAccessSession) && $superAdminAccessSession)
+            @php
+                $isSpecialWrite = $superAdminAccessSession->allowsWrite()
+                    && auth()->user()?->hasAdminPermission('special_institution_access')
+                    && (int) $superAdminAccessSession->institution_id === (int) session('active_institution_id');
+            @endphp
+            <div class="px-6 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 text-xs {{ $isSpecialWrite ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-950' }}">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold {{ $isSpecialWrite ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white' }}">
+                        <i class="fa-solid {{ $isSpecialWrite ? 'fa-shield-halved' : 'fa-eye' }}"></i>
+                        <span>{{ $isSpecialWrite ? 'বিশেষ পরিবর্তন অ্যাক্সেস (Special Write — অডিট চালু)' : 'পর্যবেক্ষণ মোড (Read-Only — পরিবর্তন বন্ধ)' }}</span>
+                    </span>
+                    <span class="font-semibold">কারণ: {{ $superAdminAccessSession->reason }}</span>
+                    @if($isSpecialWrite && $superAdminAccessSession->expires_at)
+                    <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                        মেয়াদ: {{ $superAdminAccessSession->expires_at->format('h:i A') }}
+                    </span>
+                    @endif
+                </div>
+                <form method="POST" action="{{ route('super-admin.portals.exit') }}">
+                    @csrf
+                    <button type="submit" class="px-3 py-1 rounded-lg font-bold text-white transition cursor-pointer {{ $isSpecialWrite ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-800 hover:bg-slate-900' }}">
+                        <i class="fa-solid fa-right-from-bracket mr-1"></i>প্যানেল থেকে প্রস্থান
+                    </button>
+                </form>
+            </div>
+            @endif
 
             <!-- Unified Global Academic Year Bar (Synced Across ALL Institution Admin Panel Pages) -->
             @if(isset($layoutAcademicYears) && $layoutAcademicYears->isNotEmpty())

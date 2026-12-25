@@ -3,7 +3,9 @@
 namespace App\Http\Middleware;
 
 use App\Http\Controllers\InstitutionLocaleController;
+use App\Models\Institution;
 use App\Support\InstitutionTranslator;
+use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
@@ -12,20 +14,33 @@ use Symfony\Component\HttpFoundation\Response;
 class SetInstitutionLocale
 {
     /**
-     * Set the institution panel locale from session (defaulting to Bangla)
+     * Set the institution panel locale from session, user, or institution preference (defaulting to Bangla)
      * and enforce pure Bangla or pure English output on rendered HTML responses.
      *
      * @param  Closure(Request): (Response)  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $locale = (string) $request->session()->get('institution_locale', 'bn');
+        $locale = $request->session()->get('institution_locale');
 
-        if (! in_array($locale, InstitutionLocaleController::SUPPORTED_LOCALES, true)) {
+        if (! is_string($locale) || ! in_array($locale, InstitutionLocaleController::SUPPORTED_LOCALES, true)) {
+            $user = $request->user();
+            $locale = $user?->preferred_locale;
+
+            if (! is_string($locale) || ! in_array($locale, InstitutionLocaleController::SUPPORTED_LOCALES, true)) {
+                $institutionId = $request->session()->get('active_institution_id') ?? $user?->institution_id;
+                $locale = $institutionId
+                    ? Institution::where('id', $institutionId)->value('preferred_locale')
+                    : null;
+            }
+        }
+
+        if (! is_string($locale) || ! in_array($locale, InstitutionLocaleController::SUPPORTED_LOCALES, true)) {
             $locale = 'bn';
         }
 
         App::setLocale($locale);
+        Carbon::setLocale($locale);
         view()->share('institutionLocale', $locale);
 
         $response = $next($request);

@@ -158,6 +158,7 @@ Route::prefix('student')->group(function () {
     Route::middleware(['auth:sanctum', 'api.role:student', 'throttle:api'])->group(function () {
         Route::post('/classes', [StudentApiController::class, 'storeClass']);
         Route::post('/logout', [StudentApiController::class, 'logout']);
+        Route::post('/change-password', [StudentApiController::class, 'changePassword']);
         Route::get('/navigation-hub', [StudentApiController::class, 'navigationHub']);
         Route::get('/study', [StudentApiController::class, 'study']);
         Route::get('/profile-hub', [StudentApiController::class, 'profileHub']);

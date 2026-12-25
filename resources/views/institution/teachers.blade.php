@@ -216,6 +216,16 @@
                                     </span>
                                     @endif
                                 </button>
+                                <form action="{{ route('institution.teachers.status', $t) }}" method="POST" class="inline-flex">
+                                    @csrf
+                                    <input type="hidden" name="status" value="{{ $t->status === 'active' ? 'suspended' : 'active' }}">
+                                    <button type="submit"
+                                            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold text-[11px] border transition cursor-pointer {{ $t->status === 'active' ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200' }}"
+                                            title="{{ $t->status === 'active' ? 'শিক্ষকের অ্যাকাউন্ট স্থগিত (Suspend) করুন' : 'শিক্ষকের অ্যাকাউন্ট পুনরায় সক্রিয় করুন' }}">
+                                        <i class="fa-solid {{ $t->status === 'active' ? 'fa-user-slash' : 'fa-user-check' }}"></i>
+                                        <span>{{ $t->status === 'active' ? 'স্থগিত' : 'সক্রিয়' }}</span>
+                                    </button>
+                                </form>
                             </div>
                         </td>
                     </tr>
@@ -307,7 +317,12 @@
                         <input type="email" name="email" required placeholder="teacher@institution.edu.bd" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500">
                     </div>
 
-                    <div class="sm:col-span-2">
+                    <div>
+                        <label class="block text-slate-700 font-semibold mb-1">লগইন পাসওয়ার্ড (ঐচ্ছিক)</label>
+                        <input type="password" name="password" minlength="6" placeholder="কমপক্ষে ৬ অক্ষর (ফাঁকা রাখলে অটো তৈরি হবে)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500">
+                    </div>
+
+                    <div>
                         <label class="block text-slate-700 font-semibold mb-1">শিক্ষাগত যোগ্যতা</label>
                         <input type="text" name="qualification" placeholder="যেমন: M.Sc in Physics (DU), B.Ed" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500">
                     </div>

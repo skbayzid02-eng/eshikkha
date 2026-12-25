@@ -4,6 +4,7 @@ use App\Http\Middleware\BlockMaliciousPayloads;
 use App\Http\Middleware\CheckPlatformMaintenance;
 use App\Http\Middleware\EnforceHttps;
 use App\Http\Middleware\EnsureApiRole;
+use App\Http\Middleware\EnsureInstitutionPermission;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -26,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'api.role' => EnsureApiRole::class,
+            'institution.permission' => EnsureInstitutionPermission::class,
         ]);
 
         $middleware->append([

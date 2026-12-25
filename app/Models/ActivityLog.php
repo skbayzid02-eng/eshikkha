@@ -21,10 +21,20 @@ class ActivityLog extends Model
         'description',
         'subject_type',
         'subject_id',
+        'reference_id',
         'changes',
+        'old_data',
+        'new_data',
         'ip_address',
         'user_agent',
     ];
+
+    protected static function booted(): void
+    {
+        static::deleting(function (): void {
+            throw new \LogicException('Audit log entries are immutable and cannot be deleted.');
+        });
+    }
 
     /**
      * @return array<string, string>
@@ -33,6 +43,8 @@ class ActivityLog extends Model
     {
         return [
             'changes' => 'array',
+            'old_data' => 'array',
+            'new_data' => 'array',
         ];
     }
 
