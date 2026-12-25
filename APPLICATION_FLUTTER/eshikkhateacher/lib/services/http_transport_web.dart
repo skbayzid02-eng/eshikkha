@@ -44,7 +44,12 @@ Future<HttpResponseData> sendHttpRequest({
   );
 }
 
-String defaultServerOrigin() => 'http://eshikkha.test';
+String defaultServerOrigin() {
+  return const String.fromEnvironment(
+    'ESHIKKHA_API_ORIGIN',
+    defaultValue: 'https://eshikkha.edu.bd',
+  );
+}
 
 JSObject? _getLocalStorage() {
   try {

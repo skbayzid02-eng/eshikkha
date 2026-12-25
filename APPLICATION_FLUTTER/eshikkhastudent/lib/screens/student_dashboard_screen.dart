@@ -4,6 +4,7 @@ import '../localization/app_localizations.dart';
 import '../models/student_model.dart';
 import '../models/textbook_model.dart';
 import '../services/api_service.dart';
+import '../services/push_notification_service.dart';
 import '../services/student_offline_sync_manager.dart';
 import '../widgets/offline_sync_banner.dart';
 import 'guardian_home_screen.dart';
@@ -84,6 +85,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   }
 
   Future<void> _initRealtimePush() async {
+    unawaited(PushNotificationService.syncDeviceToken());
     await _pollStudentPush(initial: true);
     _pushPollTimer = Timer.periodic(
       const Duration(seconds: 8),

@@ -5,25 +5,30 @@ import 'localization/app_localizations.dart';
 import 'screens/student_dashboard_screen.dart';
 import 'screens/student_login_screen.dart';
 import 'services/api_service.dart';
+import 'services/error_reporting_service.dart';
+import 'services/push_notification_service.dart';
+import 'services/secure_token_storage.dart';
 import 'services/student_offline_sync_manager.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Memory cap for low-end mobile devices (prevents OOM crashes on 2GB/3GB RAM phones)
   PaintingBinding.instance.imageCache.maximumSize = 80;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40 MB
 
-  // Safe global error boundaries so unexpected UI/async errors do not crash the app
+  // Safe global error boundaries: log & persist sanitized crash diagnostics instead of silent swallow
   FlutterError.onError = (FlutterErrorDetails details) {
-    FlutterError.presentError(details);
+    ErrorReportingService.recordFlutterError(details);
   };
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    ErrorReportingService.recordError(error, stack, source: 'platform_dispatcher');
     return true;
   };
 
+  await SecureTokenStorage.hydrateFromPlatformVault();
   ApiService.initSession();
   AppLanguage.loadSavedLanguage();
   StudentOfflineSyncManager.init(
@@ -31,6 +36,7 @@ void main() {
     baseUrlProvider: () => ApiService.studentBaseUrl,
     studentIdProvider: () => ApiService.currentStudentId,
   );
+  PushNotificationService.initialize();
   runApp(const EShikkhaStudentApp());
 }
 

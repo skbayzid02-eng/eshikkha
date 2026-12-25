@@ -75,6 +75,11 @@ class TextbookModel {
   final bool hasPdf;
   final String? pdfUrl;
   final bool isLive;
+  final String? liveTeacherName;
+  final String? liveMeetingId;
+  final String? livePasscode;
+  final String? liveTopic;
+  final String? liveScheduleTime;
   final int chaptersCount;
   final List<BookChapterModel> chapters;
 
@@ -99,6 +104,11 @@ class TextbookModel {
     required this.hasPdf,
     this.pdfUrl,
     this.isLive = false,
+    this.liveTeacherName,
+    this.liveMeetingId,
+    this.livePasscode,
+    this.liveTopic,
+    this.liveScheduleTime,
     required this.chaptersCount,
     required this.chapters,
   });
@@ -228,6 +238,26 @@ class TextbookModel {
           json['is_live'] == 1 ||
           json['is_live'] == 'true' ||
           json['live_status']?.toString().toLowerCase() == 'live',
+      liveTeacherName: (json['live_teacher_name'] ??
+              (json['live_class'] is Map ? json['live_class']['teacher_name'] : null))
+          ?.toString()
+          .trim(),
+      liveMeetingId: (json['live_meeting_id'] ??
+              (json['live_class'] is Map ? json['live_class']['meeting_id'] : null))
+          ?.toString()
+          .trim(),
+      livePasscode: (json['live_passcode'] ??
+              (json['live_class'] is Map ? json['live_class']['passcode'] : null))
+          ?.toString()
+          .trim(),
+      liveTopic: (json['live_topic'] ??
+              (json['live_class'] is Map ? json['live_class']['topic'] : null))
+          ?.toString()
+          .trim(),
+      liveScheduleTime: (json['live_schedule_time'] ??
+              (json['live_class'] is Map ? json['live_class']['schedule_time'] : null))
+          ?.toString()
+          .trim(),
       chaptersCount: json['chapters_count'] is int
           ? json['chapters_count']
           : (chaptersList.isNotEmpty ? chaptersList.length : 4),

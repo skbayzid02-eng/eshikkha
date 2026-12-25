@@ -1,21 +1,56 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'student_offline_sync_manager.dart';
 
-/// Dedicated encrypted token storage isolated from the general offline cache store.
-/// Uses a per-installation CSPRNG 256-bit key + per-write random salt + integrity tag
-/// so raw API tokens are never persisted in plaintext on disk.
+/// Production-grade encrypted token storage for Student App:
+/// - Android: Android Keystore (EncryptedSharedPreferences via flutter_secure_storage)
+/// - iOS: iOS Keychain (first_unlock_this_device via flutter_secure_storage)
+/// - Web: Persistent Web Crypto storage via flutter_secure_storage (survives browser refresh)
+/// - Local fallback vault: HMAC-SHA256 authenticated SHA-256 CTR encryption (package:crypto)
 class SecureTokenStorage {
+  static const String _storageTokenKey = 'eshikkha_student_auth_token_v3';
+  static const String _storageMasterKey = 'eshikkha_student_master_key_v3';
   static const String _vaultFileName = 'secure_auth.vault';
   static const String _keyFileName = 'secure_auth.key';
+
+  static const FlutterSecureStorage _platformStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    webOptions: WebOptions(
+      dbName: 'eshikkha_student_secure',
+      publicKey: 'eshikkha_student_vault',
+    ),
+  );
 
   static final Random _secureRandom = Random.secure();
   static String? _memoryToken;
   static Uint8List? _cachedKey;
+
+  /// Hydrate persisted auth token & master key from Android Keystore / iOS Keychain / Web Crypto.
+  static Future<void> hydrateFromPlatformVault() async {
+    try {
+      final savedKey = await _platformStorage.read(key: _storageMasterKey);
+      if (savedKey != null && savedKey.isNotEmpty) {
+        final decodedKey = base64Decode(savedKey);
+        if (decodedKey.length == 32) {
+          _cachedKey = decodedKey;
+        }
+      }
+      final savedToken = await _platformStorage.read(key: _storageTokenKey);
+      if (savedToken != null && savedToken.trim().isNotEmpty) {
+        _memoryToken = savedToken.trim();
+      }
+    } catch (_) {
+      // Safe fallback in headless Dart tests without platform channels.
+    }
+  }
 
   static Directory? _vaultDir() {
     if (kIsWeb) return null;
@@ -51,44 +86,54 @@ class SecureTokenStorage {
         tmp.renameSync(keyFile.path);
       } catch (_) {}
       _cachedKey = fresh;
+      unawaited(_persistPlatformKey(fresh));
       return fresh;
     }
 
-    _cachedKey = Uint8List.fromList(List<int>.generate(32, (_) => _secureRandom.nextInt(256)));
-    return _cachedKey!;
+    final fresh = Uint8List.fromList(List<int>.generate(32, (_) => _secureRandom.nextInt(256)));
+    _cachedKey = fresh;
+    unawaited(_persistPlatformKey(fresh));
+    return fresh;
   }
 
-  static Uint8List _deriveStream(Uint8List key, Uint8List salt, int length) {
+  static Future<void> _persistPlatformKey(Uint8List key) async {
+    try {
+      await _platformStorage.write(key: _storageMasterKey, value: base64Encode(key));
+    } catch (_) {}
+  }
+
+  static Uint8List _deriveSha256Keystream(Uint8List key, Uint8List nonce, int length) {
     final out = Uint8List(length);
-    int state = 0x9E3779B9;
-    for (int i = 0; i < key.length; i++) {
-      state = ((state * 31) ^ key[i] ^ (salt[i % salt.length] << 3)) & 0xFFFFFFFF;
-    }
-    for (int i = 0; i < length; i++) {
-      state ^= (state << 13) & 0xFFFFFFFF;
-      state ^= (state >> 17) & 0xFFFFFFFF;
-      state ^= (state << 5) & 0xFFFFFFFF;
-      final kByte = key[i % key.length];
-      final sByte = salt[i % salt.length];
-      out[i] = ((state & 0xFF) ^ kByte ^ sByte ^ ((i * 73) & 0xFF)) & 0xFF;
+    int offset = 0;
+    int counter = 0;
+    while (offset < length) {
+      final counterBytes = Uint8List(4)
+        ..[0] = (counter >> 24) & 0xFF
+        ..[1] = (counter >> 16) & 0xFF
+        ..[2] = (counter >> 8) & 0xFF
+        ..[3] = counter & 0xFF;
+      final block = Hmac(sha256, key).convert(<int>[...nonce, ...counterBytes]).bytes;
+      final take = (length - offset) < block.length ? (length - offset) : block.length;
+      for (int i = 0; i < take; i++) {
+        out[offset + i] = block[i];
+      }
+      offset += take;
+      counter++;
     }
     return out;
   }
 
-  static String _computeTag(Uint8List key, Uint8List salt, Uint8List cipher) {
-    int h1 = 0x811C9DC5;
-    int h2 = 0x01000193;
-    for (final b in key) {
-      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
+  static String _computeHmacTag(Uint8List key, Uint8List nonce, Uint8List cipher) {
+    return Hmac(sha256, key).convert(<int>[...nonce, ...cipher]).toString();
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
     }
-    for (final b in salt) {
-      h2 = ((h2 ^ b) * 0x01000193) & 0xFFFFFFFF;
-    }
-    for (final b in cipher) {
-      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
-      h2 = ((h2 ^ (b ^ 0x5A)) * 0x01000193) & 0xFFFFFFFF;
-    }
-    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+    return diff == 0;
   }
 
   static void writeToken(String token) {
@@ -98,25 +143,33 @@ class SecureTokenStorage {
       return;
     }
     _memoryToken = clean;
+    unawaited(_writePlatformToken(clean));
+
     final dir = _vaultDir();
     if (dir == null) return;
 
     final key = _getOrCreateKey();
-    final salt = Uint8List.fromList(List<int>.generate(16, (_) => _secureRandom.nextInt(256)));
+    final nonce = Uint8List.fromList(List<int>.generate(16, (_) => _secureRandom.nextInt(256)));
     final plain = Uint8List.fromList(utf8.encode(clean));
-    final stream = _deriveStream(key, salt, plain.length);
+    final stream = _deriveSha256Keystream(key, nonce, plain.length);
     final cipher = Uint8List(plain.length);
     for (int i = 0; i < plain.length; i++) {
       cipher[i] = plain[i] ^ stream[i];
     }
-    final tag = _computeTag(key, salt, cipher);
-    final envelope = 'v2:${base64Encode(salt)}:${base64Encode(cipher)}:$tag';
+    final tag = _computeHmacTag(key, nonce, cipher);
+    final envelope = 'v3:${base64Encode(nonce)}:${base64Encode(cipher)}:$tag';
 
     try {
       final vaultFile = File('${dir.path}${Platform.pathSeparator}$_vaultFileName');
       final tmp = File('${vaultFile.path}.tmp');
       tmp.writeAsStringSync(envelope, flush: true);
       tmp.renameSync(vaultFile.path);
+    } catch (_) {}
+  }
+
+  static Future<void> _writePlatformToken(String token) async {
+    try {
+      await _platformStorage.write(key: _storageTokenKey, value: token);
     } catch (_) {}
   }
 
@@ -133,21 +186,20 @@ class SecureTokenStorage {
     try {
       final raw = vaultFile.readAsStringSync().trim();
       final parts = raw.split(':');
-      if (parts.length != 4 || parts[0] != 'v2') {
+      if (parts.length != 4 || parts[0] != 'v3') {
         deleteToken();
         return null;
       }
-      final salt = base64Decode(parts[1]);
+      final nonce = base64Decode(parts[1]);
       final cipher = base64Decode(parts[2]);
       final expectedTag = parts[3];
       final key = _getOrCreateKey();
-      final actualTag = _computeTag(key, salt, cipher);
-      if (actualTag != expectedTag) {
-        // Vault integrity failure / tampering detected -> wipe token
+      final actualTag = _computeHmacTag(key, nonce, cipher);
+      if (!_constantTimeEquals(actualTag, expectedTag)) {
         deleteToken();
         return null;
       }
-      final stream = _deriveStream(key, salt, cipher.length);
+      final stream = _deriveSha256Keystream(key, nonce, cipher.length);
       final plain = Uint8List(cipher.length);
       for (int i = 0; i < cipher.length; i++) {
         plain[i] = cipher[i] ^ stream[i];
@@ -164,6 +216,7 @@ class SecureTokenStorage {
 
   static void deleteToken() {
     _memoryToken = null;
+    unawaited(_deletePlatformToken());
     final dir = _vaultDir();
     if (dir == null) return;
     try {
@@ -172,6 +225,53 @@ class SecureTokenStorage {
         vaultFile.deleteSync();
       }
     } catch (_) {}
+  }
+
+  static Future<void> _deletePlatformToken() async {
+    try {
+      await _platformStorage.delete(key: _storageTokenKey);
+    } catch (_) {}
+  }
+
+  /// Encrypt sensitive offline payloads (cached student PII, outbox, notices) using
+  /// HMAC-SHA256 authenticated SHA-256 CTR encryption.
+  static String encryptPayload(String plainText) {
+    final key = _getOrCreateKey();
+    final nonce = Uint8List.fromList(List<int>.generate(16, (_) => _secureRandom.nextInt(256)));
+    final plain = Uint8List.fromList(utf8.encode(plainText));
+    final stream = _deriveSha256Keystream(key, nonce, plain.length);
+    final cipher = Uint8List(plain.length);
+    for (int i = 0; i < plain.length; i++) {
+      cipher[i] = plain[i] ^ stream[i];
+    }
+    final tag = _computeHmacTag(key, nonce, cipher);
+    return 'encv2:${base64Encode(nonce)}:${base64Encode(cipher)}:$tag';
+  }
+
+  /// Decrypt an authenticated `encv2:` payload after verifying HMAC-SHA256 tag. Returns null if tampered.
+  static String? decryptPayload(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('encv2:')) {
+      return null;
+    }
+    try {
+      final parts = trimmed.split(':');
+      if (parts.length != 4 || parts[0] != 'encv2') return null;
+      final nonce = base64Decode(parts[1]);
+      final cipher = base64Decode(parts[2]);
+      final expectedTag = parts[3];
+      final key = _getOrCreateKey();
+      final actualTag = _computeHmacTag(key, nonce, cipher);
+      if (!_constantTimeEquals(actualTag, expectedTag)) return null;
+      final stream = _deriveSha256Keystream(key, nonce, cipher.length);
+      final plain = Uint8List(cipher.length);
+      for (int i = 0; i < cipher.length; i++) {
+        plain[i] = cipher[i] ^ stream[i];
+      }
+      return utf8.decode(plain);
+    } catch (_) {
+      return null;
+    }
   }
 
   @visibleForTesting

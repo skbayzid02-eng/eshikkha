@@ -1,9 +1,9 @@
 class TodayAttendance {
-  final bool isPresent;
-  final String status;
-  final String statusLabel;
-  final String remarks;
-  final String date;
+  final bool? isPresent;
+  final String? status;
+  final String? statusLabel;
+  final String? remarks;
+  final String? date;
 
   TodayAttendance({
     required this.isPresent,
@@ -14,12 +14,17 @@ class TodayAttendance {
   });
 
   factory TodayAttendance.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['status']?.toString().trim();
+    final rawStatusLabel = json['status_label']?.toString().trim();
+    final rawRemarks = json['remarks']?.toString().trim();
+    final rawDate = json['date']?.toString().trim();
+
     return TodayAttendance(
-      isPresent: json['is_present'] ?? true,
-      status: json['status'] ?? 'present',
-      statusLabel: json['status_label'] ?? 'উপস্থিত (Present)',
-      remarks: json['remarks'] ?? 'RFID Gate Entry: 07:54 AM',
-      date: json['date'] ?? '2026-11-18',
+      isPresent: json['is_present'] is bool ? json['is_present'] as bool : null,
+      status: (rawStatus != null && rawStatus.isNotEmpty) ? rawStatus : null,
+      statusLabel: (rawStatusLabel != null && rawStatusLabel.isNotEmpty) ? rawStatusLabel : null,
+      remarks: (rawRemarks != null && rawRemarks.isNotEmpty) ? rawRemarks : null,
+      date: (rawDate != null && rawDate.isNotEmpty) ? rawDate : null,
     );
   }
 }
@@ -41,11 +46,11 @@ class AbsentDay {
 
   factory AbsentDay.fromJson(Map<String, dynamic> json) {
     return AbsentDay(
-      id: json['id'] ?? 0,
-      date: json['date'] ?? '',
-      formattedDate: json['formatted_date'] ?? json['date'] ?? '',
-      dayName: json['day_name'] ?? '',
-      remarks: json['remarks'] ?? 'অনুপস্থিত (Uninformed absence)',
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      date: json['date']?.toString() ?? '',
+      formattedDate: (json['formatted_date'] ?? json['date'] ?? '').toString(),
+      dayName: json['day_name']?.toString() ?? '',
+      remarks: json['remarks']?.toString() ?? '',
     );
   }
 }
@@ -67,11 +72,11 @@ class LateDay {
 
   factory LateDay.fromJson(Map<String, dynamic> json) {
     return LateDay(
-      id: json['id'] ?? 0,
-      date: json['date'] ?? '',
-      formattedDate: json['formatted_date'] ?? json['date'] ?? '',
-      dayName: json['day_name'] ?? '',
-      remarks: json['remarks'] ?? 'দেরিতে উপস্থিতি',
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      date: json['date']?.toString() ?? '',
+      formattedDate: (json['formatted_date'] ?? json['date'] ?? '').toString(),
+      dayName: json['day_name']?.toString() ?? '',
+      remarks: json['remarks']?.toString() ?? '',
     );
   }
 }
@@ -83,7 +88,7 @@ class MonthlyAttendance {
   final int lateCount;
   final int absentCount;
   final int leaveCount;
-  final double percentage;
+  final double? percentage;
 
   MonthlyAttendance({
     required this.monthName,
@@ -97,13 +102,13 @@ class MonthlyAttendance {
 
   factory MonthlyAttendance.fromJson(Map<String, dynamic> json) {
     return MonthlyAttendance(
-      monthName: json['month_name'] ?? '',
-      totalDays: json['total_days'] ?? 0,
-      presentCount: json['present_count'] ?? 0,
-      lateCount: json['late_count'] ?? 0,
-      absentCount: json['absent_count'] ?? 0,
-      leaveCount: json['leave_count'] ?? 0,
-      percentage: (json['percentage'] as num?)?.toDouble() ?? 100.0,
+      monthName: json['month_name']?.toString() ?? '',
+      totalDays: (json['total_days'] as num?)?.toInt() ?? 0,
+      presentCount: (json['present_count'] as num?)?.toInt() ?? 0,
+      lateCount: (json['late_count'] as num?)?.toInt() ?? 0,
+      absentCount: (json['absent_count'] as num?)?.toInt() ?? 0,
+      leaveCount: (json['leave_count'] as num?)?.toInt() ?? 0,
+      percentage: (json['percentage'] as num?)?.toDouble(),
     );
   }
 }
@@ -133,15 +138,15 @@ class LeaveRecord {
 
   factory LeaveRecord.fromJson(Map<String, dynamic> json) {
     return LeaveRecord(
-      id: json['id'] ?? 0,
-      leaveType: json['leave_type'] ?? 'sick',
-      title: json['title'] ?? 'Leave Application',
-      startDate: json['start_date'] ?? '',
-      endDate: json['end_date'] ?? '',
-      daysCount: json['days_count'] ?? 1,
-      reason: json['reason'] ?? '',
-      status: json['status'] ?? 'approved',
-      approvedBy: json['approved_by'] ?? 'Institution Authority',
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      leaveType: json['leave_type']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      startDate: json['start_date']?.toString() ?? '',
+      endDate: json['end_date']?.toString() ?? '',
+      daysCount: (json['days_count'] as num?)?.toInt() ?? 0,
+      reason: json['reason']?.toString() ?? '',
+      status: json['status']?.toString() ?? '',
+      approvedBy: json['approved_by']?.toString() ?? '',
     );
   }
 }
@@ -149,8 +154,8 @@ class LeaveRecord {
 class AttendanceAnalytics {
   final int studentId;
   final String studentName;
-  final TodayAttendance today;
-  final double overallPercentage;
+  final TodayAttendance? today;
+  final double? overallPercentage;
   final int totalDays;
   final int presentCount;
   final int lateCount;
@@ -178,23 +183,29 @@ class AttendanceAnalytics {
   });
 
   factory AttendanceAnalytics.fromJson(Map<String, dynamic> json) {
-    final todayJson = json['today'] as Map<String, dynamic>? ?? {};
-    final overallJson = json['overall'] as Map<String, dynamic>? ?? {};
+    final todayJson = json['today'] is Map<String, dynamic>
+        ? json['today'] as Map<String, dynamic>
+        : null;
+    final overallJson = json['overall'] is Map<String, dynamic>
+        ? json['overall'] as Map<String, dynamic>
+        : const <String, dynamic>{};
     final absList = json['absent_days'] as List? ?? [];
     final lateList = json['late_days'] as List? ?? [];
     final monthList = json['monthly_history'] as List? ?? [];
     final leaveList = json['leaves_history'] as List? ?? [];
 
     return AttendanceAnalytics(
-      studentId: json['student_id'] ?? 2,
-      studentName: json['student_name'] ?? 'Tanvir Ahmed',
-      today: TodayAttendance.fromJson(todayJson),
-      overallPercentage: (overallJson['percentage'] as num?)?.toDouble() ?? 92.5,
-      totalDays: overallJson['total_days'] ?? 31,
-      presentCount: overallJson['present_count'] ?? 20,
-      lateCount: overallJson['late_count'] ?? 3,
-      absentCount: overallJson['absent_count'] ?? 2,
-      leaveCount: overallJson['leave_count'] ?? 6,
+      studentId: (json['student_id'] as num?)?.toInt() ?? 0,
+      studentName: json['student_name']?.toString() ?? '',
+      today: (todayJson != null && todayJson.isNotEmpty)
+          ? TodayAttendance.fromJson(todayJson)
+          : null,
+      overallPercentage: (overallJson['percentage'] as num?)?.toDouble(),
+      totalDays: (overallJson['total_days'] as num?)?.toInt() ?? 0,
+      presentCount: (overallJson['present_count'] as num?)?.toInt() ?? 0,
+      lateCount: (overallJson['late_count'] as num?)?.toInt() ?? 0,
+      absentCount: (overallJson['absent_count'] as num?)?.toInt() ?? 0,
+      leaveCount: (overallJson['leave_count'] as num?)?.toInt() ?? 0,
       absentDays: absList.map((e) => AbsentDay.fromJson(e)).toList(),
       lateDays: lateList.map((e) => LateDay.fromJson(e)).toList(),
       monthlyHistory: monthList.map((e) => MonthlyAttendance.fromJson(e)).toList(),

@@ -527,7 +527,7 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  today?.date ?? '2026-11-18',
+                  today?.date ?? (AppLanguage.isBangla ? 'তারিখ নেই' : 'No Date'),
                   style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -556,7 +556,7 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      today?.remarks ?? 'RFID Gate Entry: 07:54 AM',
+                      today?.remarks ?? (AppLanguage.isBangla ? 'কোনো হাজিরা মন্তব্য পাওয়া যায়নি' : 'No attendance remarks available'),
                       style: const TextStyle(color: Colors.white, fontSize: 12),
                     ),
                   ],
@@ -615,7 +615,8 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
   // ========================================================
   Widget _buildOverallSummaryCard() {
     final a = _analytics;
-    final rate = a?.overallPercentage ?? 92.5;
+    final double? rate = a?.overallPercentage;
+    final double effectiveRate = rate ?? 0.0;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -646,11 +647,11 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '$rate%',
+                      rate != null ? '${rate.toStringAsFixed(1)}%' : (AppLanguage.isBangla ? 'তথ্য নেই' : 'N/A'),
                       style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
                     ),
                     Text(
-                      '${a?.presentCount ?? 20} Attended / ${a?.totalDays ?? 31} ${AppStrings.tr('working_days')}',
+                      '${a?.presentCount ?? 0} Attended / ${a?.totalDays ?? 0} ${AppStrings.tr('working_days')}',
                       style: const TextStyle(fontSize: 12, color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -663,17 +664,23 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                     width: 64,
                     height: 64,
                     child: CircularProgressIndicator(
-                      value: rate / 100,
+                      value: (effectiveRate / 100).clamp(0.0, 1.0),
                       backgroundColor: const Color(0xFFE2E8F0),
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        rate >= 90 ? const Color(0xFF10B981) : (rate >= 80 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444)),
+                        rate == null
+                            ? const Color(0xFF94A3B8)
+                            : (effectiveRate >= 90 ? const Color(0xFF10B981) : (effectiveRate >= 80 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444))),
                       ),
                       strokeWidth: 6,
                     ),
                   ),
                   Icon(
-                    rate >= 90 ? Icons.emoji_events_rounded : Icons.trending_up_rounded,
-                    color: rate >= 90 ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                    rate == null
+                        ? Icons.info_outline_rounded
+                        : (effectiveRate >= 90 ? Icons.emoji_events_rounded : Icons.trending_up_rounded),
+                    color: rate == null
+                        ? const Color(0xFF94A3B8)
+                        : (effectiveRate >= 90 ? const Color(0xFF10B981) : const Color(0xFFF59E0B)),
                     size: 26,
                   ),
                 ],
@@ -687,11 +694,11 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
           // 5-Statistic Quick Chips
           Row(
             children: [
-              Expanded(child: _buildStatChip('মোট দিন', '${a?.totalDays ?? 31}', const Color(0xFF64748B))),
-              Expanded(child: _buildStatChip('উপস্থিত', '${a?.presentCount ?? 20}', const Color(0xFF10B981))),
-              Expanded(child: _buildStatChip('দেরি', '${a?.lateCount ?? 3}', const Color(0xFFF59E0B))),
-              Expanded(child: _buildStatChip('অনুপস্থিত', '${a?.absentCount ?? 2}', const Color(0xFFEF4444))),
-              Expanded(child: _buildStatChip('ছুটি', '${a?.leaveCount ?? 6}', const Color(0xFF6366F1))),
+              Expanded(child: _buildStatChip('মোট দিন', '${a?.totalDays ?? 0}', const Color(0xFF64748B))),
+              Expanded(child: _buildStatChip('উপস্থিত', '${a?.presentCount ?? 0}', const Color(0xFF10B981))),
+              Expanded(child: _buildStatChip('দেরি', '${a?.lateCount ?? 0}', const Color(0xFFF59E0B))),
+              Expanded(child: _buildStatChip('অনুপস্থিত', '${a?.absentCount ?? 0}', const Color(0xFFEF4444))),
+              Expanded(child: _buildStatChip('ছুটি', '${a?.leaveCount ?? 0}', const Color(0xFF6366F1))),
             ],
           ),
         ],
@@ -1168,7 +1175,7 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      '${m.percentage}%',
+                      m.percentage != null ? '${m.percentage!.toStringAsFixed(1)}%' : (AppLanguage.isBangla ? 'তথ্য নেই' : 'N/A'),
                       style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w800, fontSize: 13),
                     ),
                   ),
@@ -1178,10 +1185,12 @@ class _AttendanceDetailScreenState extends State<AttendanceDetailScreen> with Si
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(
-                  value: m.percentage / 100,
+                  value: ((m.percentage ?? 0.0) / 100).clamp(0.0, 1.0),
                   backgroundColor: const Color(0xFFE2E8F0),
                   valueColor: AlwaysStoppedAnimation<Color>(
-                    m.percentage >= 85 ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                    m.percentage == null
+                        ? const Color(0xFF94A3B8)
+                        : (m.percentage! >= 85 ? const Color(0xFF10B981) : const Color(0xFFF59E0B)),
                   ),
                   minHeight: 6,
                 ),

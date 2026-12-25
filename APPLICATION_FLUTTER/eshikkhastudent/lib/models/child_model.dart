@@ -10,6 +10,7 @@ class ChildSummary {
   final String institutionCode;
   final String classOrSemester;
   final String section;
+  final String academicYear;
   final String todayAttendanceStatus; // present, absent, late, pending
   final String todayAttendanceTime;
   final double latestGpa;
@@ -32,6 +33,7 @@ class ChildSummary {
     required this.institutionCode,
     required this.classOrSemester,
     required this.section,
+    this.academicYear = '',
     required this.todayAttendanceStatus,
     required this.todayAttendanceTime,
     required this.latestGpa,
@@ -61,10 +63,16 @@ class ChildSummary {
       institutionCode: inst['code'] ?? '',
       classOrSemester: json['class_or_semester'] ?? '',
       section: json['section'] ?? '',
+      academicYear: (json['academic_year'] ??
+              json['session_year'] ??
+              (json['academic_year_obj'] is Map ? json['academic_year_obj']['name'] : null) ??
+              '')
+          .toString()
+          .trim(),
       todayAttendanceStatus: att['status'] ?? 'pending',
       todayAttendanceTime: att['time_or_remarks'] ?? '',
-      latestGpa: (res['gpa'] as num?)?.toDouble() ?? 5.0,
-      latestGrade: res['letter_grade'] ?? 'A+',
+      latestGpa: (res['gpa'] as num?)?.toDouble() ?? 0.0,
+      latestGrade: res['letter_grade']?.toString() ?? '',
       examTitle: res['exam_title'] ?? '',
       dueFeesCount: fees['count'] ?? 0,
       dueFeesAmount: (fees['total_amount'] as num?)?.toDouble() ?? 0.0,

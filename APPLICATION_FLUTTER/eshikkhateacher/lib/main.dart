@@ -1,18 +1,30 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import 'localization/teacher_language.dart';
 import 'screens/teacher_login_screen.dart';
 import 'screens/teacher_shell_screen.dart';
 import 'services/teacher_api_service.dart';
+import 'services/teacher_error_reporting_service.dart';
 import 'services/teacher_push_service.dart';
+import 'services/teacher_secure_token_storage.dart';
 
 final GlobalKey<NavigatorState> teacherNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (FlutterErrorDetails details) {
+    TeacherErrorReportingService.recordFlutterError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    TeacherErrorReportingService.recordError(error, stack, source: 'platform_dispatcher');
+    return true;
+  };
   // Item 238: Cap decoded image cache memory for low-RAM Android devices
   PaintingBinding.instance.imageCache.maximumSize = 80;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 * 1024 * 1024;
+  await TeacherSecureTokenStorage.hydrateFromPlatformVault();
   await TeacherPushService.initializeFirebase();
   TeacherApiService.initSession();
   TeacherLanguage.loadSavedLanguage();

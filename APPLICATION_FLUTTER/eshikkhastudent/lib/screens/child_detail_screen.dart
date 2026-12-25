@@ -358,7 +358,12 @@ class _ChildDetailScreenState extends State<ChildDetailScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('ID: ${_currentChild.admissionNumber}', style: const TextStyle(color: Color(0xFFDBEAFE), fontSize: 11, fontFamily: 'monospace')),
-              const Text('Session: 2026', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(
+                _currentChild.academicYear.isNotEmpty
+                    ? 'Session: ${_currentChild.academicYear}'
+                    : (AppLanguage.isBangla ? 'শিক্ষাবর্ষ নির্ধারিত নয়' : 'Session: N/A'),
+                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+              ),
             ],
           ),
         ],

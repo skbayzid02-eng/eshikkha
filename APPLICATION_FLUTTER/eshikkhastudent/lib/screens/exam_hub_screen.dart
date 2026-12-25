@@ -70,46 +70,6 @@ class _ExamHubScreenState extends State<ExamHubScreen> with SingleTickerProvider
       }
     }
 
-    if (entries.isEmpty) {
-      entries.addAll([
-        _ResolvedExamEntry(
-          subject: 'উচ্চতর গণিত (Higher Mathematics)',
-          date: DateTime(baseNow.year, baseNow.month, baseNow.day + 12, 10, 0),
-          timeRange: '10:00 AM - 01:00 PM',
-          room: 'হল-১ (কক্ষ ৩০১)',
-          marks: 100,
-        ),
-        _ResolvedExamEntry(
-          subject: 'পদার্থবিজ্ঞান (Physics)',
-          date: DateTime(baseNow.year, baseNow.month, baseNow.day + 15, 10, 0),
-          timeRange: '10:00 AM - 01:00 PM',
-          room: 'হল-১ (কক্ষ ৩০২)',
-          marks: 100,
-        ),
-        _ResolvedExamEntry(
-          subject: 'রসায়ন (Chemistry)',
-          date: DateTime(baseNow.year, baseNow.month, baseNow.day + 18, 10, 0),
-          timeRange: '10:00 AM - 01:00 PM',
-          room: 'হল-২ (কক্ষ ২০৪)',
-          marks: 100,
-        ),
-        _ResolvedExamEntry(
-          subject: 'ইংরেজি (English)',
-          date: DateTime(baseNow.year, baseNow.month, baseNow.day + 21, 10, 0),
-          timeRange: '10:00 AM - 01:00 PM',
-          room: 'হল-১ (কক্ষ ৩০১)',
-          marks: 100,
-        ),
-        _ResolvedExamEntry(
-          subject: 'ICT (তথ্য ও যোগাযোগ প্রযুক্তি)',
-          date: DateTime(baseNow.year, baseNow.month, baseNow.day + 24, 10, 0),
-          timeRange: '10:00 AM - 12:30 PM',
-          room: 'কম্পিউটার ল্যাব-২',
-          marks: 75,
-        ),
-      ]);
-    }
-
     entries.sort((a, b) => a.date.compareTo(b.date));
     return entries;
   }
@@ -231,8 +191,8 @@ class _ExamHubScreenState extends State<ExamHubScreen> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     final upcoming = _buildUpcomingExams();
-    final nextExam = upcoming.first;
-    final diff = nextExam.date.difference(_now);
+    final _ResolvedExamEntry? nextExam = upcoming.isNotEmpty ? upcoming.first : null;
+    final diff = nextExam != null ? nextExam.date.difference(_now) : Duration.zero;
     final daysLeft = diff.inDays < 0 ? 0 : diff.inDays;
     final hoursLeft = diff.inHours < 0 ? 0 : diff.inHours % 24;
     final minsLeft = diff.inMinutes < 0 ? 0 : diff.inMinutes % 60;
@@ -286,11 +246,40 @@ class _ExamHubScreenState extends State<ExamHubScreen> with SingleTickerProvider
 
   Widget _buildCountdownTab(
     List<_ResolvedExamEntry> upcoming,
-    _ResolvedExamEntry nextExam,
+    _ResolvedExamEntry? nextExam,
     int daysLeft,
     int hoursLeft,
     int minsLeft,
   ) {
+    if (nextExam == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.event_busy_rounded, size: 52, color: Color(0xFF94A3B8)),
+              const SizedBox(height: 12),
+              Text(
+                AppLanguage.t('No Upcoming Exam Schedule', 'আসন্ন পরীক্ষার কোনো সময়সূচি পাওয়া যায়নি'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                AppLanguage.t(
+                  'Your institution has not published any upcoming exam routine yet.',
+                  'আপনার প্রতিষ্ঠান এখনো কোনো আসন্ন পরীক্ষার রুটিন প্রকাশ করেনি।',
+                ),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final completedCount = _prepTopics.where((t) => t.status == 'completed').length;
     final readinessPct = _prepTopics.isEmpty ? 0 : ((completedCount / _prepTopics.length) * 100).round();
 
@@ -693,18 +682,57 @@ class _ExamHubScreenState extends State<ExamHubScreen> with SingleTickerProvider
 
   Widget _buildAdmitCardTab(List<_ResolvedExamEntry> upcoming) {
     final sData = ApiService.currentStudentData ?? ApiService.registeredStudentData;
-    final studentName = (sData?['name']?.toString().trim().isNotEmpty == true)
-        ? sData!['name'].toString().trim()
-        : 'Tanvir Ahmed';
-    final rollNumber = sData?['roll_number']?.toString() ?? '1';
-    final admissionNo = (sData?['admission_number']?.toString().trim().isNotEmpty == true)
-        ? sData!['admission_number'].toString().trim()
-        : 'DRMC-ADM-2024-${widget.studentId.toString().padLeft(3, '0')}';
+    final studentName = sData?['name']?.toString().trim() ?? '';
+    final rollNumber = sData?['roll_number']?.toString().trim() ?? '';
+    final admissionNo = sData?['admission_number']?.toString().trim() ?? '';
     final institutionName = (sData?['institution'] is Map
             ? sData!['institution']['name']
             : sData?['institution_name'])
-        ?.toString() ??
-        'Dhaka Residential Model College';
+        ?.toString()
+        .trim() ??
+        '';
+
+    if (studentName.isEmpty || institutionName.isEmpty || admissionNo.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.badge_outlined, size: 52, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 12),
+                Text(
+                  AppLanguage.t('Admit Card Unavailable', 'প্রবেশপত্র পাওয়া যায়নি'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  AppLanguage.t(
+                    'Official student profile and institution details from the server are required to generate an Admit Card.',
+                    'প্রবেশপত্র তৈরির জন্য সার্ভার থেকে শিক্ষার্থীর নাম, প্রতিষ্ঠানের নাম ও ভর্তি নম্বর পাওয়া আবশ্যক।',
+                  ),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final qrPayload = 'ESHIKKHA:ADMIT:${widget.studentId}:$admissionNo';
 
     return SingleChildScrollView(

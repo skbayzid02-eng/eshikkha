@@ -134,8 +134,11 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
                     _buildModalRow(AppStrings.tr('exam_name_label'), details.examName),
                     _buildModalRow(AppStrings.tr('exam_date_label'), details.examDate),
                     _buildModalRow(AppStrings.tr('total_marks_label'), details.totalMarks),
-                    _buildModalRow('GPA / CGPA', '${details.gpa.toStringAsFixed(2)} / ${details.cgpa.toStringAsFixed(2)}'),
-                    _buildModalRow(AppStrings.tr('grade_label'), details.grade),
+                    _buildModalRow(
+                      'GPA / CGPA',
+                      '${details.gpa != null ? details.gpa!.toStringAsFixed(2) : 'N/A'} / ${details.cgpa != null ? details.cgpa!.toStringAsFixed(2) : 'N/A'}',
+                    ),
+                    _buildModalRow(AppStrings.tr('grade_label'), details.grade.isNotEmpty ? details.grade : 'N/A'),
                     _buildModalRow(
                       AppStrings.tr('merit_position_label'),
                       '#${details.meritPosition.sectionRank} (Sec) / #${details.meritPosition.classRank} (Class)',
@@ -638,17 +641,7 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
   }
 
   Widget _buildSubjectBreakdownCard(AcademicSubjectMark sub) {
-    // If no specific internal items, provide realistic defaults
-    final items = sub.internalItems.isNotEmpty
-        ? sub.internalItems
-        : [
-            InternalAssessmentItem(name: 'Assignment 1', marksObtained: 5, totalMarks: 5, display: '5/5', attendanceRate: 85.0),
-            InternalAssessmentItem(name: 'Assignment 2', marksObtained: 5, totalMarks: 5, display: '5/5', attendanceRate: 85.0),
-            InternalAssessmentItem(name: 'Assignment 3', marksObtained: 4, totalMarks: 5, display: '4/5', attendanceRate: 85.0),
-            InternalAssessmentItem(name: 'Assignment 4', marksObtained: 3, totalMarks: 5, display: '3/5', attendanceRate: 85.0),
-            InternalAssessmentItem(name: 'Sessional 1', marksObtained: 13, totalMarks: 15, display: '13/15', attendanceRate: 85.0),
-            InternalAssessmentItem(name: 'Sessional 2', marksObtained: 11, totalMarks: 15, display: '11/15', attendanceRate: 85.0),
-          ];
+    final items = sub.internalItems;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -737,7 +730,7 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
                 ),
               ),
               Text(
-                '${sub.attendanceRate.toInt()}%',
+                sub.attendanceRate != null ? '${sub.attendanceRate!.toInt()}%' : 'N/A',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -750,7 +743,7 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: sub.attendanceRate / 100,
+              value: ((sub.attendanceRate ?? 0.0) / 100).clamp(0.0, 1.0),
               backgroundColor: const Color(0xFFE2E8F0),
               valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF86EFAC)),
               minHeight: 6,
@@ -791,7 +784,7 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  details.status.toUpperCase(),
+                  details.status.isNotEmpty ? details.status.toUpperCase() : 'N/A',
                   style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -837,7 +830,7 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
       children: [
         // CGPA Header Display (Matching exact typography)
         Text(
-          '${AppStrings.tr('cgpa_label')} : ${details.cgpa.toStringAsFixed(1)}',
+          '${AppStrings.tr('cgpa_label')} : ${details.cgpa != null ? details.cgpa!.toStringAsFixed(1) : 'N/A'}',
           style: const TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.bold,
@@ -1031,11 +1024,11 @@ class _AcademicDetailsScreenState extends State<AcademicDetailsScreen> {
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: Text(
-                          sub.grade,
+                          sub.grade ?? 'N/A',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
-                            color: sub.grade.startsWith('A') ? const Color(0xFF2563EB) : const Color(0xFF0F172A),
+                            color: (sub.grade ?? '').startsWith('A') ? const Color(0xFF2563EB) : const Color(0xFF0F172A),
                           ),
                         ),
                       ),

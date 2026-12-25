@@ -577,42 +577,56 @@ void openChapterReader(BuildContext context, TextbookModel book, {int initialCha
   );
 }
 
-String getTeacherForSubject(String subject) {
-  final s = subject.toLowerCase();
-  if (s.contains('bangla') || s.contains('বাংলা')) {
-    return AppLanguage.isBangla ? 'মিসেস ফারহানা আক্তার' : 'Mrs. Farhana Akter';
-  }
-  if (s.contains('eng') || s.contains('ইংরেজি')) {
-    return AppLanguage.isBangla ? 'ড. নাসরিন জাহান' : 'Dr. Nasrin Jahan';
-  }
-  if (s.contains('math') || s.contains('গণিত')) {
-    return AppLanguage.isBangla ? 'মুহাম্মদ রফিকুল ইসলাম' : 'Md. Rafiqul Islam';
-  }
-  if (s.contains('phys') || s.contains('পদার্থ')) {
-    return AppLanguage.isBangla ? 'ড. আহসান হাবীব' : 'Dr. Ahsan Habib';
-  }
-  if (s.contains('chem') || s.contains('রসায়ন')) {
-    return AppLanguage.isBangla ? 'মোঃ মোখলেসুর রহমান' : 'Md. Mokhlesur Rahman';
-  }
-  if (s.contains('bio') || s.contains('জীব')) {
-    return AppLanguage.isBangla ? 'ড. মাহবুবা হক' : 'Dr. Mahbuba Haque';
-  }
-  if (s.contains('ict') || s.contains('তথ্য')) {
-    return AppLanguage.isBangla ? 'প্রকৌশলী তানভীর আহমেদ' : 'Engr. Tanvir Ahmed';
-  }
-  if (s.contains('busi') || s.contains('ব্যবসায়') || s.contains('account') || s.contains('হিসাব') || s.contains('finance')) {
-    return AppLanguage.isBangla ? 'অধ্যাপক কামাল হোসেন' : 'Prof. Kamal Hossain';
-  }
-  if (s.contains('civic') || s.contains('পৌরনীতি') || s.contains('hist') || s.contains('ইতিহাস') || s.contains('socio') || s.contains('সমাজ')) {
-    return AppLanguage.isBangla ? 'মোছাঃ নাজমুন নাহার' : 'Most. Nazmun Nahar';
-  }
-  return AppLanguage.isBangla ? 'বিষয়ভিত্তিক সিনিয়র শিক্ষক' : 'Senior Subject Teacher';
-}
-
 void openLiveClassModal(BuildContext context, TextbookModel book) {
-  final teacher = getTeacherForSubject(book.subject);
-  const meetingId = '849 2304 9912';
-  const passcode = 'eshikkha2026';
+  final teacher = book.liveTeacherName?.trim() ?? '';
+  final meetingId = book.liveMeetingId?.trim() ?? '';
+  final passcode = book.livePasscode?.trim() ?? '';
+  final liveTopic = book.liveTopic?.trim() ?? '';
+  final scheduleTime = book.liveScheduleTime?.trim() ?? '';
+
+  if (meetingId.isEmpty || teacher.isEmpty) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.videocam_off_rounded, size: 48, color: Color(0xFF94A3B8)),
+              const SizedBox(height: 12),
+              Text(
+                AppLanguage.isBangla ? 'লাইভ ক্লাস শিডিউল পাওয়া যায়নি' : 'No Live Class Scheduled',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                AppLanguage.isBangla
+                    ? 'শিক্ষক বা প্রতিষ্ঠান প্যানেল থেকে এই বিষয়ের লাইভ ক্লাস, মিটিং আইডি ও সময় প্রকাশ করা হলে এখানে দেখা যাবে।'
+                    : 'Live class teacher, meeting ID, and schedule will appear here once published by your institution.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade600, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(AppLanguage.isBangla ? 'ঠিক আছে' : 'OK'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return;
+  }
 
   showModalBottomSheet(
     context: context,
@@ -794,9 +808,11 @@ void openLiveClassModal(BuildContext context, TextbookModel book) {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              AppLanguage.isBangla
-                                  ? 'আজকের পাঠ: অধ্যায় ১ ও লাইভ প্রশ্নোত্তর পর্ব'
-                                  : 'Today\'s Topic: Chapter 1 & Interactive Q&A',
+                              liveTopic.isNotEmpty
+                                  ? liveTopic
+                                  : (scheduleTime.isNotEmpty
+                                      ? scheduleTime
+                                      : (AppLanguage.isBangla ? 'লাইভ ক্লাস সেশন' : 'Live Class Session')),
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A)),
                             ),
                           ),
@@ -809,7 +825,7 @@ void openLiveClassModal(BuildContext context, TextbookModel book) {
                           Text('${AppStrings.tr('meeting_id')}:', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
                           Row(
                             children: [
-                              const Text(meetingId, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+                              Text(meetingId, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
                               const SizedBox(width: 4),
                               IconButton(
                                 icon: const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF2563EB)),
@@ -825,29 +841,31 @@ void openLiveClassModal(BuildContext context, TextbookModel book) {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('${AppStrings.tr('passcode')}:', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                          Row(
-                            children: [
-                              const Text(passcode, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                icon: const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF2563EB)),
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                onPressed: () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('${AppStrings.tr('passcode')} কপি হয়েছে: $passcode')),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                      if (passcode.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('${AppStrings.tr('passcode')}:', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                            Row(
+                              children: [
+                                Text(passcode, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  icon: const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF2563EB)),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  onPressed: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('${AppStrings.tr('passcode')} কপি হয়েছে: $passcode')),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1194,7 +1212,9 @@ Widget buildTextbookCard(BuildContext context, TextbookModel book) {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${getTeacherForSubject(book.subject)} • Zoom Class',
+                            (book.liveTeacherName != null && book.liveTeacherName!.isNotEmpty)
+                                ? '${book.liveTeacherName} • Live Class'
+                                : (AppLanguage.isBangla ? 'বিষয়ভিত্তিক লাইভ ক্লাস' : 'Subject Live Class'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1E3A8A)),

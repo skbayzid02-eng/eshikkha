@@ -5,6 +5,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'secure_token_storage.dart';
+
 class StudentOfflineStatus {
   final bool isOnline;
   final bool isSyncing;
@@ -280,13 +282,24 @@ class StudentOfflineSyncManager {
     try {
       final file = _storageFile();
       if (file != null && file.existsSync()) {
-        final decoded = jsonDecode(file.readAsStringSync());
+        final raw = file.readAsStringSync().trim();
+        if (raw.isEmpty) return;
+        final isEncrypted = raw.startsWith('encv2:');
+        final plain = isEncrypted
+            ? SecureTokenStorage.decryptPayload(raw)
+            : raw;
+        if (plain == null || plain.isEmpty) return;
+        final decoded = jsonDecode(plain);
         if (decoded is Map) {
           decoded.forEach((k, v) {
             if (k is String && v is String) {
               _store[k] = v;
             }
           });
+        }
+        // Automatically migrate legacy plaintext store.json to encrypted encv2 format
+        if (!isEncrypted) {
+          _persist();
         }
       }
     } catch (_) {}
@@ -298,7 +311,8 @@ class StudentOfflineSyncManager {
       final file = _storageFile();
       if (file == null) return;
       final tmp = File('${file.path}.tmp');
-      tmp.writeAsStringSync(jsonEncode(_store), flush: true);
+      final encrypted = SecureTokenStorage.encryptPayload(jsonEncode(_store));
+      tmp.writeAsStringSync(encrypted, flush: true);
       tmp.renameSync(file.path);
     } catch (_) {}
   }

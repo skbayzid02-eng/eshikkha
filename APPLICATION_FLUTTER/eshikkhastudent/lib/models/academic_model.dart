@@ -3,7 +3,7 @@ class InternalAssessmentItem {
   final int marksObtained;
   final int totalMarks;
   final String display;
-  final double attendanceRate;
+  final double? attendanceRate;
 
   InternalAssessmentItem({
     required this.name,
@@ -15,11 +15,11 @@ class InternalAssessmentItem {
 
   factory InternalAssessmentItem.fromJson(Map<String, dynamic> json) {
     return InternalAssessmentItem(
-      name: json['name'] ?? '',
+      name: json['name']?.toString() ?? '',
       marksObtained: (json['marks_obtained'] as num?)?.toInt() ?? 0,
       totalMarks: (json['total_marks'] as num?)?.toInt() ?? 0,
-      display: json['display'] ?? '',
-      attendanceRate: (json['attendance_rate'] as num?)?.toDouble() ?? 85.0,
+      display: json['display']?.toString() ?? '',
+      attendanceRate: (json['attendance_rate'] as num?)?.toDouble(),
     );
   }
 }
@@ -34,10 +34,10 @@ class AcademicSubjectMark {
   final int practicalMarks;
   final int obtainedMarks;
   final int highestMarks;
-  final String grade;
-  final double gradePoint;
-  final double attendanceRate;
-  final String status;
+  final String? grade;
+  final double? gradePoint;
+  final double? attendanceRate;
+  final String? status;
   final List<InternalAssessmentItem> internalItems;
 
   AcademicSubjectMark({
@@ -59,20 +59,23 @@ class AcademicSubjectMark {
 
   factory AcademicSubjectMark.fromJson(Map<String, dynamic> json) {
     final itemsList = json['internal_items'] as List? ?? [];
+    final rawGrade = json['grade']?.toString().trim();
+    final rawStatus = json['status']?.toString().trim();
+
     return AcademicSubjectMark(
-      id: json['id'] ?? 0,
-      subject: json['subject'] ?? '',
-      credits: (json['credits'] as num?)?.toInt() ?? 3,
-      totalMarks: (json['total_marks'] as num?)?.toInt() ?? 100,
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      subject: json['subject']?.toString() ?? '',
+      credits: (json['credits'] as num?)?.toInt() ?? 0,
+      totalMarks: (json['total_marks'] as num?)?.toInt() ?? 0,
       internalMarks: (json['internal_marks'] as num?)?.toInt() ?? 0,
       theoryMarks: (json['theory_marks'] as num?)?.toInt() ?? 0,
       practicalMarks: (json['practical_marks'] as num?)?.toInt() ?? 0,
       obtainedMarks: (json['obtained_marks'] as num?)?.toInt() ?? 0,
       highestMarks: (json['highest_marks'] as num?)?.toInt() ?? 0,
-      grade: json['grade'] ?? 'A',
-      gradePoint: (json['grade_point'] as num?)?.toDouble() ?? 4.0,
-      attendanceRate: (json['attendance_rate'] as num?)?.toDouble() ?? 85.0,
-      status: json['status'] ?? 'PASS',
+      grade: (rawGrade != null && rawGrade.isNotEmpty) ? rawGrade : null,
+      gradePoint: (json['grade_point'] as num?)?.toDouble(),
+      attendanceRate: (json['attendance_rate'] as num?)?.toDouble(),
+      status: (rawStatus != null && rawStatus.isNotEmpty) ? rawStatus : null,
       internalItems: itemsList.map((e) => InternalAssessmentItem.fromJson(e)).toList(),
     );
   }
@@ -101,8 +104,8 @@ class AcademicMeritPosition {
       classRank: (json['class_rank'] as num?)?.toInt() ?? 0,
       totalStudentsSection: (json['total_students_section'] as num?)?.toInt() ?? 0,
       totalStudentsClass: (json['total_students_class'] as num?)?.toInt() ?? 0,
-      badge: json['badge'] ?? '',
-      description: json['description'] ?? '',
+      badge: json['badge']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
     );
   }
 }
@@ -120,8 +123,8 @@ class AcademicDetails {
   final int totalMarksPossible;
   final int totalMarksObtained;
   final String grade;
-  final double gpa;
-  final double cgpa;
+  final double? gpa;
+  final double? cgpa;
   final String gpaCgpaLabel;
   final String totalMarks;
   final double percentage;
@@ -166,10 +169,12 @@ class AcademicDetails {
         .toList();
     final totalPossible = (json['total_marks_possible'] as num?)?.toInt() ?? 0;
     final totalObtained = (json['total_marks_obtained'] as num?)?.toInt() ?? 0;
-    final gpaVal = (json['gpa'] as num?)?.toDouble() ?? 0.0;
-    final cgpaVal = (json['cgpa'] as num?)?.toDouble() ?? 0.0;
+    final gpaVal = (json['gpa'] as num?)?.toDouble();
+    final cgpaVal = (json['cgpa'] as num?)?.toDouble();
     final pctVal = (json['percentage'] as num?)?.toDouble() ?? 0.0;
     final hasRes = json['has_results'] == true || subjects.isNotEmpty || totalPossible > 0;
+    final rawGrade = json['grade']?.toString().trim();
+    final rawStatus = json['status']?.toString().trim();
 
     return AcademicDetails(
       hasResults: hasRes,
@@ -183,16 +188,16 @@ class AcademicDetails {
       subjectMarks: subjects,
       totalMarksPossible: totalPossible,
       totalMarksObtained: totalObtained,
-      grade: (json['grade'] ?? (hasRes ? '' : 'N/A')).toString(),
+      grade: (rawGrade != null && rawGrade.isNotEmpty) ? rawGrade : '',
       gpa: gpaVal,
       cgpa: cgpaVal,
       gpaCgpaLabel: (json['gpa_cgpa_label'] ?? '').toString(),
-      totalMarks: (json['total_marks'] ?? '$totalObtained / $totalPossible (${pctVal.toStringAsFixed(1)}%)').toString(),
+      totalMarks: (json['total_marks'] ?? (hasRes ? '$totalObtained / $totalPossible (${pctVal.toStringAsFixed(1)}%)' : '')).toString(),
       percentage: pctVal,
       meritPosition: AcademicMeritPosition.fromJson(
         json['merit_position'] is Map ? Map<String, dynamic>.from(json['merit_position'] as Map) : {},
       ),
-      status: (json['status'] ?? (hasRes ? 'promoted' : 'no_results')).toString(),
+      status: (rawStatus != null && rawStatus.isNotEmpty) ? rawStatus : (hasRes ? '' : 'no_results'),
       remarks: (json['remarks'] ?? '').toString(),
       pdfMarksheetUrl: (json['pdf_marksheet_url'] ?? '').toString(),
       yearWiseHistory: history,
